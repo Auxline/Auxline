@@ -1,0 +1,14 @@
+BasedOnStyle: LLVM
+Language: C
+IndentWidth: 1
+ColumnLimit: 180
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+SortIncludes: Never
+AllowShortCaseLabelsOnASingleLine: true
+MaxEmptyLinesToKeep: 0
+AllowShortRecordOnASingleLine: Always
+AllowShortBlocksOnASingleLine: Always
+SpaceBeforeParens: Never
+ContinuationIndentWidth: 0
+AlignEscapedNewlines: DontAlign
