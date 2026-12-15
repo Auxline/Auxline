@@ -105,7 +105,7 @@ auxline speaks the current lavalink v4 api and nothing older. deprecated fields 
 | python | [Lavalink.py](https://github.com/Devoxin/Lavalink.py) · [lavaplay.py](https://github.com/HazemMeqdad/lavaplay.py) · [Ongaku](https://github.com/hikari-ongaku/hikari-ongaku) | [Wavelink](https://github.com/PythonistaGuild/Wavelink) · [Pomice](https://github.com/cloudwithax/pomice) · [Mafic](https://github.com/ooliver1/mafic) · [lava-lyra](https://github.com/ParrotXray/lava-lyra) |
 | go | [DisGoLink](https://github.com/disgoorg/disgolink) | - |
 | java/kotlin | [Lavalink-Client](https://github.com/lavalink-devs/lavalink-client) | - |
-| c# | - | [Nyra](https://github.com/Akinori107/Nyra) · [Lavalink4NET](https://github.com/angelobreuer/Lavalink4NET) · [DisCatSharp](https://github.com/Aiko-IT-Systems/DisCatSharp) |
+| c# | [Nyra](https://github.com/Akinori107/Nyra) | [Lavalink4NET](https://github.com/angelobreuer/Lavalink4NET) · [DisCatSharp](https://github.com/Aiko-IT-Systems/DisCatSharp) |
 
 ### config
 
