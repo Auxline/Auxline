@@ -275,11 +275,11 @@ static bool check_position(plrpatch *patch, const plr *current) {
   return false;
  return true;
 }
-static bool on_player_patch(Service *service, const routerequest *request, route_reply *response, strview session_id, strview guild_id, uint64_t now_ms) {
+static bool on_player_patch(Service *service, const routerequest *request, route_reply *response, strview session_id, strview guild_id, uint64_t now_ms, bool compat) {
  bool no_replace = false;
  if(!route_no_replace(request->query, &no_replace)) return response_error(response, 400, "invalid noReplace query parameter", request->path);
  patchstatus parse_status = patch_invalid;
- ParsedPatch *owned_patch = patch_parse(request->body, request->body_size, &parse_status);
+ ParsedPatch *owned_patch = patch_parse(request->body, request->body_size, &parse_status, compat);
  if(!owned_patch) {
   if(parse_status == patch_unknown) return response_error(response, 501, "player patch operation is not implemented", request->path);
   if(parse_status == patch_nomem) return response_error(response, 500, "could not parse player patch", request->path);
@@ -435,7 +435,7 @@ bool service_http(Service *service, const routerequest *request, route_reply *re
    if(!authorize(service, request->authorization)) return response_error(response, 401, "invalid authorization", request->path);
    if(get) return player ? on_player_get(service, request, response, session_id, guild_id, now_ms) : on_players_get(service, request, response, session_id, now_ms);
    if(remove) return on_player_delete(service, request, response, session_id, guild_id, now_ms);
-   return player ? on_player_patch(service, request, response, session_id, guild_id, now_ms) : on_session_patch(service, request, response, route, now_ms);
+   return player ? on_player_patch(service, request, response, session_id, guild_id, now_ms, !v1) : on_session_patch(service, request, response, route, now_ms);
   }
  }
  if(!v1) {

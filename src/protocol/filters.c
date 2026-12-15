@@ -42,13 +42,13 @@ typedef struct filter_field {
 } filter_field;
 #define field_default(key, member, min, max, value) {key, sizeof(key) - 1, offsetof(filter_values, member), min, max, value}
 #define field_def(key, member, min, max) field_default(key, member, min, max, 0.0F)
-static bool parse_fields(const yyjson_val *value, filter_patch *patch, const filter_field *fields) {
+static bool parse_fields(const yyjson_val *value, filter_patch *patch, const filter_field *fields, bool compat) {
  yyjson_obj_iter iterator = yyjson_obj_iter_with(value);
  yyjson_val *key;
  while((key = yyjson_obj_iter_next(&iterator))) {
   const filter_field *field = fields;
   while(field->name && !yyjson_equals_strn(key, field->name, field->length)) ++field;
-  if(!field->name || !parse_number(yyjson_obj_iter_get_val(key), field->min, field->max, (float *)((char *)&patch->values + field->offset))) return false;
+  if(field->name ? !parse_number(yyjson_obj_iter_get_val(key), field->min, field->max, (float *)((char *)&patch->values + field->offset)) : !compat) return false;
  }
  return true;
 }
@@ -80,14 +80,14 @@ static const struct {
  (const filter_field[]){field_def("speed", timescale.speed, 0.0, 0.0), field_def("pitch", timescale.pitch, 0.0, 0.0), field_def("rate", timescale.rate, 0.0, 0.0), {}}},
 {trem_filter, (const filter_field[]){field_default("frequency", tremolo.frequency, 0.0, 0.0, 2.0f), field_default("depth", tremolo.depth, 0.0, 0.0, 0.5f), {}}},
 };
-static filters_status parse_object(const yyjson_val *value, filter_patch *patch, enum filter_id kind, const filter_field *fields) {
+static filters_status parse_object(const yyjson_val *value, filter_patch *patch, enum filter_id kind, const filter_field *fields, bool compat) {
  const bool present = !yyjson_is_null(value);
  if(kind == time_filter && !present) patch->values.present &= (uint16_t)~(1U << kind);
  if(!present) return filters_ok;
  if(!yyjson_is_obj(value)) return filters_invalid;
  if(kind != time_filter && kind != rot_filter)
   for(const filter_field *f = fields; f->name; ++f) *(float *)((char *)&patch->values + f->offset) = f->normal;
- if(!parse_fields(value, patch, fields)) return filters_invalid;
+ if(!parse_fields(value, patch, fields, compat)) return filters_invalid;
  if((kind == low_filter && patch->values.smoothing <= 1.0f) || (kind == verb_filter && patch->values.reverb.mix <= 0.0f)) patch->values.present &= (uint16_t)~(1U << kind);
  else patch->values.present |= (uint16_t)(1U << kind);
  if(kind == vib_filter && patch->values.vibrato.depth > 0.0f && patch->values.vibrato.frequency <= 0.0f) return filters_invalid;
@@ -118,7 +118,7 @@ static filters_status parse_equalizer(const yyjson_val *value, filter_patch *pat
  }
  return filters_ok;
 }
-filters_status filters_parse(const yyjson_val *root, filter_patch *patch) {
+filters_status filters_parse(const yyjson_val *root, filter_patch *patch, bool compat) {
  if(!yyjson_is_obj(root)) return filters_invalid;
  *patch = (filter_patch){.values = {
                          .timescale = {.speed = 1.0f, .pitch = 1.0f, .rate = 1.0f},
@@ -142,7 +142,7 @@ filters_status filters_parse(const yyjson_val *root, filter_patch *patch) {
   const yyjson_val *value = yyjson_obj_iter_get_val(key);
   size_t slot = 0;
   while(slot < _Countof(specs) && specs[slot].id != i) ++slot;
-  const filters_status status = i == eq_filter ? parse_equalizer(value, patch) : parse_object(value, patch, specs[slot].id, specs[slot].fields);
+  const filters_status status = i == eq_filter ? parse_equalizer(value, patch) : parse_object(value, patch, specs[slot].id, specs[slot].fields, compat);
   if(status != filters_ok) return status;
  }
  return filters_ok;

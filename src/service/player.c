@@ -172,7 +172,7 @@ static bool parse_root(ParsedPatch *owned_patch, const yyjson_val *root, patchst
  value->end_time_ms = (int64_t)end_ms;
  return parse_track(owned_patch, root, status);
 }
-ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status) {
+ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, bool compat) {
  *status = patch_invalid;
  if(!size || size > 1024UL * 1024UL || memchr(data, 0, size)) return nullptr;
  yyjson_doc *document = yyjson_read_opts((char *)data, size, YYJSON_READ_ALLOW_BOM, nullptr, nullptr);
@@ -183,7 +183,7 @@ ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status) {
   return nullptr;
  }
  filter_patch filters;
- const filters_status parsed = filters_parse(root, &filters);
+ const filters_status parsed = filters_parse(root, &filters, compat);
  const yyjson_val *voice = yyjson_obj_get(root, "voice");
  yyjson_val *token = yyjson_obj_get(voice, "token"), *voice_session = yyjson_obj_get(voice, "sessionId");
  if(parsed != filters_ok || ((filters.values.present & (1U << vib_filter)) && filters.values.vibrato.depth <= 0.0f) ||

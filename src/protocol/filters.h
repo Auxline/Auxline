@@ -10,5 +10,5 @@ typedef struct filter_patch {
  uint16_t requested;
  filter_values values;
 } filter_patch;
-filters_status filters_parse(const yyjson_val *root, filter_patch *patch);
+filters_status filters_parse(const yyjson_val *root, filter_patch *patch, bool compat);
 bool filters_equal(const filter_values *a, const filter_values *b);
