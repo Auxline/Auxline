@@ -1,0 +1,9 @@
+{
+ "$schema":"https://docs.renovatebot.com/renovate-schema.json",
+ "extends":["config:recommended","helpers:pinGitHubActionDigests",":automergeAll",":disableDependencyDashboard",":semanticCommits",":semanticCommitTypeAll(chore)",":semanticCommitScopeDisabled"],
+ "prConcurrentLimit":0,
+ "prHourlyLimit":0,
+ "baseBranchPatterns":["dev"],
+ "automergeStrategy":"squash",
+ "platformCommit":"disabled"
+}

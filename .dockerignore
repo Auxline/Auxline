@@ -1,0 +1,9 @@
+*
+!.git
+!CMakeLists.txt
+!LICENSE
+!.github
+.github/*
+!.github/launch
+!src
+!auxline.conf

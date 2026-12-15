@@ -1,0 +1,58 @@
+name: contributing
+on:
+ pull_request: {branches: [main, dev], types: [opened, synchronize, reopened, edited]}
+jobs:
+ pr:
+  runs-on: ubuntu-latest
+  permissions: {contents: read}
+  steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    if: github.base_ref == 'dev'
+    with: {fetch-depth: 0, persist-credentials: false}
+  - run: |
+     python3 - <<'PY_CHECK'
+     import json, os, re, subprocess, sys
+
+     with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+         pr = json.load(event)["pull_request"]
+     base, head = pr["base"], pr["head"]
+     if base["ref"] == "main":
+         if head["ref"] != "dev" or head["repo"]["full_name"] != base["repo"]["full_name"]:
+             sys.exit("contributions go to dev")
+         sys.exit(0)
+
+     def git(*args):
+         return subprocess.check_output(["git", "--literal-pathspecs", *args], text=True, errors="replace")
+
+     span = f'{base["sha"]}..{head["sha"]}'
+     diff = f'{base["sha"]}...{head["sha"]}'
+     pattern = re.compile(r"(feat|fix|docs|refactor|chore)!?: \S")
+     if not pattern.match(pr["title"]):
+         sys.exit("use feat:, fix:, docs:, refactor:, or chore: without scope in pr title")
+     for row in git("log", "--no-merges", "--format=%h %s", span).splitlines():
+         sha, _, subject = row.partition(" ")
+         if not pattern.match(subject):
+             sys.exit(f"rejected subject: {sha} {subject!r}")
+     if git("log", "--merges", "--format=%h", span).strip():
+         sys.exit("rebase on dev instead of adding merge commits")
+
+     tokens = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(/\*.*?\*/|//(?:\\\n|[^\n])*)""", re.S)
+     spdx = re.compile(r"(?:/\* ?SPDX-License-Identifier: [^*\n]+ ?\*/|// ?SPDX-License-Identifier: [^\n]+)")
+     for path in git("diff", "--name-only", "-z", "--diff-filter=ACMR", diff).split("\0"):
+         if not path.endswith((".c", ".h")):
+             continue
+         patch = git("diff", "--no-ext-diff", "--no-textconv", "--unified=0", diff, "--", path)
+         added = set()
+         for start, count in re.findall(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", patch, re.M):
+             added.update(range(int(start), int(start) + (int(count) if count else 1)))
+         if not added:
+             continue
+         source = git("show", f'{head["sha"]}:{path}')
+         line, offset = 1, 0
+         for token in tokens.finditer(source):
+             line += source.count("\n", offset, token.start())
+             end = line + token[0].count("\n")
+             if token[2] and not spdx.fullmatch(token[2]) and any(n in added for n in range(line, end + 1)):
+                 sys.exit(f"{path!r}:{line}: remove this comment")
+             line, offset = end, token.end()
+     PY_CHECK
