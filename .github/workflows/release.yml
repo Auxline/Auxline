@@ -1,0 +1,107 @@
+name: release
+on:
+ push: {branches: [main]}
+jobs:
+ build:
+  name: build (${{ matrix.arch }})
+  runs-on: ${{ matrix.runner }}
+  permissions: {contents: read, packages: write}
+  strategy:
+   matrix:
+    include:
+    - {arch: amd64, runner: ubuntu-latest}
+    - {arch: arm64, runner: ubuntu-26.04-arm}
+  steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+  - name: image
+    id: build
+    run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+  - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+  - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+    with:
+     registry: ghcr.io
+     username: ${{ github.actor }}
+     password: ${{ github.token }}
+  - name: push
+    id: image
+    uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+    with:
+     context: .
+     build-args: &build-args relflag=ON
+     outputs: type=image,name=${{ steps.build.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+     provenance: false
+  - name: pack
+    uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+    with:
+     context: .
+     target: bundle
+     build-args: *build-args
+     outputs: type=local,dest=dist
+  - run: echo "${{ steps.image.outputs.digest }}" > "dist/${{ matrix.arch }}.digest"
+  - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+    with:
+     name: ${{ matrix.arch }}
+     path: dist/
+ release:
+  needs: build
+  runs-on: ubuntu-latest
+  permissions: {contents: write, packages: write}
+  steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    with: {fetch-depth: 0}
+  - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+    with: {path: dist, merge-multiple: true}
+  - name: version
+    id: version
+    run: |
+     version=$(sed -n 's/^project(Auxline VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+     echo "version=$version" >> "$GITHUB_OUTPUT"
+     echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+  - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+  - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+    with:
+     registry: ghcr.io
+     username: ${{ github.actor }}
+     password: ${{ github.token }}
+  - name: tag
+    env:
+     IMAGE: ${{ steps.version.outputs.image }}
+     VERSION: ${{ steps.version.outputs.version }}
+    run: |
+     docker buildx imagetools create \
+       -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+       "$IMAGE@$(cat dist/amd64.digest)" "$IMAGE@$(cat dist/arm64.digest)"
+  - name: release notes
+    env: {TAG: 'v${{ steps.version.outputs.version }}'}
+    run: |
+     python3 - > notes.md <<'PY'
+     import os, re, subprocess
+     def git(*args):
+         return subprocess.run(["git", *args], capture_output=True, text=True).stdout
+     previous = git("describe", "--tags", "--abbrev=0", "HEAD^").strip()
+     span = f"{previous}..HEAD" if previous else "HEAD"
+     sections = {"breaking changes": [], "features": [], "fixes": []}
+     repo = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}'
+     for row in reversed(git("log", "--no-merges", "--format=%H%x09%h%x09%s", span).splitlines()):
+         sha, short, subject = row.split("\t", 2)
+         match = re.match(r"^(feat|fix|docs|refactor|chore)(!)?: (.+)$", subject)
+         if match:
+             kind, breaking, text = match.groups()
+             title = "breaking changes" if breaking else {"feat": "features", "fix": "fixes"}.get(kind)
+             if title:
+                 text = re.sub(r" \(#[0-9]+\)$", "", text)
+                 sections[title].append(f"{text} ([{short}]({repo}/commit/{sha}))")
+     lines = []
+     for title, items in sections.items():
+         if items:
+             lines += [f"## {title}", ""] + [f"- {item}" for item in items] + [""]
+     if previous:
+         change = f'{previous}...{os.environ["TAG"]}'
+         lines.append(f"full changelog: [{change}]({repo}/compare/{change})")
+     print("\n".join(lines).strip())
+     PY
+  - name: create
+    env:
+     GH_TOKEN: ${{ github.token }}
+     TAG: v${{ steps.version.outputs.version }}
+    run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md --latest dist/*.tar.gz
