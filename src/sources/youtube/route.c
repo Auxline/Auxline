@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "route.h"
-#include "artist.h"
-#include "form.h"
-#include "playlist.h"
 #include "shared.h"
+#include "form.h"
 static bool split_parameter(strview raw, const char *name, strview *out) {
  while(raw.size) {
   strview value = text_split(&raw, '&');

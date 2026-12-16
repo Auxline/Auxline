@@ -150,7 +150,7 @@ bool append_filters(jsonreply *buffer, const plr *player) {
   if((comma && !byte(buffer, ',')) || !string(buffer, text_from(filter_names[specs[i].id])) || !lit(buffer, ":{")) return false;
   for(const filter_field *field = specs[i].fields; field->name; ++field)
    if((field != specs[i].fields && !byte(buffer, ',')) || !string(buffer, (strview){field->name, field->length}) || !byte(buffer, ':') ||
-      !real_number(buffer, *(const float *)(data + field->offset)))
+      !real_number(buffer, (double)*(const float *)(data + field->offset)))
     return false;
   if(!byte(buffer, '}')) return false;
   comma = true;
@@ -161,7 +161,8 @@ bool append_filters(jsonreply *buffer, const plr *player) {
   for(size_t i = 0; i < eq_bands; ++i) {
    const float gain = player->filters.gains[i];
    if(gain == 0.0f) continue;
-   if((comma && !byte(buffer, ',')) || !lit(buffer, "{\"band\":") || !unsigned_number(buffer, i) || !lit(buffer, ",\"gain\":") || !real_number(buffer, gain) || !byte(buffer, '}'))
+   if((comma && !byte(buffer, ',')) || !lit(buffer, "{\"band\":") || !unsigned_number(buffer, i) || !lit(buffer, ",\"gain\":") || !real_number(buffer, (double)gain) ||
+      !byte(buffer, '}'))
     return false;
    comma = true;
   }

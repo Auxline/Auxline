@@ -316,9 +316,9 @@ static int gain_delta(struct coder *s, int room, const uint8_t p[2]) {
   f = ((2 * (f - 1) * d) >> 15) + 1;
   k++;
  }
- int pos = code >= a + f;
+ unsigned pos = code >= a + f;
  a += pos * f;
- advance(s, a, min(a + f, 32768), 32768);
+ advance(s, a, a + f < 32768 ? a + f : 32768, 32768);
  return pos ? k : -k;
 }
 static int icdf(struct coder *s, const uint8_t *pdf, unsigned total) {
@@ -539,7 +539,7 @@ static void filter(const float *x, struct no_celt_filter f, float out[8]) {
  }
  const float *h = a[f.tap];
  x -= max(f.pitch, 15);
- for(int k = 0; k < 8; k++) out[k] = (f.gain * .09375f) * (h[0] * x[k] + h[1] * (x[k - 1] + x[k + 1]) + h[2] * (x[k - 2] + x[k + 2]));
+ for(int k = 0; k < 8; k++) out[k] = ((float)f.gain * .09375f) * (h[0] * x[k] + h[1] * (x[k - 1] + x[k + 1]) + h[2] * (x[k - 2] + x[k + 2]));
 }
 static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n, float *pcm, int bands, int ch, int lm) {
  struct prefix p;
@@ -558,7 +558,7 @@ static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n,
   memcpy(buf, st->history[c], sizeof st->history[c]);
   if(c < ch) {
    for(int j = 0; j < bands; j++) {
-    const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + norm_energy[j] / 16.f)) / 32768.f;
+    const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + (float)norm_energy[j] / 16.f)) / 32768.f;
     for(int i = edge[j] * blocks; i < edge[j + 1] * blocks; i++) x[c][i] *= gain;
    }
    if(p.trans)

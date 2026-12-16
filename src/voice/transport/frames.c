@@ -58,11 +58,10 @@ void voice_set_paused(VoiceTransport *transport, bool paused) {
  voice_link_notify(transport);
 }
 static size_t buffered_frames(const VoiceTransport *transport) { return transport->frames.count + transport->sending_frame; }
-queuestate voice_link_queue(const VoiceTransport *transport) {
+queuestate voice_link_queue(VoiceTransport *transport) {
  if(!transport) return (queuestate){};
- VoiceTransport *mut_link = (VoiceTransport *)transport;
- mtx_lock(&mut_link->queue_mutex);
- defer mtx_unlock(&mut_link->queue_mutex);
+ mtx_lock(&transport->queue_mutex);
+ defer mtx_unlock(&transport->queue_mutex);
  return (queuestate){.buffered = buffered_frames(transport), .ready = atomic_load_explicit(&transport->ready, memory_order_acquire)};
 }
 framestats voice_frame_counts(VoiceTransport *transport, size_t *buffered, stutterlog *report) {
@@ -85,10 +84,9 @@ stutterlog voice_stutter_flush(VoiceTransport *transport) {
  mtx_unlock(&transport->send_mutex);
  return report;
 }
-bool voice_has_audio(const VoiceTransport *transport) {
+bool voice_has_audio(VoiceTransport *transport) {
  if(!transport) return false;
- VoiceTransport *mut_link = (VoiceTransport *)transport;
- mtx_lock(&mut_link->queue_mutex);
- defer mtx_unlock(&mut_link->queue_mutex);
+ mtx_lock(&transport->queue_mutex);
+ defer mtx_unlock(&transport->queue_mutex);
  return buffered_frames(transport) != 0;
 }

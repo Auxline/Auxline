@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
-#include "formats.h"
+#include "shared.h"
 #include "log/log.h"
 #include "oauth.h"
 #include "player-api.h"

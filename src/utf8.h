@@ -38,7 +38,7 @@ static inline bool utf8_scan(const void *value, size_t size, bool text, unsigned
   if(width == 1) {
    const uint8_t c = data[0];
    if(text && (c < 32 || c == 127 || ((flags & 1) && c == ' '))) return false;
-  } else if((flags & 2)) {
+  } else if(flags & 2) {
    uint32_t cp = data[0] & (0x7fU >> width);
    for(size_t i = 1; i < width; ++i) cp = (cp << 6) | (data[i] & 0x3fU);
    if(utf8_control(cp)) return false;

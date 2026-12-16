@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "text-pack.h"
 #include "../../config/config.h"
-#include "internal.h"
 #include "metrics.h"
 #include "catalog-http.h"
 #include "catalog-state.h"
@@ -39,7 +38,7 @@ static media_result copy_source_error(media_error_view *out, const media_error_v
   *out = *source;
   return status;
  }
- uint32_t code = error_internal;
+ media_error_code code = error_internal;
  const char *detail = "catalog provider request failed";
  if(status == result_cancelled) {
   code = error_cancelled;
@@ -129,7 +128,7 @@ media_result catalog_load(media_catalog *catalog, const sources_entry *source, s
   }
   load_result_view view = {};
   results_view(*out, &view);
-  metric_load(index, status, view.type, 0);
+  metric_load(index, status, (load_kind)view.type, 0);
   return status;
  }
  trackref track;

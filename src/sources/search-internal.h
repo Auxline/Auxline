@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "search.h"
+#include "lookup.h"
 #include <threads.h>
 static constexpr size_t token_bytes = 4096;
 static constexpr size_t search_url_len = 2048;

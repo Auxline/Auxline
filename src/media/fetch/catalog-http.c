@@ -26,7 +26,7 @@ static strview http_title(strview identifier) {
 }
 typedef struct http_error {
  media_result status;
- uint32_t code;
+ media_error_code code;
 } http_error;
 media_result http_open_error(media_error_view *error, iorc status, const char *detail) {
  const http_error mapped = (const http_error[]){

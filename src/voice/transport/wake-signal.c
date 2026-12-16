@@ -35,5 +35,5 @@ bool wake_arm(VoiceWakeSignal *signal, uint64_t generation) { return (atomic_fet
 void wake_disarm(VoiceWakeSignal *signal) { atomic_fetch_and_explicit(&signal->state, ~UINT64_C(1), memory_order_relaxed); }
 void wake_notify(VoiceWakeSignal *signal) {
  const uint64_t state = atomic_fetch_add_explicit(&signal->state, 2, memory_order_release);
- if((state & 1U)) signal->ready(signal);
+ if(state & 1U) signal->ready(signal);
 }

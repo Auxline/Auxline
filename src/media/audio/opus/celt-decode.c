@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "celt.c"
+#include "celt-core.h"
 #include "celt-decode.h"
 #include "conceal.h"
 struct wb_state {
@@ -22,7 +22,7 @@ int wb_loss48(wb_state *s, float *output, int samples, int channels, bool dtx) {
  return samples;
 }
 [[gnu::noinline]] static bool celt_to_mono(struct no_celt *s, const uint8_t *packet, const struct no_packet *parsed, float *output, int n) {
- float scratch[2 * n];
+ float scratch[2 * 5760];
  if(!celt_parsed(s, packet, parsed, scratch)) return false;
  for(int i = 0; i < n; i++) output[i] = .5f * (scratch[2 * i] + scratch[2 * i + 1]);
  return true;

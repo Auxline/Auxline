@@ -2,12 +2,10 @@
 #include "clock.h"
 #include "voice.h"
 #include "../dave/context.h"
-#include "../gateway/backoff.h"
+#include "../gateway/control.h"
 #include "../gateway/credentials.h"
-#include "../gateway/heartbeat.h"
 #include "../gateway/payload.h"
 #include "../gateway/queue.h"
-#include "../gateway/sequence.h"
 #include "crypto.h"
 #include "discovery.h"
 #include "gateway-link.h"
@@ -352,4 +350,4 @@ bool voice_poll_step(VoiceTransport *transport) {
  return true;
 }
 bool voice_link_ready(const VoiceTransport *transport) { return transport && atomic_load_explicit(&transport->ready, memory_order_acquire); }
-bool voice_snapshot(const VoiceTransport *transport, voice_status_snapshot *snapshot, uint64_t *revision) { return status_load(&transport->status_store, snapshot, revision); }
+bool voice_snapshot(VoiceTransport *transport, voice_status_snapshot *snapshot, uint64_t *revision) { return status_load(&transport->status_store, snapshot, revision); }

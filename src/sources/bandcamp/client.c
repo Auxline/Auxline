@@ -198,6 +198,7 @@ media_result bc_load(strview id, bool search, cancel_check cancelled, void *cont
  *out = nullptr;
  search = text_take(&id, "bcsearch:") || search;
  yyjson_doc *doc = nullptr;
+ defer yyjson_doc_free(doc);
  strview canonical = (strview){};
  bool album = false;
  uint64_t band = 0, track = 0;
@@ -209,7 +210,6 @@ media_result bc_load(strview id, bool search, cancel_check cancelled, void *cont
   results_builder *builder = results_create(load_track);
   status = builder ? result_ok : result_oom;
   if(builder && bc_search_parse(&item, doc)) status = bc_search_append(builder, &item);
-  yyjson_doc_free(doc);
   return results_finish(out, builder, status);
  }
  status = search ? bc_search_page(id, cancelled, context, &doc, error) : bc_page(id, cancelled, context, &doc, &canonical, &album, &band, error);
@@ -231,7 +231,6 @@ media_result bc_load(strview id, bool search, cancel_check cancelled, void *cont
   if(status == result_ok) status = bc_append(builder, root, canonical, album, band, album ? collection_max : 1);
   if(album && yyjson_arr_size(yyjson_obj_get(root, "trackinfo")) > results_count(builder)) results_set_partial(builder, true);
  }
- yyjson_doc_free(doc);
  return results_finish(out, builder, status);
 }
 media_result bc_media(strview id, cancel_check cancelled, void *context, media_sink sink, void *sink_context, media_error_view *error) {

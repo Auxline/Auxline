@@ -30,7 +30,7 @@ static bool status(ws_reply *reply, unsigned code, const char *body) {
  reply_send(reply, code, "application/json", body, strlen(body));
  return true;
 }
-static webcurl_result check_stop(void *data) { return atomic_load_explicit(&((migration *)data)->stopping, memory_order_relaxed) ? wc_timeout : wc_ok; }
+static webcurl_result check_stop(const void *data) { return atomic_load_explicit(&((const migration *)data)->stopping, memory_order_relaxed) ? wc_timeout : wc_ok; }
 static unsigned remote(migration *job, enum method method, jsonreply *body, int64_t until) {
  char host[url_host_max + 10U];
  size_t size;

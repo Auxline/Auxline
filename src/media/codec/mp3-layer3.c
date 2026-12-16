@@ -530,7 +530,7 @@ static void l3_stereo(float *left, const uint8_t *ist_pos, const uint8_t *sfb, c
     }
    }
    l3_intensity_band(left, sfb[i], kl * s, kr * s);
-  } else if(((hdr[3]) & 0x20)) {
+  } else if((hdr[3]) & 0x20) {
    l3_midside(left, sfb[i]);
   }
   left += sfb[i];
@@ -734,9 +734,9 @@ static void l3_decode_granule(mp3_layer3 *h, mp3_scratch *s, granule *gr_info, i
   l3_decode_scales(h->header, s->ist_pos[ch], &s->bs, gr_info + ch, s->scf, ch);
   l3_huffman(s->grbuf[ch], &s->bs, gr_info + ch, s->scf, layer3gr_limit);
  }
- if(((h->header[3]) & 0x10)) {
+ if((h->header[3]) & 0x10) {
   l3_intensity(s->grbuf[0], s->ist_pos[1], gr_info, h->header);
- } else if((((h->header[3]) & 0xE0) == 0x60)) {
+ } else if(((h->header[3]) & 0xE0) == 0x60) {
   l3_midside(s->grbuf[0], 576);
  }
  for(ch = 0; ch < nch; ch++, gr_info++) {
@@ -1029,7 +1029,7 @@ int l3_decode(mp3_layer3 *dec, const uint8_t *mp3, int mp3_bytes, float *pcm, l3
  info->layer = 4 - head_layer(hdr);
  if(!pcm) return (int)head_samples(hdr);
  bs_init(bs_frame, hdr + hdrsize, frame_size - hdrsize);
- if((!((hdr[1]) & 1))) { get_bits(bs_frame, 16); }
+ if(!((hdr[1]) & 1)) { get_bits(bs_frame, 16); }
  if(info->layer == 3) {
   int main_data_begin = l3_side_info(bs_frame, scratch.gr_info, hdr);
   if(main_data_begin < 0 || bs_frame->pos > bs_frame->limit) {

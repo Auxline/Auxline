@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "search.h"
-#include <stddefer.h>
-#include "page.h"
 #include "shared.h"
+#include <stddefer.h>
 #include "catalog-limits.h"
 media_result yt_search(sources_host *host, strview query, media_error_view *error) {
  if(!query.size) return error_set(error, result_bad_arg, bad_media_err, "invalid youtube request");

@@ -17,7 +17,7 @@ static once_flag coeffs_once = ONCE_FLAG_INIT;
 static eq_coeffs band_coeffs(double center) {
  const double edge_gain = 0.5;
  const double center_angle = 2.0 * 3.14159265358979323846 * center / pcm_rate;
- const double edge_angle = 2.0 * 3.14159265358979323846 * center / sqrt(pow(2.0, (2.0 / 3.0))) / pcm_rate;
+ const double edge_angle = 2.0 * 3.14159265358979323846 * center / sqrt(pow(2.0, 2.0 / 3.0)) / pcm_rate;
  const double center_cos = cos(center_angle);
  const double edge_cos = cos(edge_angle);
  const double edge_sin = sin(edge_angle);

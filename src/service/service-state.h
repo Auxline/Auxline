@@ -33,3 +33,5 @@ struct Service {
  bool stats_active;
 };
 void deliver_event(Service *service, strview session_id, char **data, size_t size);
+void clients_free(Service *service);
+bool stats_reply(Service *service, route_reply *response, bool v1, bool event);

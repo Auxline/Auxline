@@ -93,7 +93,7 @@ static void generate_phases(MediaResampler *table) {
   }
   for(unsigned tap = 0; tap < resampler_taps; ++tap) {
    float *weight = &phases[phase * resampler_taps + tap];
-   *weight = (float)(*weight / sum);
+   *weight = (float)((double)*weight / sum);
   }
  }
 }

@@ -2,10 +2,8 @@
 #include "deck-timeline.h"
 #include "audio-levels.h"
 #include "deck-events.h"
-#include "deck-filters.h"
+#include "track.h"
 #include "deck-media.h"
-#include "seek.h"
-#include "timeline.h"
 void deck_fail_pipe(Deck *deck) {
  deck_emit_end(deck, end_failed, deck->current_snapshot);
  deck_drop_pipe(deck);

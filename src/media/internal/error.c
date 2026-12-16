@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "error.h"
 #include <string.h>
-media_result error_set(media_error_view *view, media_result status, uint32_t code, const char *detail) {
+media_result error_set(media_error_view *view, media_result status, media_error_code code, const char *detail) {
  if(view) *view = (media_error_view){.code = code, .detail = {detail, !detail ? 0 : strlen(detail)}};
  return status;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
+#include <stddefer.h>
 #include "../metadata.h"
 #include "catalog-limits.h"
 #include "client.h"
@@ -217,20 +218,16 @@ media_result amazon_search(strview query, cancel_check cancelled, void *context,
  char values[_Countof(fields)][256];
  strview headers[3U + _Countof(fields)] = {text_from("Content-Type: application/json"), text_from("Accept: application/graphql-response+json, application/json"),
                                            text_from("x-api-key: amzn1.application.0358fbc02a0f449698f433a15e1f8712")};
- for(size_t i = 0; i < _Countof(fields); ++i) {
-  const strview value = json_field(root, fields[i][0]);
-  if(!value.size || value.size > 200) {
-   yyjson_doc_free(config);
-   return error_set(error, media_rejected, error_network, "amazon music session metadata is missing");
+ {
+  defer yyjson_doc_free(config);
+  for(size_t i = 0; i < _Countof(fields); ++i) {
+   const strview value = json_field(root, fields[i][0]);
+   if(!value.size || value.size > 200) return error_set(error, media_rejected, error_network, "amazon music session metadata is missing");
+   const int n = snprintf(values[i], sizeof(values[i]), "%s: %.*s", fields[i][1], (int)value.size, value.data);
+   if(n <= 0 || (size_t)n >= sizeof(values[i])) return result_bad_arg;
+   headers[i + 3U] = (strview){values[i], (size_t)n};
   }
-  int n = snprintf(values[i], sizeof(values[i]), "%s: %.*s", fields[i][1], (int)value.size, value.data);
-  if(n <= 0 || (size_t)n >= sizeof(values[i])) {
-   yyjson_doc_free(config);
-   return result_bad_arg;
-  }
-  headers[i + 3U] = (strview){values[i], (size_t)n};
  }
- yyjson_doc_free(config);
  char operation[512];
  const int op_length = snprintf(operation, sizeof(operation),
                                 "query SpecSearchSongResults($q:String!){specificationSearch(specificationSearchInput:"

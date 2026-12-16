@@ -2,7 +2,7 @@
 #include "ascii.h"
 #include "track-codec.h"
 #include <stddefer.h>
-#include <openssl/evp.h>
+#include <openssl/base64.h>
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>

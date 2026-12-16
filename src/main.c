@@ -19,10 +19,10 @@ typedef struct runtimer {
  ServiceAdapter *adapter;
  ws_server *server;
 } runtimer;
-static void request_stop(int) { quit_requested = true; }
+static void request_stop(int) { atomic_store_explicit(&quit_requested, true, memory_order_relaxed); }
 static void runtime_tick(void *user_data) {
  runtimer *timer = user_data;
- if(quit_requested) {
+ if(atomic_load_explicit(&quit_requested, memory_order_relaxed)) {
   ws_server_stop(timer->server);
   return;
  }

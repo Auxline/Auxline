@@ -10,7 +10,7 @@
 #include "fetch.h"
 #include "internal/error.h"
 #include "internal/source-url.h"
-#include "search.h"
+#include "lookup.h"
 #include "soundcloud/api.h"
 #include "soundcloud/client.h"
 #include "spotify/client.h"

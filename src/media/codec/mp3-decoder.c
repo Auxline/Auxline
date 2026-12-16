@@ -162,7 +162,7 @@ static mediastatus decode_next_frame(MediaMp3Decoder *decoder, bool *produced) {
 static mediastatus reserve_cache(MediaMp3Decoder *decoder, size_t needed) {
  if(needed > (8192UL * 16UL)) return invalid_media;
  if(needed <= decoder->cache_capacity) return media_ok;
- float *cache = grow_array(decoder->cache, &decoder->cache_capacity, needed, 8192, (8192UL * 16UL), sizeof(*cache));
+ float *cache = grow_array(decoder->cache, &decoder->cache_capacity, needed, 8192, 8192UL * 16UL, sizeof(*cache));
  if(!cache) return media_oom;
  decoder->cache = cache;
  return media_ok;

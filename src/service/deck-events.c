@@ -4,7 +4,7 @@
 #include "deck-state.h"
 #include "metrics.h"
 #include "log/log.h"
-#include "voice/gateway/close-policy.h"
+#include "voice/gateway/control.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>

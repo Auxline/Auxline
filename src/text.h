@@ -2,6 +2,8 @@
 #pragma once
 #include "ascii.h"
 #include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 typedef struct strview {
  const char *data;
@@ -15,6 +17,7 @@ static inline uint64_t text_hash(strview text) {
  }
  return hash;
 }
+static inline void text_free(strview text) { free((void *)(uintptr_t)text.data); }
 static inline strview text_view(const char *data, size_t size) { return (strview){data, size}; }
 static inline strview text_copyz(char *buffer, strview value) {
  if(value.size) memcpy(buffer, value.data, value.size);

@@ -90,7 +90,7 @@ static size_t best_offset(const MediaTimescale *timescale) {
   candidate_mono[1][pair] = (double)(samples[2] + samples[3]);
  }
  size_t best = 0;
- double best_score = -INFINITY;
+ double best_score = -HUGE_VAL;
  static_assert(timescale_seek % (ts_match_group * ts_seek_step) == 0);
  static_assert(ts_seek_step == 2);
  typedef double MediaMatchLanes [[gnu::vector_size(32)]];
@@ -101,7 +101,7 @@ static size_t best_offset(const MediaTimescale *timescale) {
   for(size_t vector = 0; vector < ts_match_group / 4U; ++vector) energy[vector] = (MediaMatchLanes){1e-9, 1e-9, 1e-9, 1e-9};
   for(size_t frame = 0; frame < ts_overlap; frame += 2) {
    const size_t start = (offset + frame) / 2U;
-   const double even_tail = tail_mono[frame], odd_tail = tail_mono[frame + 1U];
+   const double even_tail = (double)tail_mono[frame], odd_tail = (double)tail_mono[frame + 1U];
    for(size_t vector = 0; vector < ts_match_group / 4U; ++vector) {
     const size_t lane = start + vector * 4U;
     MediaMatchLanes even, odd;

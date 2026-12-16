@@ -2,7 +2,7 @@
 #include "byte-order.h"
 #include "gateway-link.h"
 #include "send.h"
-#include "../gateway/close-policy.h"
+#include "../gateway/control.h"
 #include "../gateway/gateway-limits.h"
 #include <stdio.h>
 #include <stdlib.h>

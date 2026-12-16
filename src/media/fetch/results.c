@@ -88,7 +88,7 @@ bool results_set_collection(results_builder *result, strview name, const collect
  return true;
 }
 bool results_add_track(results_builder *result, const trackref *track) {
- trackref *tracks = (trackref *)result->view.tracks;
+ trackref *tracks = (trackref *)(uintptr_t)result->view.tracks;
  if(result->view.track_count == result->track_capacity) {
   tracks = grow_array(tracks, &result->track_capacity, result->view.track_count + 1, 8, SIZE_MAX, sizeof(*tracks));
   if(!tracks) return false;
@@ -124,6 +124,6 @@ void results_free(results_builder *result) {
   free(block);
   block = next;
  }
- free((void *)result->view.tracks);
+ free((void *)(uintptr_t)result->view.tracks);
  free(result);
 }

@@ -30,12 +30,11 @@ void publish_voice_status(voicestore *store, bool connected, bool ready, bool aw
  atomic_fetch_add_explicit(&store->revision, 1, memory_order_release);
  mtx_unlock(&store->mutex);
 }
-bool status_load(const voicestore *store, voice_status_snapshot *snapshot, uint64_t *revision) {
+bool status_load(voicestore *store, voice_status_snapshot *snapshot, uint64_t *revision) {
  if(revision && *revision == atomic_load_explicit(&store->revision, memory_order_acquire)) return false;
- voicestore *mutable_store = (voicestore *)store;
- mtx_lock(&mutable_store->mutex);
+ mtx_lock(&store->mutex);
  *snapshot = store->snapshot;
  if(revision) *revision = atomic_load_explicit(&store->revision, memory_order_relaxed);
- mtx_unlock(&mutable_store->mutex);
+ mtx_unlock(&store->mutex);
  return true;
 }

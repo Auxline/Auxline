@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <stddefer.h>
 #include "text-pack.h"
-#include "artist.h"
-#include "music.h"
 #include "shared.h"
+#include "music.h"
 #include "queue.h"
 #include <stdlib.h>
 bool artist_id_valid(strview id) { return id.size == 24 && !memcmp(id.data, "UC", 2) && yt_id_chars(id, false); }

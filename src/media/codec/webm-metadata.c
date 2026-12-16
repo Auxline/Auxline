@@ -174,7 +174,7 @@ static mediastatus webm_parse_track(WebmDemuxer *demuxer, const ebml_element *en
   *info = head;
   demuxer->streams = head.opus_streams;
   demuxer->codec_delay_ns = delay_ns;
-  if((seen & 16u)) status = webm_ns_to_samples(delay_ns, &demuxer->delay);
+  if(seen & 16u) status = webm_ns_to_samples(delay_ns, &demuxer->delay);
   else demuxer->delay = preskip;
   if(status == media_ok && (seen & 32u)) status = webm_ns_to_samples(preroll_ns, &demuxer->preroll);
  }

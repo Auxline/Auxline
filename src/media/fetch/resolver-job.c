@@ -33,7 +33,7 @@ void resolver_run_task(media_resolver *resolver, resolver_task *task) {
  resolver_lock(resolver);
  --resolver->active;
  ++resolver->processed;
- const bool post = !resolver->stopping && !cancel_wanted(task->cancel);
+ const bool post = !atomic_load_explicit(&resolver->stopping, memory_order_acquire) && !cancel_wanted(task->cancel);
  if(post) (void)atomic_fetch_add_explicit(&resolver->pending, 1, memory_order_relaxed);
  resolver_unlock(resolver);
  if(!post) resolver_task_free(task, true);

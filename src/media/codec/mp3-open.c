@@ -41,7 +41,7 @@ static mp3tag parse_info_tag(const uint8_t *frame, size_t size, const l3_header 
   const uint32_t flags = read_be32(frame + xing + 4U);
   size_t cursor = xing + 8U;
   tag.present = true;
-  if((flags & 1U)) {
+  if(flags & 1U) {
    if(size < cursor + 4U) return (mp3tag){};
    tag.frames = read_be32(frame + cursor);
    cursor += 4;

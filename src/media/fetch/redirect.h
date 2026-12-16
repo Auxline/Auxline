@@ -20,7 +20,7 @@ static inline bool save_url(redirects *history, const outbound_url *url) {
  return true;
 }
 static inline void free_urls(redirects *history) {
- for(size_t i = 0; i < history->count; ++i) free((void *)history->targets[i].data);
+ for(size_t i = 0; i < history->count; ++i) text_free(history->targets[i]);
 }
 static inline iorc next_url(redirects *history, const outbound_url *base, const char *location, size_t length, outbound_url *next, bool (*reject)(const outbound_url *)) {
  if(!length || history->count == _Countof(history->targets) || !resolve_redirect(base->value, base->value_length, location, length, next) || (reject && reject(next)))

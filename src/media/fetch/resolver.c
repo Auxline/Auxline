@@ -62,8 +62,8 @@ static int resolver_worker(void *context) {
  media_resolver *resolver = context;
  for(;;) {
   resolver_lock(resolver);
-  while(!resolver->head && !resolver->stopping) (void)cnd_wait(&resolver->ready, &resolver->mutex);
-  if(resolver->stopping) {
+  while(!resolver->head && !atomic_load_explicit(&resolver->stopping, memory_order_acquire)) (void)cnd_wait(&resolver->ready, &resolver->mutex);
+  if(atomic_load_explicit(&resolver->stopping, memory_order_acquire)) {
    resolver_unlock(resolver);
    break;
   }
@@ -132,7 +132,7 @@ media_result resolver_resolve(media_resolver *resolver, strview identifier, canc
  const size_t max_outstanding = _Countof(resolver->workers) + queue_cap;
  if(resolver->queued >= queue_cap || resolver->active + resolver->queued + pending >= max_outstanding) cancelled = prune_cancelled(resolver);
  const size_t outstanding = resolver->active + resolver->queued + pending;
- if(resolver->stopping || resolver->queued >= queue_cap || outstanding >= max_outstanding) {
+ if(atomic_load_explicit(&resolver->stopping, memory_order_acquire) || resolver->queued >= queue_cap || outstanding >= max_outstanding) {
   ++resolver->rejected;
   status = media_rejected;
  } else {

@@ -3,8 +3,8 @@
 #include "webcurl.h"
 typedef struct web_transfer web_transfer;
 typedef struct media_web_check {
- webcurl_result (*callback)(void *context);
- void *context;
+ webcurl_result (*callback)(const void *context);
+ const void *context;
 } media_web_check;
 webcurl_result web_check_deadline(const media_web_check *check, int64_t deadline);
 [[nodiscard]] struct ssl_ctx_st *web_tls_context(void);

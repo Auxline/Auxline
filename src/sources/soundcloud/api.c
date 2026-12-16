@@ -36,10 +36,8 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
  for(size_t index = asset_count; status != result_cancelled && status != result_oom && !found && index-- > 0;) {
   HttpReply *script = nullptr;
   status = search_get(context, text_from(assets[index]), "a-v2.sndcdn.com", nullptr, 0, false, &script, &code, error);
-  if(status != result_ok || code != 200) {
-   reply_free(script);
-   continue;
-  }
+  defer reply_free(script);
+  if(status != result_ok || code != 200) continue;
   const strview js = reply_text(script);
   for(size_t at = search_find(js, 0, "client_id"); at != SIZE_MAX && !found; at = search_find(js, at + 1U, "client_id")) {
    const size_t start = at + 9U;
@@ -51,7 +49,6 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
     found = true;
    }
   }
-  reply_free(script);
  }
  if(status == result_ok && !found) status = error_set(error, media_rejected, error_network, "soundcloud public client id was not found");
  return status;
@@ -133,20 +130,15 @@ media_result sc_media(strview id, fetch_session *session, cancel_check is_cancel
   long code = 0;
   status = search_get_session(&context, session, (strview){endpoint, length}, "api-v2.soundcloud.com", nullptr, 0, false, &body, &code, error);
   if(status != result_ok) return status;
-  if(code == 200) {
-   document = json_parse(reply_text(body));
-   reply_free(body);
-   strview manifest;
-   if(json_string_view(yyjson_obj_get(yyjson_doc_get_root(document), "url"), &manifest) && search_https_url(manifest, "https://playback.media-streaming.soundcloud.cloud/")) {
-    const ref_view media = {.url = manifest, .hls = true};
-    status = sink(sink_context, &media) ? result_ok : result_oom;
-   } else {
-    status = error_bad_media(error, "invalid soundcloud response");
-   }
-   yyjson_doc_free(document);
-   return status;
-  }
+  yyjson_doc *manifest_doc = code == 200 ? json_parse(reply_text(body)) : nullptr;
   reply_free(body);
+  if(code == 200) {
+   defer yyjson_doc_free(manifest_doc);
+   strview manifest;
+   if(!json_string_view(yyjson_obj_get(yyjson_doc_get_root(manifest_doc), "url"), &manifest) || !search_https_url(manifest, "https://playback.media-streaming.soundcloud.cloud/"))
+    return error_bad_media(error, "invalid soundcloud response");
+   return sink(sink_context, &(ref_view){.url = manifest, .hls = true}) ? result_ok : result_oom;
+  }
   if(code != 401 && code != 403) break;
  }
  return error_set(error, media_rejected, error_network, "soundcloud stream request failed");

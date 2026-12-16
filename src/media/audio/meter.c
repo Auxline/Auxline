@@ -70,8 +70,8 @@ void meter_push(meter *observer, const float *interleaved) {
   const size_t end = boundary < framesamples ? boundary : framesamples;
   double envelope[2] = {observer->window.envelope[0][bin], observer->window.envelope[1][bin]};
   for(; frame_sample < end; ++frame_sample) {
-   const double left = clamp_unit(interleaved[frame_sample * 2]);
-   const double right = clamp_unit(interleaved[frame_sample * 2 + 1]);
+   const double left = clamp_unit((double)interleaved[frame_sample * 2]);
+   const double right = clamp_unit((double)interleaved[frame_sample * 2 + 1]);
    accumulate(left, first[0], second[0], &sum_squares[0], &sample_peak[0], &envelope[0]);
    accumulate(right, first[1], second[1], &sum_squares[1], &sample_peak[1], &envelope[1]);
   }

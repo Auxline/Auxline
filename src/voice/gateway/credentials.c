@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "credentials.h"
-#include "json.h"
+#include "wire.h"
 #include <openssl/crypto.h>
 #include <stdlib.h>
 #include <string.h>

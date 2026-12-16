@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "formats.h"
+#include "shared.h"
 #include "player-api.h"
 #include <time.h>
 static bool media_url(strview url) {

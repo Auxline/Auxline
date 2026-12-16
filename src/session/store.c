@@ -13,7 +13,7 @@ static bool store_text_copy(strview source, strview *out) {
 bool store_set_text(strview *target, strview source) {
  strview copy;
  if(!store_text_copy(source, &copy)) return false;
- free((void *)target->data);
+ text_free(*target);
  *target = copy;
  return true;
 }
@@ -63,7 +63,7 @@ bool store_voice_copy(const voicestate *source, voicestate *out) {
 }
 static void release_player_track(plr *player) {
  if(player->track_data && atomic_fetch_sub_explicit(&player->track_data->refs, 1, memory_order_acq_rel) == 1) free(player->track_data);
- free((void *)player->user_data_json.data);
+ text_free(player->user_data_json);
 }
 void store_clear_track(plr *player) {
  release_player_track(player);
@@ -77,8 +77,8 @@ void store_clear_track(plr *player) {
 }
 void player_free(plr *player) {
  if(!player) return;
- free((void *)player->guild_id.data);
- free((void *)player->next_encoded.data);
+ text_free(player->guild_id);
+ text_free(player->next_encoded);
  release_player_track(player);
  free(player->voice.storage);
  free(player);
@@ -102,4 +102,4 @@ void player_free(plr *player) {
  }
  return player;
 }
-void end_snapshot_free(track_end *snapshot) { free((void *)snapshot->encoded_track.data); }
+void end_snapshot_free(track_end *snapshot) { text_free(snapshot->encoded_track); }

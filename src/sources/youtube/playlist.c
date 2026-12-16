@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "playlist.h"
-#include <stddefer.h>
-#include "page.h"
 #include "shared.h"
+#include <stddefer.h>
 #include "catalog-limits.h"
 #include "embedded-json.h"
 #include <stdio.h>
@@ -133,30 +131,26 @@ invalid:
 }
 static media_result browse_next(sources_host *host, const char *version, const char *country, strview token, yyjson_doc **out, media_error_view *error) {
  *out = nullptr;
- char *payload = malloc(16384);
- if(!payload) return error_oom(error);
- int n = snprintf(payload, 16384,
-                  "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"%s\","
-                  "\"hl\":\"en\",\"gl\":\"%s\"}},\"continuation\":\"%.*s\"}",
-                  version, country, (int)token.size, token.data);
- if(n < 0 || (size_t)n >= 16384) {
-  free(payload);
-  return error_bad_media(error, "youtube continuation too large");
- }
- const strview headers[] = {text_from("Content-Type: application/json"), text_from("Accept-Language: en-US,en;q=0.9")};
- sources_http request = {
- .url = text_from("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"), .body = {payload, (size_t)n}, .headers = headers, .header_count = _Countof(headers)};
  strview body = {};
  HttpReply *owner = nullptr;
- media_result status = sources_get(host, &request, &body, &owner, error);
- free(payload);
- if(status != result_ok) return status;
- if(sources_cancelled(host)) {
-  reply_free(owner);
-  return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
+ {
+  char *payload = malloc(16384);
+  if(!payload) return error_oom(error);
+  defer free(payload);
+  const int n = snprintf(payload, 16384,
+                         "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"%s\","
+                         "\"hl\":\"en\",\"gl\":\"%s\"}},\"continuation\":\"%.*s\"}",
+                         version, country, (int)token.size, token.data);
+  if(n < 0 || (size_t)n >= 16384) return error_bad_media(error, "youtube continuation too large");
+  const strview headers[] = {text_from("Content-Type: application/json"), text_from("Accept-Language: en-US,en;q=0.9")};
+  sources_http request = {
+  .url = text_from("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"), .body = {payload, (size_t)n}, .headers = headers, .header_count = _Countof(headers)};
+  const media_result status = sources_get(host, &request, &body, &owner, error);
+  if(status != result_ok) return status;
  }
+ defer reply_free(owner);
+ if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
  *out = read_object(body);
- reply_free(owner);
  return *out ? result_ok : error_bad_media(error, "invalid youtube response");
 }
 media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_position, int64_t position, media_error_view *error) {
@@ -174,15 +168,13 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
  media_result status = sources_get(host, &(sources_http){.url = text_from(url)}, &body, &owner, error);
  if(status != result_ok) return status;
  yyjson_doc *doc = yt_extract_page(host, body, "ytInitialData");
+ defer yyjson_doc_free(doc);
  yyjson_doc *config = doc && !mix ? yt_extract_page(host, body, "ytcfg.set(") : nullptr;
  char version[65], country[3];
  const bool have_client = config && yt_browse_client(config, "WEB", version, country);
  yyjson_doc_free(config);
  reply_free(owner);
- if(sources_cancelled(host)) {
-  yyjson_doc_free(doc);
-  return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- }
+ if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
  if(!doc) return error_bad_media(error, "youtube playlist data unavailable");
  yyjson_val *root = yyjson_doc_get_root(doc);
  yyjson_val *metadata = yyjson_obj_get(yyjson_obj_get(root, "metadata"), "playlistMetadataRenderer");
@@ -193,11 +185,8 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
  strview seen[continue_limit] = {};
  playlist_progress *progress = nullptr;
  yyjson_val *entries = nullptr;
- defer {
-  yt_free_continues(seen);
-  free(progress);
-  yyjson_doc_free(doc);
- }
+ defer yt_free_continues(seen);
+ defer free(progress);
  if(mix) {
   yyjson_val *watch = yyjson_obj_get(contents, "twoColumnWatchNextResults");
   yyjson_val *panel = yyjson_obj_get(yyjson_obj_get(watch, "playlist"), "playlist");

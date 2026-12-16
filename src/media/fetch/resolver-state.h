@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "internal.h"
+#include "catalog-state.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <threads.h>

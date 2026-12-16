@@ -110,8 +110,8 @@ static int ms_component(const unsigned char *data, int len, bool last, struct no
  return no_packet_parse(data, len, p, last ? nullptr : consumed);
 }
 [[gnu::noinline]] static int ms_decode_components(OpusMSDecoder *s, const unsigned char *data, int len, float *out, int frames) {
- float temp[2 * frames];
- memset(out, 0, (size_t)frames * s->channels * sizeof *out);
+ float temp[2 * 5760];
+ memset(out, 0, (size_t)frames * (size_t)s->channels * sizeof *out);
  int off = 0;
  for(int j = 0; j < s->streams; j++) {
   struct no_packet p;

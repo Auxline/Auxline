@@ -3,6 +3,7 @@
 #include "html-parts.h"
 #include <limits.h>
 #include <stdlib.h>
+#define ZLIB_CONST
 #include <zlib.h>
 typedef struct gzip_state {
  z_stream stream;
@@ -33,7 +34,7 @@ static webcurl_result provider_body(HttpReply *response, html_reader *reader, co
 static webcurl_result inflate_body(const fetch_request *request, HttpReply *response, html_reader *reader, gzip_state *gzip, size_t *check_after, webcurl_bytes input,
                                    int64_t deadline) {
  for(;;) {
-  const webcurl_result checked = web_check_deadline(&(const media_web_check){provider_op_check, (void *)request}, deadline);
+  const webcurl_result checked = web_check_deadline(&(const media_web_check){provider_op_check, request}, deadline);
   if(checked != wc_ok) return checked;
   z_stream *stream = &gzip->stream;
   if(gzip->ended) {
@@ -44,7 +45,7 @@ static webcurl_result inflate_body(const fetch_request *request, HttpReply *resp
   const uInt available = input.len > UINT_MAX ? UINT_MAX : (uInt)input.len;
   const size_t room = gzip->left < sizeof(gzip->buffer) ? gzip->left : sizeof(gzip->buffer);
   const uInt output = room ? (uInt)room : 1;
-  stream->next_in = (z_const Bytef *)input.data;
+  stream->next_in = (const Bytef *)input.data;
   stream->avail_in = available;
   stream->next_out = gzip->buffer;
   stream->avail_out = output;
@@ -74,7 +75,7 @@ static void copy_header(const webcurl_http_head *head, const char *name, char *o
  if(webcurl_http_find(head, name, &value) == 1 && value.len < capacity) text_copyz(out, (strview){(const char *)value.data, value.len});
 }
 webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfer, HttpReply *response, size_t limit, int64_t deadline, long *http_status, bool *fully_read) {
- const media_web_check check = {provider_op_check, (void *)request};
+ const media_web_check check = {provider_op_check, request};
  webcurl_result result = wc_ok;
  gzip_state *gzip = nullptr;
  html_reader html = {.parts = request->html_parts, .count = request->html_part_count, .limit = limit};

@@ -44,7 +44,7 @@ static iorc checked_xfer(const hls_xfer_check *check) {
  if(atomic_load_explicit(&source->prefetch_awaited, memory_order_acquire)) return hls_op_check(source);
  return io_ok;
 }
-static webcurl_result transfer_check(void *opaque) { return http_checked(checked_xfer(opaque)); }
+static webcurl_result transfer_check(const void *opaque) { return http_checked(checked_xfer(opaque)); }
 static iorc transfer_status(const hls_xfer_check *check, webcurl_result result) { return http_xfer_error(checked_xfer(check), result); }
 static iorc fetch(hlssource *source, outbound_url *target, size_t limit, bool speculative, HttpReply **out) {
  *out = nullptr;
@@ -73,7 +73,7 @@ static iorc fetch(hlssource *source, outbound_url *target, size_t limit, bool sp
   for(;;) {
    bool busy = false;
    webcurl_result result = reused ? web_transfer_restart(source->connection, &request, &check, connect_by, &busy)
-                                  : web_transfer_open(&url, &request, false, (2UL * 1024UL * 1024UL), &check, connect_by, &busy, &source->connection);
+                                  : web_transfer_open(&url, &request, false, 2UL * 1024UL * 1024UL, &check, connect_by, &busy, &source->connection);
    if(result != wc_ok) {
     status = busy ? io_busy : transfer_status(&check_context, result);
     http_close(&source->connection);
@@ -219,7 +219,7 @@ static iorc parse_manifest(hlssource *source) {
 static iorc hls_segments(void *opaque, const uint64_t **end_us, size_t *count) {
  hlssource *source = opaque;
  if(!source->manifest) {
-  iorc status = fetch(source, &source->base, (1024UL * 1024UL), false, &source->manifest);
+  iorc status = fetch(source, &source->base, 1024UL * 1024UL, false, &source->manifest);
   if(status != io_ok) return status;
   status = parse_manifest(source);
   if(status != io_ok) {
@@ -242,7 +242,7 @@ static iorc fetch_segment(hlssource *source, size_t index, bool speculative, Htt
  const strview uri = index == SIZE_MAX ? source->init : source->segments[index];
  outbound_url url;
  if(!resolve_redirect(source->base.value, source->base.value_length, uri.data, uri.size, &url) || !url.https) return io_no_source;
- return fetch(source, &url, (2UL * 1024UL * 1024UL), speculative, out);
+ return fetch(source, &url, 2UL * 1024UL * 1024UL, speculative, out);
 }
 static int prefetch_main(void *opaque) {
  hlssource *source = opaque;

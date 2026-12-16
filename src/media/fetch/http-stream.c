@@ -63,7 +63,7 @@ static iorc stream_status_code(long status) {
  if(status >= 400 && status < 500 && status != 408 && status != 429) return io_no_source;
  return io_failure;
 }
-static iorc stream_check_op(streamctx *context) {
+static iorc stream_check_op(const streamctx *context) {
  if(atomic_load_explicit(&context->cancelled, memory_order_acquire)) return io_cancelled;
  return media_input_check(context->input);
 }
@@ -74,7 +74,7 @@ static void stream_reset_reply(streamctx *context) {
  context->location = (webcurl_bytes){};
  context->hls_mime = false;
 }
-static webcurl_result stream_xfer_check(void *opaque) { return http_checked(stream_check_op(opaque)); }
+static webcurl_result stream_xfer_check(const void *opaque) { return http_checked(stream_check_op(opaque)); }
 static iorc stream_xfer_status(streamctx *context, webcurl_result result) { return http_xfer_error(stream_check_op(context), result); }
 static void http_stream_close(streamctx *context) {
  context->pending = (webcurl_bytes){};

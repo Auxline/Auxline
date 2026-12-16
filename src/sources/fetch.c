@@ -116,7 +116,7 @@ media_result sources_fetch(const fetch_request *request, HttpReply **body, long 
   free(url);
   return error_set(error, result_bad_arg, bad_media_err, "invalid provider url");
  }
- const media_web_check check = {provider_op_check, (void *)request};
+ const media_web_check check = {provider_op_check, request};
  webcurl_result result = wc_invalid;
  fetch_session *session = request->session;
  web_transfer *transfer = nullptr;

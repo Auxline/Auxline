@@ -102,7 +102,7 @@ media_result bc_results(results_builder *builder, yyjson_doc *doc, cancel_check 
     detail = item->error;
    }
   }
-  free((void *)item->title.data);
+  text_free(item->title);
  }
  free(owner_canon);
  if(status == result_ok && !resolved && last_error != result_ok) {

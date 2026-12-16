@@ -34,8 +34,8 @@ typedef struct httpctx {
  iorc failure_status;
  httpblocks ranges;
 } httpctx;
-static iorc source_check_op(httpctx *context) { return media_input_check(context->input); }
-static webcurl_result src_transfer_check(void *opaque) { return http_checked(source_check_op(opaque)); }
+static iorc source_check_op(const httpctx *context) { return media_input_check(context->input); }
+static webcurl_result src_transfer_check(const void *opaque) { return http_checked(source_check_op(opaque)); }
 static iorc src_transfer_status(httpctx *context, webcurl_result result) { return http_xfer_error(source_check_op(context), result); }
 static int64_t body_deadline(int64_t deadline) {
  int64_t next;
@@ -221,7 +221,7 @@ static iorc http_source_fetch(httpctx *context, uint64_t first, uint64_t limit) 
   if(limit > context->total - first) limit = context->total - first;
  }
  uint64_t extent;
- if(limit > (uint64_t)SIZE_MAX || ckd_sub(&extent, limit, 1) || ckd_add(&last, first, extent)) return http_source_fail(context, io_bad_arg);
+ if(ckd_sub(&extent, limit, 1) || ckd_add(&last, first, extent)) return http_source_fail(context, io_bad_arg);
  for(;;) {
   result = source_check_op(context);
   if(result != io_ok) break;

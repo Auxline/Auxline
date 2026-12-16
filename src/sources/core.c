@@ -2,15 +2,10 @@
 #include "sources.h"
 #include <stddefer.h>
 #include "ascii.h"
-#include "youtube/artist.h"
-#include "youtube/formats.h"
-#include "youtube/music.h"
-#include "youtube/page.h"
-#include "youtube/player-api.h"
-#include "youtube/playlist.h"
-#include "youtube/route.h"
-#include "youtube/search.h"
 #include "youtube/shared.h"
+#include "youtube/music.h"
+#include "youtube/player-api.h"
+#include "youtube/route.h"
 #include "embedded-json.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +19,7 @@ bool yt_id_chars(strview id, bool token) {
 }
 bool yt_video_id_ok(strview id) { return id.size == 11 && yt_id_chars(id, false); }
 void yt_free_continues(strview seen[continue_limit]) {
- for(size_t i = 0; i < continue_limit; ++i) free((void *)seen[i].data);
+ for(size_t i = 0; i < continue_limit; ++i) text_free(seen[i]);
 }
 bool yt_saved_token(const strview *seen, size_t count, strview token) {
  for(size_t i = 0; i < count; ++i)

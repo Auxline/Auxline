@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "grow.h"
-#include "clients.h"
+#include "service-state.h"
 #include "decks.h"
 #include "lyrics-live.h"
 #include "log/log.h"
-#include "service-state.h"
 #include "../protocol/responses.h"
 #include <inttypes.h>
 #include <stdlib.h>

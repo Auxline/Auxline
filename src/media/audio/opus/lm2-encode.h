@@ -18,12 +18,13 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
   return 0;
  }
  unsigned a = z, f = ((32736 - z) * (16384 - d) >> 15) + 1;
- int limit = abs(gain), pos = gain > 0;
+ int limit = abs(gain);
+ unsigned pos = gain > 0;
  for(int k = 1;; k++) {
   if(k == limit || a + 2 * f >= 32768) {
    if(a + pos * f >= 32768) pos = 0;
    a += pos * f;
-   symbol(r, a, min(32768, a + f), 32768);
+   symbol(r, a, a + f < 32768 ? a + f : 32768, 32768);
    return pos ? k : -k;
   }
   a += 2 * f;
@@ -34,7 +35,7 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
  float l1 = 0, score[88];
  int y[88];
  for(int j = 0; j < n; j++) l1 += (score[j] = fabsf(x[j]));
- float scale = l1 > 1e-15f ? (k - .375f) / l1 : 0;
+ float scale = l1 > 1e-15f ? ((float)k - .375f) / l1 : 0;
  int sum = 0;
  for(int j = 0; j < n; j++) {
   y[j] = (int)(score[j] * scale);
@@ -48,7 +49,7 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
   int batch = 0;
   const float cutoff = scale > 0.f && sum + 1 < k ? 1.f / scale : INFINITY;
   for(int j = 0; j < n; j++) {
-   score[j] /= y[j] + .5f;
+   score[j] /= (float)y[j] + .5f;
    batch += score[j] >= cutoff;
   }
   if(batch && batch <= k - sum) {
@@ -56,7 +57,7 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
    for(int j = 0; j < n; j++) {
     if(score[j] >= cutoff) {
      ++y[j];
-     if(sum < k) score[j] = fabsf(x[j]) / (y[j] + .5f);
+     if(sum < k) score[j] = fabsf(x[j]) / ((float)y[j] + .5f);
     }
    }
   }
@@ -70,7 +71,7 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
     }
    y[best]++;
    sum++;
-   if(sum < k) score[best] = fabsf(x[best]) / (y[best] + .5f);
+   if(sum < k) score[best] = fabsf(x[best]) / ((float)y[best] + .5f);
   }
  }
  int last = y[n - 1];
@@ -116,10 +117,10 @@ static void write_part_lm2(struct spec *s, const float *x, int n, int b, int lm)
     l += x[i] * x[i];
     r += x[i + half] * x[i + half];
    }
-   theta = max(0, min(lev, (int)lrintf(lev * stereo_angle(l, r))));
+   theta = max(0, min(lev, (int)lrintf((float)lev * stereo_angle(l, r))));
    int h = lev / 2 + 1, tot = h * h, y = min(theta, lev - theta), lo = y * (y + 1) / 2;
    if(theta >= h) lo = tot - lo - y - 1;
-   symbol(s->r, lo, lo + y + 1, tot);
+   symbol(s->r, (uint32_t)lo, (uint32_t)(lo + y + 1), (uint32_t)tot);
   }
   int used = tellq(s->r) - t;
   b -= used;
@@ -163,9 +164,9 @@ static void write_stereo(struct spec *s, float *x, float *y, int n, int b, float
    mid += x[i] * x[i];
    side += y[i] * y[i];
   }
-  theta = max(0, min(lev, (int)lrintf(lev * stereo_angle(mid, side))));
+  theta = max(0, min(lev, (int)lrintf((float)lev * stereo_angle(mid, side))));
   const int h = lev / 2, low = theta <= h ? 3 * theta : 3 * (h + 1) + theta - h - 1;
-  symbol(s->r, low, low + (theta <= h ? 3 : 1), 4 * h + 3);
+  symbol(s->r, (uint32_t)low, (uint32_t)(low + (theta <= h ? 3 : 1)), (uint32_t)(4 * h + 3));
  }
  int used = tellq(s->r) - t;
  b -= used;
@@ -198,13 +199,13 @@ static int encode_lm2(struct no_state *s, float x[2][480], uint8_t *out, int siz
  for(int j = 0; j < bands; j++)
   for(int c = 0; c < 2; c++) {
    const float e = norm[c][j];
-   const float goal = fmaxf(-18.f, .5f * log2f(e) - norm_energy[j] / 16.f);
+   const float goal = fmaxf(-18.f, .5f * log2f(e) - (float)norm_energy[j] / 16.f);
    const float prediction = p.intra ? 0 : fmaxf(-9.f, s->channel[c].energy[j]) * (21248.f / 32768.f);
    int g = (int)lrintf(goal - prediction - memory[c]);
    g = coarse(r, max(-21, min(17, g)), budget - tell(r), probability[2][p.intra][j]);
-   levels[c][j] = prediction + memory[c] + g;
+   levels[c][j] = prediction + memory[c] + (float)g;
    errors[c][j] = goal - levels[c][j];
-   memory[c] += g - beta * g;
+   memory[c] += (float)g - beta * (float)g;
   }
  const int reserve = tell(r) + 5 <= budget;
  for(int j = 0; j < bands; j++) {
@@ -221,8 +222,8 @@ static int encode_lm2(struct no_state *s, float x[2][480], uint8_t *out, int siz
  for(int j = 0; j < bands; j++)
   if(b->fine[j] && tell(r) + 2 * b->fine[j] <= budget)
    for(int c = 0; c < 2; c++) {
-    int f = b->fine[j], steps = 1 << f, v = max(0, min(steps - 1, (int)floorf((errors[c][j] + .5f) * steps)));
-    float z = (v + .5f) / steps - .5f;
+    int f = b->fine[j], steps = 1 << f, v = max(0, min(steps - 1, (int)floorf((errors[c][j] + .5f) * (float)steps)));
+    float z = ((float)v + .5f) / (float)steps - .5f;
     raw(r, (unsigned)v, f);
     errors[c][j] -= z;
     levels[c][j] += z;
@@ -248,7 +249,7 @@ static int encode_lm2(struct no_state *s, float x[2][480], uint8_t *out, int siz
     for(int c = 0; c < 2; c++) {
      int up = errors[c][j] >= 0;
      raw(r, (unsigned)up, 1);
-     levels[c][j] += (up - .5f) / (1 << (b->fine[j] + 1));
+     levels[c][j] += ((float)up - .5f) / (float)(1 << (b->fine[j] + 1));
     }
     left -= 2;
    }
@@ -271,7 +272,7 @@ int no_stereo_10x2(struct no_state *s, const float *in, uint8_t *p, int target) 
    for(int k = 4 * edge[band]; k < 4 * edge[band + 1]; k++) {
     const float l = x[j][0][k], r = x[j][1][k];
     const float ll = l * l, rr = r * r;
-    const double both = (double)ll + rr;
+    const double both = (double)ll + (double)rr;
     left += ll;
     right += rr;
     el += ll;
@@ -298,7 +299,7 @@ int no_stereo_10x2(struct no_state *s, const float *in, uint8_t *p, int target) 
  if(header == 2) p[1] = 2;
  int offset = header, sizes[2] = {each, each};
  const int loud = power[1] > power[0];
- if(target >= 240 && target <= 400 && power[loud] > .88f * energy && power[loud] > 1e3) {
+ if(target >= 240 && target <= 400 && power[loud] > (double).88f * energy && power[loud] > 1e3) {
   p[0] = (uint8_t)(use << 3 | 7);
   p[1] = 128 | 2;
   sizes[loud] += min(64, 251 - each);

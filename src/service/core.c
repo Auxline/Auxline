@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "filter-names.h"
+#if lavalink
+#include "../compat/lavalink/lavalink.h"
+#endif
 #include <stddefer.h>
 #include "clock.h"
 #include "http-status.h"
 #include "service.h"
 #include "sources.h"
-#include "clients.h"
-#include "decks.h"
 #include "service-state.h"
+#include "decks.h"
 #include "metrics.h"
-#include "info.h"
 #include "lyrics-live.h"
 #include "player.h"
 #include "route.h"
@@ -100,6 +101,16 @@ static bool reply_metrics(Service *service, route_reply *response) {
  if(!metrics_write(body, sizeof(body), &length)) return false;
  return reply_literal(response, "text/plain; version=0.0.4; charset=utf-8", body, length);
 }
+static bool info_reply(infoview info, jsonreply *out) {
+ info.git_branch = (strview){gitbranch, sizeof(gitbranch) - 1U};
+ info.git_commit = (strview){git_rev, sizeof(git_rev) - 1U};
+ info.build_time = (uint64_t)build_ms;
+ info.commit_time = (uint64_t)commit_ms;
+#if lavalink
+ if(!info.v1) return lavalink_info(&info, out);
+#endif
+ return write_info(&info, out);
+}
 static bool response_info(Service *service, route_reply *response, strview path, bool v1) {
  infoview info = {.v1 = v1};
  strview filter_views[filter_count] = {};
@@ -173,7 +184,7 @@ static bool on_decode_track(const routerequest *request, route_reply *response) 
 static bool on_decode_tracks(const routerequest *request, route_reply *response) {
  if(!request->body_size) return response_error(response, 400, "expected between 1 and 64 encoded tracks", request->path);
  yyjson_read_err error;
- yyjson_doc *document = yyjson_read_opts((char *)request->body, request->body_size, 0, nullptr, &error);
+ yyjson_doc *document = yyjson_read_opts((char *)(uintptr_t)request->body, request->body_size, 0, nullptr, &error);
  if(!document) return decode_error(response, request->path, error.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION ? codec_nomem : codec_invalid);
  defer yyjson_doc_free(document);
  yyjson_val *root = yyjson_doc_get_root(document);

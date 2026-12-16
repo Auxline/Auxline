@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <stddef.h>
 #include <stdint.h>
+#include <stddef.h>
+typedef struct { uint32_t attempts_in_row; } reconnect_wait;
+void backoff_attempt(reconnect_wait *backoff);
+uint32_t retry_delay_s(const reconnect_wait *backoff);
+void backoff_reset(reconnect_wait *backoff);
+bool close_stops_retry(uint16_t code);
+[[nodiscard]] const char *voice_close_reason(uint16_t code);
 typedef struct {
  int64_t expires_at_ns;
  bool active;
@@ -24,3 +30,10 @@ int64_t heartbeat_nonce(const heartbeat_watch *watchdog, int64_t now_ms);
 bool heartbeat_sent(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns);
 bool heartbeat_ack(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns, int64_t *rtt_ms);
 void heartbeat_reset(heartbeat_watch *watchdog);
+typedef struct {
+ uint16_t last;
+ bool initialized;
+} seq_tracker;
+void seq_reset(seq_tracker *tracker);
+bool seq_observe(seq_tracker *tracker, uint16_t sequence, bool *gap);
+int sequence_ack(const seq_tracker *tracker);

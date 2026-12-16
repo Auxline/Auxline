@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "page.h"
+#include "shared.h"
 #include "embedded-json.h"
 static bool name_byte(unsigned char c) { return !script_space(c) && c != '/' && c != '>' && c != '=' && c != '<' && c != 0; }
 static size_t html_find_end(strview page, size_t from, const char *needle) {

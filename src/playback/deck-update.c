@@ -2,7 +2,7 @@
 #include "deck-update.h"
 #include "audio-levels.h"
 #include "deck-events.h"
-#include "deck-filters.h"
+#include "track.h"
 #include "deck-frames.h"
 #include "deck-media.h"
 #include "deck-timeline.h"

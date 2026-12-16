@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <stddefer.h>
 #include "player-api.h"
-#include "formats.h"
+#include "shared.h"
 #include "log/log.h"
 #include "oauth.h"
-#include "shared.h"
 #include "embedded-json.h"
 #include "webcurl.h"
 #include <stdio.h>

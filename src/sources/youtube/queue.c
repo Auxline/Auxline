@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "queue.h"
-#include "artist.h"
-#include "music-render.h"
 #include "shared.h"
+#include "music.h"
 #include "catalog-limits.h"
 #include <stddefer.h>
 #include <stdio.h>

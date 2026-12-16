@@ -147,7 +147,7 @@ static bool parse_root(ParsedPatch *owned_patch, const yyjson_val *root, patchst
 }
 ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, bool compat) {
  *status = patch_invalid;
- yyjson_doc *document = yyjson_read_opts((char *)data, size, YYJSON_READ_ALLOW_BOM, nullptr, nullptr);
+ yyjson_doc *document = yyjson_read(data, size, YYJSON_READ_ALLOW_BOM);
  if(!document) return nullptr;
  defer yyjson_doc_free(document);
  const yyjson_val *root = yyjson_doc_get_root(document);
@@ -188,7 +188,7 @@ void keep_track(ParsedPatch *patch) {
  patch->patch.track = nullptr;
  patch->patch.encoded_track = (strview){};
  patch->patch.wanted_rendition = (strview){};
- free((void *)patch->patch.user_data_json.data);
+ text_free(patch->patch.user_data_json);
  patch->patch.user_data_json = (strview){};
  patch->patch.set_paused = false;
  patch->patch.set_position = false;
@@ -198,7 +198,7 @@ void keep_track(ParsedPatch *patch) {
 void patch_free(ParsedPatch *patch) {
  if(!patch) return;
  free(patch->decoded_track);
- free((void *)patch->patch.user_data_json.data);
+ text_free(patch->patch.user_data_json);
  yyjson_doc_free(patch->document);
  free(patch);
 }

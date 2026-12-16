@@ -3,8 +3,6 @@
 #include <stddefer.h>
 #include "audio-levels.h"
 #include "deck-events.h"
-#include "deck-filters.h"
-#include "timeline.h"
 #include "track.h"
 #include <string.h>
 void deck_cancel_locked(Deck *deck) { cancel_request(deck->active_cancel); }

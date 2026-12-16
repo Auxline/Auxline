@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "music-render.h"
+#include "music.h"
 #include "../metadata.h"
 #include <stddefer.h>
-#include "page.h"
 #include "shared.h"
 #include "catalog-limits.h"
 #include <stdio.h>

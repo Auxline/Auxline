@@ -29,7 +29,7 @@ static void conceal_record(struct conceal *s, const float *out, int n, int ch) {
  double sum = 0;
  for(int i = 0; i < total; i++) {
   float x = out[i];
-  sum += (double)x * x;
+  sum += (double)x * (double)x;
   if(sum >= loud) break;
  }
  float rms = sqrtf((float)(sum / total));
@@ -49,7 +49,7 @@ static void conceal_scan(struct conceal *s, int ch) {
  float history[296];
  for(int j = 0; j < 296; j++) history[j] = conceal_mono(s, (int)s->progress.cursor - 1 - 4 * j, ch);
  double xx = 1e-10;
- for(int j = 0; j < 104; j++) xx += history[j] * history[j];
+ for(int j = 0; j < 104; j++) xx += (double)(history[j] * history[j]);
  float best = .52f;
  for(int lag = 24; lag < 192; lag += 8) {
   sum8 xy = {}, yy = {1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10};
@@ -71,14 +71,14 @@ static void conceal_scan(struct conceal *s, int ch) {
  double xy = 0, yy = 1e-10;
  for(int j = 0; j < 104; j++) {
   float b = history[j + 192];
-  xy += history[j] * b;
-  yy += b * b;
+  xy += (double)(history[j] * b);
+  yy += (double)(b * b);
  }
  if((float)(xy / sqrt(xx * yy)) - .00014f * 768.f > best) s->period = 768;
 }
 static float conceal_noise(struct conceal *s, int c, float floor) {
  s->progress.rng = s->progress.rng * 1664525u + 1013904223u;
- const float white = ((int)(s->progress.rng >> 16) - 32768) / 32768.f;
+ const float white = (float)((int)(s->progress.rng >> 16) - 32768) / 32768.f;
  s->progress.noise[c] = .62f * s->progress.noise[c] + .38f * white;
  return floor * 2.9f * s->progress.noise[c];
 }

@@ -11,7 +11,7 @@
 #include "audio-levels.h"
 #include "../audio.h"
 #include "../voice/transport/wake-signal.h"
-#include "timeline.h"
+#include "track.h"
 #include <threads.h>
 #include <stdatomic.h>
 #include <stdio.h>
