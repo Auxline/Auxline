@@ -20,8 +20,9 @@ static bool ws_open_listener(struct ws_server *server, const char *host, uint16_
  webcurl_address address;
  size_t count = 0;
  webcurl_result result;
- memcpy(url.host, host, strlen(host) + 1U);
- if(webcurl_url_resolve(&url, nullptr, &address, 1, &count) != wc_ok || !count) {
+ const size_t length = strlen(host);
+ if(length <= url_host_max) memcpy(url.host, host, length + 1U);
+ if(length > url_host_max || webcurl_url_resolve(&url, nullptr, &address, 1, &count) != wc_ok || !count) {
   ws_set_error(error, error_capacity, "unable to resolve bind address");
   return false;
  }

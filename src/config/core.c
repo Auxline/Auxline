@@ -6,6 +6,7 @@
 #include "../filter-names.h"
 #include "../audio.h"
 #include "../sources/catalog-limits.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@ static bool fail(const char **error, const char *message) {
 static bool blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 void config_free(config *config) {
  if(!config) return;
+ free(config->host);
  free(config->password);
  free(config->token);
  free(config->sources);
@@ -30,6 +32,10 @@ static char *read_config(size_t *length, const char **error) {
   return nullptr;
  }
  FILE *file = fopen("auxline.conf", "rb");
+ if(!file && errno == ENOENT) {
+  *length = 0;
+  return buffer;
+ }
  if(file) {
   *length = fread(buffer, 1, config_max_bytes + 1, file);
   const bool failed = ferror(file) != 0;
@@ -125,12 +131,6 @@ static bool apply_setting(config *cfg, strview key, strview value, bool quoted, 
   return true;
  }
  if(!quoted) return fail(error, "text settings must be quoted");
- if(text_is(key, "host")) {
-  if(text_is(value, "0.0.0.0")) cfg->listen_all = true;
-  else if(text_is(value, "127.0.0.1")) cfg->listen_all = false;
-  else return fail(error, "host must be 127.0.0.1 or 0.0.0.0");
-  return true;
- }
  if(text_is(key, "sources")) return set_list(&cfg->sources, &cfg->source_count, value, error);
  if(text_is(key, "clients")) {
   if(!set_list(&cfg->clients, &cfg->client_count, value, error)) return false;
@@ -148,9 +148,8 @@ static bool apply_setting(config *cfg, strview key, strview value, bool quoted, 
    }
   return fail(error, "log must be debug, info, warn or error");
  }
- const bool password = text_is(key, "password");
- if(password || text_is(key, "token")) {
-  char **target = password ? &cfg->password : &cfg->token;
+ char **target = text_is(key, "host") ? &cfg->host : text_is(key, "password") ? &cfg->password : text_is(key, "token") ? &cfg->token : nullptr;
+ if(target) {
   char *copy = strndup(value.data, value.size);
   if(!copy) return fail(error, "out of memory");
   free(*target);
@@ -181,7 +180,8 @@ static bool parse_config(config *config, const char *content, size_t length, con
   }
   if(!apply_setting(config, text_view(key, key_length), text_view(p, (size_t)(stop - p)), quoted, error)) return false;
  }
- if(!config->password || !config->password[0]) return fail(error, "password must be set");
+ if((!config->host && !(config->host = strdup("0.0.0.0"))) || (!config->password && !(config->password = strdup("youshallnotpass")))) return fail(error, "out of memory");
+ if(!config->password[0]) return fail(error, "password must be set");
  return (config->source_count != SIZE_MAX ||
          set_list(&config->sources, &config->source_count, text_from("youtube,spotify,applemusic,soundcloud,deezer,amazonmusic,audius,bandcamp"), error)) &&
         (config->client_count != SIZE_MAX || set_list(&config->clients, &config->client_count, text_from("visionos,cast,tv"), error));

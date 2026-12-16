@@ -5,7 +5,7 @@
 #include <stdint.h>
 typedef struct config {
  uint16_t port;
- bool listen_all;
+ char *host;
  char *password;
  char **sources;
  size_t source_count;

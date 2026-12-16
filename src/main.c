@@ -78,9 +78,8 @@ int main(void) {
   goto cleanup;
  }
  bind_service(adapter, service);
- const char *host = config->listen_all ? "0.0.0.0" : "127.0.0.1";
  callbacks = adapter_cbs();
- server_status = ws_server_create(host, config->port, &callbacks, adapter, &server, server_error, sizeof(server_error));
+ server_status = ws_server_create(config->host, config->port, &callbacks, adapter, &server, server_error, sizeof(server_error));
  if(server_status != ws_ok) {
   log_line(log_error, "server", "transport startup failed%s%s · status %d", server_error[0] ? " · " : "", server_error, (int)server_status);
   goto cleanup;
@@ -98,7 +97,7 @@ int main(void) {
   log_line(log_error, "server", "startup failed · runtime timer");
   goto cleanup;
  }
- log_line(log_info, "server", "auxline %s · listening · %s:%u", shown_version, host, (unsigned int)config->port);
+ log_line(log_info, "server", "auxline %s · listening · %s:%u", shown_version, config->host, (unsigned int)config->port);
  char clients[64] = "";
  for(size_t i = 0, used = 0; i < config->client_count && used < sizeof(clients); ++i)
   used += (size_t)snprintf(clients + used, sizeof(clients) - used, "%s%s", i ? " → " : "", config->clients[i]);
