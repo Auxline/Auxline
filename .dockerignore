@@ -6,4 +6,4 @@
 .github/*
 !.github/launch
 !src
-!auxline.conf
+!auxline.example.conf

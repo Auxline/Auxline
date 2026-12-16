@@ -24,7 +24,7 @@
 
 ### setup
 
-grab [`compose.yaml`](compose.yaml) and [`auxline.conf`](auxline.conf), edit the conf and run:
+grab [`compose.yaml`](compose.yaml) and [`auxline.example.conf`](auxline.example.conf), save it as `auxline.conf`, edit it and run:
 
 ```sh
 docker compose up -d
@@ -109,7 +109,7 @@ auxline speaks the current lavalink v4 api and nothing older. deprecated fields 
 
 ### config
 
-everything lives in [`auxline.conf`](auxline.conf). most keys explain themselves, the ones that don't:
+everything lives in [`auxline.example.conf`](auxline.example.conf). most keys explain themselves, the ones that don't:
 
 - `filter_ramp`, `seek_ramp`, `pause_ramp`: fade length in ms, default `250`, max `1000`, `0` disables
 - `clients`: youtube clients to try in order
