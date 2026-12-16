@@ -127,32 +127,25 @@ bool url_catalog_path(const char *input, size_t input_length, const char *host, 
  if(memchr(input, '\0', input_length)) return false;
  const size_t prefix_length = url_prefix((strview){input, input_length});
  if(!prefix_length) return false;
- size_t slash = prefix_length;
- while(slash < input_length && input[slash] != '/') ++slash;
- if(slash == input_length || slash == prefix_length) return false;
- const size_t auth_len = slash - prefix_length;
- if(auth_len != host_length || !srcurl_matches_domain(input + prefix_length, auth_len, host, host_length)) return false;
- *path = (strview){input + slash + 1, input_length - slash - 1};
+ strview tail = {input + prefix_length, input_length - prefix_length};
+ const strview authority = text_split(&tail, '/');
+ if(!tail.data || !authority.size || !text_equal_ci(authority, (strview){host, host_length})) return false;
+ *path = tail;
  return true;
 }
 bool url_parts(const char *input, size_t input_length, char separator, strview *type, strview *id) {
  *type = *id = (strview){};
  if(memchr(input, '\0', input_length)) return false;
- const char *split = memchr(input, separator, input_length);
- if(!split) return false;
- const size_t type_len = (size_t)(split - input);
- const strview kind = {input, type_len};
- if(!text_is(kind, "track") && !text_is(kind, "album") && !text_is(kind, "playlist") && !text_is(kind, "artist")) return false;
- const char *id_data = split + 1;
- size_t id_length = input_length - type_len - 1;
+ strview tail = {input, input_length};
+ const strview kind = text_split(&tail, separator);
+ if(!tail.data || (!text_is(kind, "track") && !text_is(kind, "album") && !text_is(kind, "playlist") && !text_is(kind, "artist"))) return false;
  if(separator == '/') {
   size_t end = 0;
-  while(end < id_length && id_data[end] != '?' && id_data[end] != '#') ++end;
-  id_length = end;
-  if(id_length && id_data[id_length - 1] == '/') --id_length;
+  while(end < tail.size && tail.data[end] != '?' && tail.data[end] != '#') ++end;
+  tail.size = end - (end && tail.data[end - 1] == '/');
  }
- if(!id_length) return false;
+ if(!tail.size) return false;
  *type = kind;
- *id = (strview){id_data, id_length};
+ *id = tail;
  return true;
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nonce.h"
 #include "crypto.h"
-#include "rtp-cipher.h"
 #include <stdlib.h>
 #include <string.h>
 struct VoiceRtpNonceEntry {

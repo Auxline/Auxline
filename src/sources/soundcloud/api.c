@@ -138,11 +138,7 @@ media_result sc_media(strview id, fetch_session *session, cancel_check is_cancel
    reply_free(body);
    strview manifest;
    if(json_string_view(yyjson_obj_get(yyjson_doc_get_root(document), "url"), &manifest) && search_https_url(manifest, "https://playback.media-streaming.soundcloud.cloud/")) {
-    const ref_view media = {.flags = has_mime | media_has_codec,
-                            .url = manifest,
-                            .mime_type = text_from("application/vnd.apple.mpegurl"),
-                            .codec = text_from("mp4a.40.2"),
-                            .source_name = text_from("soundcloud")};
+    const ref_view media = {.url = manifest, .hls = true};
     status = sink(sink_context, &media) ? result_ok : result_oom;
    } else {
     status = error_bad_media(error, "invalid soundcloud response");

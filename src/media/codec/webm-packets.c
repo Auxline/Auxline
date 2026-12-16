@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "byte-order.h"
 #include "webm-packets.h"
 #include "opus-header.h"
 #include "webm-lacing.h"
@@ -44,22 +43,18 @@ static mediastatus webm_grow_block(WebmDemuxer *demuxer, size_t needed) {
  return media_ok;
 }
 static mediastatus webm_check_pts(WebmDemuxer *demuxer, int64_t pts_ns) {
- if(demuxer->has_last_pts && pts_ns < demuxer->last_pts_ns) return invalid_media;
+ if(pts_ns < demuxer->last_pts_ns) return invalid_media;
  demuxer->last_pts_ns = pts_ns;
- demuxer->has_last_pts = 1;
- if(!demuxer->has_anchor) {
-  demuxer->pending_anchor = pts_ns > 0 ? (uint64_t)pts_ns : 0;
-  demuxer->has_anchor = 1;
- }
+ if(demuxer->pending_anchor == UINT64_MAX) demuxer->pending_anchor = pts_ns > 0 ? (uint64_t)pts_ns : 0;
  return media_ok;
 }
 static mediastatus webm_finish_cluster(WebmDemuxer *demuxer) {
  if(!demuxer->has_cluster_ts) return invalid_media;
- if(demuxer->has_anchor) {
+ if(demuxer->pending_anchor != UINT64_MAX) {
   const mediastatus status = cue_insert(&demuxer->observed, demuxer->pending_anchor, demuxer->cluster_start);
   if(status != media_ok) return status;
  }
- demuxer->has_anchor = 0;
+ demuxer->pending_anchor = UINT64_MAX;
  demuxer->has_cluster_ts = 0;
  demuxer->cluster_end = 0;
  demuxer->cluster_unknown = 0;
@@ -77,8 +72,7 @@ static mediastatus webm_read_block(WebmDemuxer *demuxer, const ebml_element *ele
   const mediastatus status = webm_cursor_read(demuxer, prefix, sizeof(prefix), element->end);
   if(status != media_ok) return status;
   ebml_vint number;
-  size_t consumed;
-  if(!ebml_vint_decode(prefix, sizeof(prefix), 0, &number, &consumed)) return invalid_media;
+  if(!ebml_vint_decode(prefix, sizeof(prefix), 0, &number)) return invalid_media;
   if(number.value != demuxer->track) return media_ok;
   head = sizeof(prefix);
  } else if(borrow && demuxer->io.borrow) {
@@ -98,13 +92,10 @@ static mediastatus webm_read_block(WebmDemuxer *demuxer, const ebml_element *ele
 }
 static mediastatus webm_parse_block(WebmDemuxer *demuxer, const uint8_t *bytes, size_t size, int64_t padding) {
  ebml_vint number = {};
- size_t consumed = 0;
- if(!ebml_vint_decode(bytes, size, 0, &number, &consumed)) return invalid_media;
+ if(!ebml_vint_decode(bytes, size, 0, &number)) return invalid_media;
  if(number.value != demuxer->track) return media_ok;
- if(size - consumed < 3 || !demuxer->has_cluster_ts) return invalid_media;
- const uint16_t raw_relative = (uint16_t)read_be(bytes + consumed, 2);
- int16_t relative = 0;
- memcpy(&relative, &raw_relative, sizeof(relative));
+ if(size - number.width < 3 || !demuxer->has_cluster_ts) return invalid_media;
+ const int16_t relative = block_relative(bytes + number.width);
  int64_t absolute = 0;
  int64_t pts_ns = 0;
  mediastatus status = webm_block_ts(demuxer, demuxer->cluster_time, relative, &absolute, &pts_ns);
@@ -115,10 +106,10 @@ static mediastatus webm_parse_block(WebmDemuxer *demuxer, const uint8_t *bytes, 
   webm_queue_packet(demuxer, demuxer->pending_pad_packet);
   demuxer->pending_pad_packet = nullptr;
  }
- const uint8_t flags = bytes[consumed + 2u];
+ const uint8_t flags = bytes[number.width + 2u];
  const unsigned mode = (unsigned)((flags >> 1) & 3u);
- const uint8_t *payload = bytes + consumed + 3u;
- const size_t payload_size = size - consumed - 3u;
+ const uint8_t *payload = bytes + number.width + 3u;
+ const size_t payload_size = size - number.width - 3u;
  if(!payload_size) return invalid_media;
  const size_t *frame_sizes = &payload_size;
  size_t frame_count = 1;
@@ -205,12 +196,9 @@ static mediastatus webm_parse_group(WebmDemuxer *demuxer, const ebml_element *gr
  mediastatus status = media_ok;
  if(group->unknown) return invalid_media;
  while(demuxer->position < group->end) {
-  if(!budget) return invalid_media;
-  --budget;
   ebml_element child = {};
-  status = webm_element(demuxer, group->end, &child);
+  status = webm_child(demuxer, group->end, &budget, &child);
   if(status != media_ok) return status;
-  if(child.unknown) return invalid_media;
   if(child.id == UINT32_C(0xa1)) {
    if(found_block || child.end == child.data) return invalid_media;
    found_block = 1;

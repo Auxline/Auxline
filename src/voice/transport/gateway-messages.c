@@ -5,18 +5,12 @@
 #include "../dave/context.h"
 #include "../gateway/json.h"
 #include "../gateway/sequence.h"
-#include "../timing.h"
 #include "crypto.h"
 #include "rtp-cipher.h"
 #include "send.h"
 #include "udp.h"
 #include <stdatomic.h>
 #include <string.h>
-static bool json_string_equals(const yyjson_val *value, const char *expected) {
- if(!yyjson_is_str(value)) return false;
- const size_t length = yyjson_get_len(value);
- return length == strlen(expected) && memcmp(yyjson_get_str(value), expected, length) == 0;
-}
 void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t length) {
  if(!bytes) return;
  yyjson_doc *document = json_parse_gw(bytes, length);
@@ -26,21 +20,13 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
  }
  const yyjson_val *root = yyjson_doc_get_root(document);
  uint64_t opcode_value = 0;
- if(!uint_field(root, "op", UINT8_MAX, &opcode_value)) {
-  yyjson_doc_free(document);
-  request_retry(transport, retry_protocol_error);
-  return;
- }
+ if(!uint_field(root, "op", UINT8_MAX, &opcode_value)) goto invalid;
  const uint8_t opcode = (uint8_t)opcode_value;
  bool sequence_gap = false;
  uint64_t sequence_value = 0;
  const bool sequence_valid = uint_field(root, "seq", UINT16_MAX, &sequence_value);
  const bool sequence_fresh = sequence_valid && seq_observe(&transport->gateway_seq, (uint16_t)sequence_value, &sequence_gap);
- if(sequence_gap || (!sequence_valid && yyjson_obj_get(root, "seq"))) {
-  yyjson_doc_free(document);
-  request_retry(transport, retry_protocol_error);
-  return;
- }
+ if(sequence_gap || (!sequence_valid && yyjson_obj_get(root, "seq"))) goto invalid;
  const yyjson_val *data = yyjson_obj_get(root, "d");
  switch(opcode) {
  case 8: {
@@ -92,8 +78,8 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   size_t mode_max = 0;
   const yyjson_val *mode = nullptr;
   yyjson_arr_foreach(modes, mode_index, mode_max, mode) {
-   aes_advertised |= json_string_equals(mode, "aead_aes256_gcm_rtpsize");
-   xchacha_offered |= json_string_equals(mode, "aead_xchacha20_poly1305_rtpsize");
+   aes_advertised |= yyjson_equals_str(mode, "aead_aes256_gcm_rtpsize");
+   xchacha_offered |= yyjson_equals_str(mode, "aead_xchacha20_poly1305_rtpsize");
   }
   const voice_cipher selected_cipher = pick_cipher(aes_advertised, xchacha_offered, has_aesgcm());
   if(!transport->dave || selected_cipher == voice_cipher_none || !voice_start_udp(transport, ip, ip_length, (int)port_value)) {
@@ -116,7 +102,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   const bool valid_version = transport->dave && uint_field(data, "dave_protocol_version", max_dave_version, &version_value);
   const bool valid_secret = gateway_read_key(data, secret);
   if(!transport->protocol_selected || transport->udp == voice_bad_udp || transport->udp_key_ready || transport->aead_context || transport->cipher == voice_cipher_none ||
-     !json_string_equals(mode, expected_mode) || !valid_version || !valid_secret) {
+     !yyjson_equals_str(mode, expected_mode) || !valid_version || !valid_secret) {
    request_retry(transport, retry_crypto_error);
    break;
   }
@@ -210,6 +196,10 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
  }
  }
  yyjson_doc_free(document);
+ return;
+invalid:
+ yyjson_doc_free(document);
+ request_retry(transport, retry_protocol_error);
 }
 void gateway_on_binary(VoiceTransport *transport, const uint8_t *bytes, size_t length) {
  if(!bytes) return;

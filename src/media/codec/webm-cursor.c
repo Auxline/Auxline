@@ -23,19 +23,15 @@ mediastatus webm_cursor_read(WebmDemuxer *demuxer, uint8_t *buffer, size_t size,
 }
 mediastatus webm_cursor_vint(WebmDemuxer *demuxer, uint64_t limit, ebml_vint *value) {
  uint8_t bytes[8] = {};
- size_t consumed = 0;
  *value = (typeof(*value)){};
  if(demuxer->position >= limit) return invalid_media;
  mediastatus status = webm_cursor_read(demuxer, bytes, 1, limit);
  if(status != media_ok) return status;
  const unsigned width = ebml_vint_width(bytes[0], 0);
  if(!width) return invalid_media;
- if(width > 1) {
-  status = webm_cursor_read(demuxer, bytes + 1, width - 1u, limit);
-  if(status != media_ok) return status;
- }
- if(!ebml_vint_decode(bytes, width, 0, value, &consumed) || consumed != width) return invalid_media;
- return media_ok;
+ status = webm_cursor_read(demuxer, bytes + 1, width - 1u, limit);
+ if(status != media_ok) return status;
+ return ebml_vint_decode(bytes, width, 0, value) ? media_ok : invalid_media;
 }
 mediastatus webm_element(WebmDemuxer *demuxer, uint64_t limit, ebml_element *element) {
  uint8_t header[12];
@@ -46,19 +42,19 @@ mediastatus webm_element(WebmDemuxer *demuxer, uint64_t limit, ebml_element *ele
  if(status != media_ok) return status;
  const unsigned id_width = ebml_vint_width(header[0], 1);
  if(!id_width) return invalid_media;
- if(id_width > 1) {
-  status = webm_cursor_read(demuxer, header + 2, id_width - 1u, limit);
-  if(status != media_ok) return status;
- }
+ status = webm_cursor_read(demuxer, header + 2, id_width - 1u, limit);
+ if(status != media_ok) return status;
  const unsigned size_width = ebml_vint_width(header[id_width], 0);
  if(!size_width || size_width > demuxer->max_size_len) return invalid_media;
- if(size_width > 1) {
-  status = webm_cursor_read(demuxer, header + id_width + 1u, size_width - 1u, limit);
-  if(status != media_ok) return status;
- }
- const size_t header_size = (size_t)id_width + size_width;
- if(!ebml_element_decode(header, header_size, start, limit, element)) return invalid_media;
- return media_ok;
+ status = webm_cursor_read(demuxer, header + id_width + 1u, size_width - 1u, limit);
+ if(status != media_ok) return status;
+ return ebml_element_decode(header, (size_t)id_width + size_width, start, limit, element) ? media_ok : invalid_media;
+}
+mediastatus webm_child(WebmDemuxer *demuxer, uint64_t end, size_t *budget, ebml_element *child) {
+ if(!*budget) return invalid_media;
+ --*budget;
+ const mediastatus status = webm_element(demuxer, end, child);
+ return status == media_ok && child->unknown ? invalid_media : status;
 }
 mediastatus webm_int(WebmDemuxer *demuxer, const ebml_element *element, uint64_t *value) {
  uint8_t bytes[8] = {};

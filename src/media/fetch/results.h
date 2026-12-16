@@ -9,3 +9,8 @@ size_t results_count(const results_builder *result);
 bool results_has_id(const results_builder *result, strview id);
 void results_set_partial(results_builder *result, bool partial);
 void results_select(results_builder *result, int32_t selected);
+static inline media_result results_finish(results_builder **out, results_builder *builder, media_result status) {
+ if(status == result_ok) *out = builder;
+ else results_free(builder);
+ return status;
+}

@@ -7,15 +7,6 @@
 #include <stdint.h>
 static constexpr uint32_t envelope_bins = 32;
 static constexpr uint32_t meter_bands = 8;
-static constexpr uint32_t collection_has_kind = 0x00000001;
-static constexpr uint32_t collection_has_id = 0x00000002;
-static constexpr uint32_t collection_has_uri = 0x00000004;
-static constexpr uint32_t collection_has_author = 0x00000010;
-static constexpr uint32_t collection_total = 0x00000040;
-static constexpr uint32_t collection_duration = 0x00000200;
-static constexpr uint32_t media_has_len = 0x00000001;
-static constexpr uint32_t has_mime = 0x00000002;
-static constexpr uint32_t media_has_codec = 0x00000004;
 typedef struct media_catalog media_catalog;
 typedef struct media_resolver media_resolver;
 typedef struct cancel_token cancel_token;
@@ -39,7 +30,6 @@ typedef enum media_result : uint32_t {
 typedef enum media_error_code : uint32_t {
  error_no_matches = 0,
  error_no_source = 1,
- error_config = 2,
  bad_media_err = 3,
  error_decode = 4,
  error_encode = 5,
@@ -52,14 +42,14 @@ typedef enum media_error_code : uint32_t {
  error_timeout = 12
 } media_error_code;
 typedef enum load_kind { load_empty = 0, load_track = 1, load_search = 2, load_playlist = 3 } load_kind;
-typedef enum collection_kind { collection_playlist = 0, collection_album = 1, collection_artist = 2, collection_mix = 3, collection_radio = 4 } collection_kind;
+typedef enum collection_kind : uint8_t { collection_unknown, collection_playlist, collection_album, collection_artist, collection_mix, collection_radio } collection_kind;
 typedef struct media_error_view {
  media_error_code code;
  strview detail;
 } media_error_view;
 typedef struct collection_view {
- uint32_t kind;
- uint32_t flags;
+ collection_kind kind;
+ bool has_total, has_duration;
  strview identifier;
  strview uri;
  strview artwork_url;
@@ -68,12 +58,10 @@ typedef struct collection_view {
  strview source_name;
  uint64_t total_tracks;
  uint64_t known_dur_ms;
- uint64_t total_duration_ms;
- size_t loaded_tracks;
 } collection_view;
 typedef struct load_result_view {
  uint32_t type;
- uint32_t flags;
+ bool has_collection, partial;
  const trackref *tracks;
  size_t track_count;
  strview playlist_name;
@@ -81,17 +69,10 @@ typedef struct load_result_view {
  collection_view collection;
 } load_result_view;
 typedef struct ref_view {
- uint32_t flags;
  strview url;
- strview mime_type;
- strview codec;
- strview rendition_id;
- strview source_name;
  uint64_t content_length;
- uint16_t itag;
- int64_t src_start_ms;
- int64_t src_end_ms;
  media_input *input;
+ bool length_known, immutable, hls;
 } ref_view;
 typedef struct resolve_tally {
  uint64_t ok;

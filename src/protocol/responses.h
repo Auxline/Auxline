@@ -28,7 +28,6 @@ bool reply_load_failure(media_error_code code, jsonreply *out);
 void json_reply_free(jsonreply *response);
 bool write_info(const infoview *info, jsonreply *out);
 bool response_ready(strview session_id, bool resumed, jsonreply *out);
-bool response_track(const trackref *track, strview encoded, jsonreply *out);
 bool reply_player(const plr *player, int64_t time_ms, jsonreply *out);
 bool reply_players(plr *const *players, size_t count, int64_t time_ms, jsonreply *out);
 bool reply_player_update(const plrupdate *update, int64_t time_ms, jsonreply *out);

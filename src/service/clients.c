@@ -36,7 +36,7 @@ void deliver_event(Service *service, strview session_id, char **data, size_t siz
  if(!*tail) {
   const size_t i = client_index(service, session_id);
   if(i < service->client_count) {
-   (void)service->send(service->send_context, service->clients[i].connection, *data, size);
+   service->send(service->send_context, service->clients[i].connection, *data, size);
    return;
   }
  }
@@ -68,7 +68,6 @@ static void release_held(Service *service, const char *session_id, void *connect
 static bool client_attach(Service *service, strview session_id, void *connection, bool v1) {
  const size_t i = client_index(service, session_id);
  if(i == service->client_count) {
-  if(service->client_count >= registry_cap) return false;
   if(service->client_count == service->client_capacity) {
    struct ServiceClient *clients = grow_array(service->clients, &service->client_capacity, service->client_count + 1U, 16, registry_cap, sizeof(*service->clients));
    if(!clients) return false;
@@ -93,8 +92,7 @@ static bool client_detach(Service *service, void *connection, strview session_id
 static bool identity_track(Service *service, strview session_id) {
  if(identity_index(service, session_id) < service->id_session_count) return true;
  if(service->id_session_count >= registry_cap) return false;
- text_copyz(service->id_sessions[service->id_session_count], session_id);
- ++service->id_session_count;
+ text_copyz(service->id_sessions[service->id_session_count++], session_id);
  return true;
 }
 static void prune_sessions(Service *service, uint64_t now_ms) {
@@ -111,28 +109,27 @@ static void prune_sessions(Service *service, uint64_t now_ms) {
   if(index != service->id_session_count) memcpy(service->id_sessions[index], service->id_sessions[service->id_session_count], session_id_cap);
  }
 }
+static void service_prune(Service *service, uint64_t now_ms) {
+ registry_prune(service->registry, now_ms);
+ prune_sessions(service, now_ms);
+ deck_tick(service, now_ms);
+}
 void clients_free(Service *service) {
  uint64_t now_ms = 0;
  if(mono_ms(&now_ms)) {
-  for(size_t index = 0; index < service->client_count; ++index) {
-   strview session_id = {service->clients[index].session_id, session_id_len};
-   registry_drop(service->registry, session_id, now_ms);
-  }
+  for(size_t index = 0; index < service->client_count; ++index) registry_drop(service->registry, (strview){service->clients[index].session_id, session_id_len}, now_ms);
  }
  release_held(service, nullptr, nullptr);
  free(service->id_sessions);
  free(service->clients);
 }
 service_rc service_ws_open(Service *service, void *connection, bool v1, strview user_id, strview client_name, strview wanted_session_id, uint64_t now_ms, char *session_id_out) {
- registry_prune(service->registry, now_ms);
- prune_sessions(service, now_ms);
- deck_tick(service, now_ms);
+ service_prune(service, now_ms);
  char session_buf[session_id_cap] = {};
  const strview session_id = {session_buf, session_id_len};
  const bool resumed = session_id_valid(wanted_session_id.data, wanted_session_id.size) && registry_resume(service->registry, wanted_session_id, user_id, now_ms);
- if(resumed) {
-  memcpy(session_buf, wanted_session_id.data, session_id_len);
- } else {
+ if(resumed) memcpy(session_buf, wanted_session_id.data, session_id_len);
+ else {
   registry_rc status = reg_rejected;
   for(unsigned int attempt = 0; attempt < 4 && status == reg_rejected; ++attempt) {
    if(!new_session_id(session_buf)) return svc_rejected;
@@ -162,7 +159,7 @@ service_rc service_ws_open(Service *service, void *connection, bool v1, strview 
  if(resumed) release_held(service, session_buf, connection);
  route_reply stats_response = {};
  if(!v1 && stats_reply(service, &stats_response, false, true)) {
-  (void)service->send(service->send_context, connection, stats_response.body.data, stats_response.body.size);
+  service->send(service->send_context, connection, stats_response.body.data, stats_response.body.size);
   http_reply_free(&stats_response);
  }
  memcpy(session_id_out, session_buf, session_id_cap);
@@ -185,9 +182,7 @@ bool send_to_session(Service *service, strview session_id, const char *data, siz
  return i < service->client_count && service->send(service->send_context, service->clients[i].connection, data, size);
 }
 void service_tick(Service *service, uint64_t now_ms) {
- registry_prune(service->registry, now_ms);
- prune_sessions(service, now_ms);
- deck_tick(service, now_ms);
+ service_prune(service, now_ms);
  if(service->lyrics) lyrics_tick(service, now_ms);
  size_t index = 0;
  while(index < service->client_count) {
@@ -219,7 +214,7 @@ void service_tick(Service *service, uint64_t now_ms) {
  service->next_stats_ms = now_ms + 60000U;
  route_reply response = {};
  if(!stats_reply(service, &response, false, true)) return;
- for(index = 0; index < service->client_count; ++index)
-  if(!service->clients[index].v1) (void)service->send(service->send_context, service->clients[index].connection, response.body.data, response.body.size);
+ for(; index < service->client_count; ++index)
+  if(!service->clients[index].v1) service->send(service->send_context, service->clients[index].connection, response.body.data, response.body.size);
  http_reply_free(&response);
 }

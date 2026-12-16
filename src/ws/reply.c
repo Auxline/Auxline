@@ -5,7 +5,7 @@ struct ws_reply *ws_reply_create(struct ws_server *server, ws_conn *connection) 
  struct ws_reply *response = calloc(1, sizeof(*response));
  if(!response) return nullptr;
  ws_lock(server);
- if(server->destroyed || server->stopping || server->references == UINT_MAX) {
+ if(server->stopping || server->references == UINT_MAX) {
   ws_unlock(server);
   free(response);
   return nullptr;

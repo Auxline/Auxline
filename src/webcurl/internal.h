@@ -29,6 +29,7 @@ typedef struct http_peer {
  webcurl_http parser;
  uint8_t *read;
  size_t read_cap, pos, len;
+ unsigned interim;
 } http_peer;
 [[nodiscard]] void *http_peer_create(webcurl_stream *stream, bool request, size_t max_head, uint64_t max_body, size_t fixed, size_t read, size_t write);
 void http_peer_free(http_peer *peer);
@@ -54,7 +55,7 @@ static inline webcurl_result http_read(http_peer *peer, webcurl_bytes *body) {
  peer->pos = peer->len = 0;
  return webcurl_stream_read(peer->stream, peer->read, peer->read_cap, &peer->len);
 }
-webcurl_result http_events(http_peer *peer, webcurl_bytes *body, unsigned *interim, bool reply_to_head, bool upgrade);
+webcurl_result http_events(http_peer *peer, webcurl_bytes *body, bool upgrade);
 static inline webcurl_result http_send(webcurl_stream *s, webcurl_bytes part, size_t *sent) {
  if(*sent == part.len) return wc_done;
  size_t n = 0;

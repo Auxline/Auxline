@@ -7,13 +7,13 @@ void json_reply_free(jsonreply *response) {
  *response = (jsonreply){};
 }
 static bool optional_string(jsonreply *buffer, bool present, strview value) { return present ? string(buffer, value) : lit(buffer, "null"); }
-static bool append_track_info(jsonreply *buffer, const trackref *track, int64_t position) {
+static bool append_track_info(jsonreply *buffer, const trackref *track) {
  const bool valid = track_range_ok(track);
  const strview id = valid ? track->identifier : (strview){};
  return lit(buffer, "{\"identifier\":") && string(buffer, id) && lit(buffer, ",\"isSeekable\":") && boolean(buffer, track->seekable) && lit(buffer, ",\"author\":") &&
         string(buffer, track->author) && lit(buffer, ",\"length\":") && signed_number(buffer, track->length_ms) && lit(buffer, ",\"isStream\":") &&
-        boolean(buffer, track->stream) && lit(buffer, ",\"position\":") && signed_number(buffer, position) && lit(buffer, ",\"title\":") && string(buffer, track->title) &&
-        lit(buffer, ",\"uri\":") && optional_string(buffer, valid && track->uri.size, track->uri) && lit(buffer, ",\"artworkUrl\":") &&
+        boolean(buffer, track->stream) && lit(buffer, ",\"position\":") && signed_number(buffer, track->position_ms) && lit(buffer, ",\"title\":") &&
+        string(buffer, track->title) && lit(buffer, ",\"uri\":") && optional_string(buffer, valid && track->uri.size, track->uri) && lit(buffer, ",\"artworkUrl\":") &&
         optional_string(buffer, track->has_artwork_url, track->artwork_url) && lit(buffer, ",\"isrc\":") && optional_string(buffer, track->has_isrc, track->isrc) &&
         lit(buffer, ",\"sourceName\":") && string(buffer, track->source_name) && byte(buffer, '}');
 }
@@ -23,8 +23,7 @@ static bool valid_options(const trackref *track) {
  for(size_t i = 0; i < track->audio_track_count; ++i) {
   const trackopt *item = &track->audio_tracks[i];
   if(!item->id.size || item->id.size > 256 || !item->name.size || item->name.size > 128) return false;
-  for(size_t j = 0; j < item->id.size; ++j)
-   if((unsigned char)item->id.data[j] < 0x21 || (unsigned char)item->id.data[j] > 0x7e) return false;
+  if(!ascii_visible(item->id.data, item->id.size)) return false;
   for(size_t j = 0; j < i; ++j)
    if(text_equal(item->id, track->audio_tracks[j].id)) return false;
   if(item->has_default && item->is_default && ++defaults > 1) return false;
@@ -49,11 +48,10 @@ static bool append_options(jsonreply *buffer, const trackref *track) {
 }
 static bool append_user_data(jsonreply *buffer, strview json) {
  if(!json.size) return lit(buffer, "{}");
- if(!json.data || json.size > 65536 || json.data[0] != '{') return false;
  return append(buffer, json.data, json.size);
 }
-bool json_append_track(jsonreply *buffer, const trackref *track, strview encoded, int64_t position, bool options, strview user_data) {
- return lit(buffer, "{\"encoded\":") && string(buffer, encoded) && lit(buffer, ",\"info\":") && append_track_info(buffer, track, position) && lit(buffer, ",\"pluginInfo\":{") &&
+bool json_append_track(jsonreply *buffer, const trackref *track, strview encoded, bool options, strview user_data) {
+ return lit(buffer, "{\"encoded\":") && string(buffer, encoded) && lit(buffer, ",\"info\":") && append_track_info(buffer, track) && lit(buffer, ",\"pluginInfo\":{") &&
         (!options || append_options(buffer, track)) && lit(buffer, "},\"userData\":") && append_user_data(buffer, user_data) && byte(buffer, '}');
 }
 static bool append_voice(jsonreply *buffer, const plr *player) {
@@ -61,16 +59,19 @@ static bool append_voice(jsonreply *buffer, const plr *player) {
  return lit(buffer, "{\"channelId\":") && string(buffer, player->voice.channel_id) && lit(buffer, ",\"endpoint\":") && string(buffer, player->voice.endpoint) &&
         lit(buffer, ",\"sessionId\":") && string(buffer, player->voice.session_id) && lit(buffer, ",\"token\":") && string(buffer, player->voice.token) && byte(buffer, '}');
 }
+bool append_encoded(jsonreply *buffer, const trackref *track, bool options, strview user_data) {
+ char *encoded;
+ size_t size;
+ if(track_encode(track, &encoded, &size) != codec_ok) return false;
+ const bool ok = json_append_track(buffer, track, (strview){encoded, size}, options, user_data);
+ free(encoded);
+ return ok;
+}
 static bool append_player_track(jsonreply *buffer, const plr *player) {
  if(!player->has_track) return lit(buffer, "null");
  trackref track = player->track;
  track.position_ms = player->position_ms;
- char *encoded = nullptr;
- size_t encoded_size = 0;
- if(track_encode(&track, &encoded, &encoded_size) != codec_ok) return false;
- const bool ok = json_append_track(buffer, &track, (strview){encoded, encoded_size}, player->position_ms, true, player->user_data_json);
- free(encoded);
- return ok;
+ return append_encoded(buffer, &track, true, player->user_data_json);
 }
 static bool append_player(jsonreply *buffer, const plr *player, int64_t time) {
  return player && lit(buffer, "{\"filters\":") && append_filters(buffer, player) && lit(buffer, ",\"guildId\":") && string(buffer, player->guild_id) &&
@@ -83,36 +84,23 @@ static bool reply_empty_load(jsonreply *out) {
  bool ok = lit(&b, "{\"loadType\":\"empty\",\"data\":null}");
  return finish(out, &b, ok);
 }
-static bool append_loaded(jsonreply *buffer, const trackref *track, bool options) {
- char *encoded = nullptr;
- size_t size = 0;
- if(track_encode(track, &encoded, &size) != codec_ok) return false;
- const bool ok = json_append_track(buffer, track, (strview){encoded, size}, track->position_ms, options, (strview){});
- free(encoded);
- return ok;
-}
-static bool append_collection(jsonreply *buffer, const collection_view *collection) {
- static const char *const kinds[] = {"playlist", "album", "artist", "mix", "radio"};
+static bool append_collection(jsonreply *buffer, const load_result_view *load) {
+ const collection_view *collection = &load->collection;
+ static const char *const kinds[] = {nullptr, "playlist", "album", "artist", "mix", "radio"};
  jsonreply b = {};
- const uint32_t flags = collection->flags;
- bool ok = lit(&b, "{\"sourceName\":") && string(&b, collection->source_name) && lit(&b, ",\"loadedTracks\":") && unsigned_number(&b, collection->loaded_tracks);
- if(ok && (flags & collection_has_kind) && collection->kind < _Countof(kinds))
+ bool ok = lit(&b, "{\"sourceName\":") && string(&b, collection->source_name) && lit(&b, ",\"loadedTracks\":") && unsigned_number(&b, load->track_count);
+ if(ok && collection->kind != collection_unknown && collection->kind < _Countof(kinds))
   ok = lit(&b, ",\"kind\":") && string(&b, (strview){kinds[collection->kind], strlen(kinds[collection->kind])});
  const struct {
-  uint32_t flag;
   const char *key;
   strview value;
  } fields[] = {
- {collection_has_id, "identifier", collection->identifier}, {collection_has_uri, "uri", collection->uri}, {0, "artworkUrl", collection->artwork_url},
- {collection_has_author, "author", collection->author},     {0, "authorUrl", collection->author_url},
- };
+ {"identifier", collection->identifier}, {"uri", collection->uri}, {"artworkUrl", collection->artwork_url}, {"author", collection->author}, {"authorUrl", collection->author_url}};
  for(size_t i = 0; ok && i < _Countof(fields); ++i)
-  if(fields[i].flag ? flags & fields[i].flag : fields[i].value.size != 0)
-   ok = byte(&b, ',') && string(&b, (strview){fields[i].key, strlen(fields[i].key)}) && byte(&b, ':') && string(&b, fields[i].value);
- if(ok && (flags & collection_total)) ok = lit(&b, ",\"totalTracks\":") && unsigned_number(&b, collection->total_tracks);
- if(ok && (flags & 0x80)) ok = lit(&b, ",\"partial\":") && boolean(&b, (flags & 0x00000100U) != 0);
- if(ok && (flags & collection_duration)) ok = lit(&b, ",\"loadedDurationMs\":") && unsigned_number(&b, collection->known_dur_ms);
- if(ok && (flags & 0x400)) ok = lit(&b, ",\"totalDurationMs\":") && unsigned_number(&b, collection->total_duration_ms);
+  if(fields[i].value.size) ok = byte(&b, ',') && string(&b, (strview){fields[i].key, strlen(fields[i].key)}) && byte(&b, ':') && string(&b, fields[i].value);
+ if(ok && collection->has_total) ok = lit(&b, ",\"totalTracks\":") && unsigned_number(&b, collection->total_tracks);
+ if(ok) ok = lit(&b, ",\"partial\":") && boolean(&b, load->partial);
+ if(ok && collection->has_duration) ok = lit(&b, ",\"loadedDurationMs\":") && unsigned_number(&b, collection->known_dur_ms);
  ok = ok && byte(&b, '}');
  if(ok && b.size <= 8192) ok = lit(buffer, "\"collection\":") && append(buffer, b.data, b.size);
  json_reply_free(&b);
@@ -136,17 +124,17 @@ bool response_load(const load_result_view *load, jsonreply *out) {
  jsonreply b = {};
  bool ok = false;
  if(load->type == load_track) {
-  ok = lit(&b, "{\"loadType\":\"track\",\"data\":") && append_loaded(&b, load->tracks, true) && byte(&b, '}');
+  ok = lit(&b, "{\"loadType\":\"track\",\"data\":") && append_encoded(&b, load->tracks, true, (strview){}) && byte(&b, '}');
  } else if(load->type == load_search || load->type == load_playlist) {
   const bool playlist = load->type == load_playlist;
   if(playlist) {
    ok = load->selected_track >= -1 && (load->selected_track < 0 || (size_t)load->selected_track < load->track_count) &&
         lit(&b, "{\"loadType\":\"playlist\",\"data\":{\"info\":{\"selectedTrack\":") && signed_number(&b, load->selected_track) && lit(&b, ",\"name\":") &&
-        string(&b, load->playlist_name) && lit(&b, "},\"pluginInfo\":{") && (!(load->flags & 0x1) || append_collection(&b, &load->collection)) && lit(&b, "},\"tracks\":[");
+        string(&b, load->playlist_name) && lit(&b, "},\"pluginInfo\":{") && (!load->has_collection || append_collection(&b, load)) && lit(&b, "},\"tracks\":[");
   } else {
    ok = lit(&b, "{\"loadType\":\"search\",\"data\":[");
   }
-  for(size_t i = 0; ok && i < load->track_count; ++i) ok = (!i || byte(&b, ',')) && append_loaded(&b, &load->tracks[i], false);
+  for(size_t i = 0; ok && i < load->track_count; ++i) ok = (!i || byte(&b, ',')) && append_encoded(&b, &load->tracks[i], false, (strview){});
   ok = ok && byte(&b, ']') && (!playlist || byte(&b, '}')) && byte(&b, '}');
  }
  if(!ok) {
@@ -154,11 +142,6 @@ bool response_load(const load_result_view *load, jsonreply *out) {
   return reply_load_failure(bad_media_err, out);
  }
  return finish(out, &b, true);
-}
-bool response_track(const trackref *track, strview encoded, jsonreply *out) {
- jsonreply b = {};
- const bool ok = json_append_track(&b, track, encoded, track->position_ms, false, (strview){});
- return finish(out, &b, ok);
 }
 bool reply_player(const plr *player, int64_t time_ms, jsonreply *out) {
  jsonreply b = {};
@@ -209,18 +192,12 @@ bool json_text_list(jsonreply *buffer, const strview *values, size_t count) {
  return byte(buffer, ']');
 }
 bool json_info_features(jsonreply *buffer, const infoview *info) {
- bool first = true;
- bool ok = byte(buffer, '[');
- if(ok && info->audio_levels) {
-  ok = lit(buffer, "\"audioLevels\"");
-  first = false;
- }
- if(ok && info->resolver_health) {
-  ok = (first || byte(buffer, ',')) && lit(buffer, "\"health\"");
-  first = false;
- }
- if(ok && info->lyrics) ok = (first || byte(buffer, ',')) && lit(buffer, "\"lyrics\"");
- return ok && byte(buffer, ']');
+ strview features[3];
+ size_t count = 0;
+ if(info->audio_levels) features[count++] = text_from("audioLevels");
+ if(info->resolver_health) features[count++] = text_from("health");
+ if(info->lyrics) features[count++] = text_from("lyrics");
+ return json_text_list(buffer, features, count);
 }
 bool write_info(const infoview *info, jsonreply *out) {
  jsonreply buffer = {};

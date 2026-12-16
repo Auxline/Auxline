@@ -38,33 +38,23 @@ bool amazon_valid_id(strview id, bool community) {
  }
  return true;
 }
-static const char *kind_path(amazon_kind kind) {
- switch(kind) {
- case amazon_track: return "tracks";
- case amazon_album: return "albums";
- case amazon_playlist: return "playlists";
- case amazon_user_list: return "user-playlists";
- }
- return "";
-}
+static const char *const paths[] = {
+[amazon_track] = "tracks",
+[amazon_album] = "albums",
+[amazon_playlist] = "playlists",
+[amazon_user_list] = "user-playlists",
+};
 bool amazon_parse(strview input, amazon_resource *r) {
- if(!input.data || !text_starts(input, "https://") || input.size > 4096 || memchr(input.data, 0, input.size)) return false;
- const char *host = input.data + 8;
- const char *end = input.data + input.size;
- const char *slash = memchr(host, '/', (size_t)(end - host));
- if(!slash) return false;
- r->host = (strview){host, (size_t)(slash - host)};
- if(!amazon_host_matches(r->host)) return false;
- strview path = {slash + 1, (size_t)(end - slash - 1)};
- const char *sep = memchr(path.data, '/', path.size);
- if(!sep) return false;
- strview kind = {path.data, (size_t)(sep - path.data)};
- if(text_is(kind, "tracks")) r->kind = amazon_track;
- else if(text_is(kind, "albums")) r->kind = amazon_album;
- else if(text_is(kind, "playlists")) r->kind = amazon_playlist;
- else if(text_is(kind, "user-playlists")) r->kind = amazon_user_list;
- else return false;
- const char *id = sep + 1, *p = id;
+ if(!input.data || input.size > 4096 || memchr(input.data, 0, input.size) || !text_take(&input, "https://")) return false;
+ r->host = text_split(&input, '/');
+ if(!input.data || !amazon_host_matches(r->host)) return false;
+ const strview kind = text_split(&input, '/');
+ if(!input.data) return false;
+ size_t index = 0;
+ while(index < _Countof(paths) && !text_is(kind, paths[index])) ++index;
+ if(index == _Countof(paths)) return false;
+ r->kind = (amazon_kind)index;
+ const char *id = input.data, *p = id, *end = id + input.size;
  while(p < end && *p != '/' && *p != '?' && *p != '#') ++p;
  r->id = (strview){id, (size_t)(p - id)};
  if(!amazon_valid_id(r->id, r->kind == amazon_user_list)) return false;
@@ -84,10 +74,9 @@ bool amazon_parse(strview input, amazon_resource *r) {
    const char *field = p;
    while(p < end && *p != '&' && *p != '#') ++p;
    strview value = {field, (size_t)(p - field)};
-   if(text_starts(value, "trackAsin=")) {
-    strview track = {value.data + 10, value.size - 10};
-    if(r->kind != amazon_album || !amazon_valid_id(track, false) || selected.size) return false;
-    selected = track;
+   if(text_take(&value, "trackAsin=")) {
+    if(r->kind != amazon_album || !amazon_valid_id(value, false) || selected.size) return false;
+    selected = value;
    }
    if(p < end && *p == '&') ++p;
   }
@@ -99,7 +88,8 @@ bool amazon_parse(strview input, amazon_resource *r) {
  return true;
 }
 bool amazon_make_url(char *buffer, size_t capacity, const amazon_resource *r, strview *out) {
- int n = snprintf(buffer, capacity, "https://%.*s/%s/%.*s", (int)r->host.size, r->host.data, kind_path(r->kind), (int)r->id.size, r->id.data);
+ int n =
+ snprintf(buffer, capacity, "https://%.*s/%s/%.*s", (int)r->host.size, r->host.data, (unsigned)r->kind < _Countof(paths) ? paths[r->kind] : "", (int)r->id.size, r->id.data);
  if(n <= 0 || (size_t)n >= capacity) return false;
  *out = (strview){buffer, (size_t)n};
  return true;
@@ -149,11 +139,8 @@ media_result amazon_load(strview identifier, cancel_check cancelled, void *conte
    dest = (strview){relative, (size_t)n};
   }
   if(!amazon_parse(dest, &next) || next.kind != r.kind || !text_equal(next.host, r.host)) break;
-  char stable[256];
   strview normalized;
-  if(!amazon_make_url(stable, sizeof(stable), &next, &normalized) || text_equal(normalized, target)) break;
-  memcpy(redirected, stable, normalized.size + 1);
-  if(!amazon_parse(text_from(redirected), &r)) break;
+  if(!amazon_make_url(redirected, sizeof(redirected), &next, &normalized) || text_equal(normalized, target) || !amazon_parse(normalized, &r)) break;
  }
  fetch_close(&session);
  return error_set(error, media_unsupported, error_no_matches, "amazon music public resource is unavailable");

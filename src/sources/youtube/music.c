@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "music-render.h"
+#include "../metadata.h"
 #include <stddefer.h>
 #include "page.h"
 #include "shared.h"
@@ -83,14 +84,10 @@ strview yt_music_authors(yyjson_val *runs, char output[1024]) {
  const size_t count = yyjson_arr_size(runs);
  for(size_t i = 0; i < count; ++i) {
   const strview part = linked_artist(yyjson_arr_get(runs, i));
-  const size_t separator = used ? 2 : 0;
-  if(!label_valid(part, 1024) || part.size + separator > 1024U - used) continue;
+  if(!label_valid(part, 1024) || part.size + (used ? 2 : 0) > 1024U - used) continue;
   size_t previous = 0;
   while(previous < i && !text_equal(part, linked_artist(yyjson_arr_get(runs, previous)))) ++previous;
-  if(previous != i) continue;
-  if(separator) memcpy(output + used, ", ", separator);
-  memcpy(output + used + separator, part.data, part.size);
-  used += separator + part.size;
+  if(previous == i) (void)artist_append(output, 1024, &used, part);
  }
  return used ? (strview){output, used} : (strview){};
 }
@@ -102,12 +99,9 @@ bool yt_music_track(yyjson_val *node, trackref *track, char title[1024], char au
  strview id = json_field(item_data, "videoId");
  if(!id.data) id = json_field(yyjson_obj_get(endpoint, "watchEndpoint"), "videoId");
  if(!id.data) id = json_field(node, "videoId");
- if(!yt_video_id_ok(id) || !yt_identity_matches(node, "videoId", id) || !yt_identity_matches(item_data, "videoId", id) || !yt_endpoint_matches(endpoint, id)) return false;
+ if(!yt_video_id_ok(id)) return false;
  yyjson_val *columns = yyjson_obj_get(node, "flexColumns");
  yyjson_val *title_text = music_column(columns, 0, "musicResponsiveListItemFlexColumnRenderer");
- yyjson_val *title_runs = yyjson_obj_get(title_text, "runs");
- for(size_t i = 0; i < yyjson_arr_size(title_runs); ++i)
-  if(!yt_endpoint_matches(yyjson_obj_get(yyjson_arr_get(title_runs, i), "navigationEndpoint"), id)) return false;
  const strview name = yt_render_text(title_text, title);
  if(!label_valid(name, 1024)) return false;
  yyjson_val *details = music_column(columns, 1, "musicResponsiveListItemFlexColumnRenderer");
@@ -121,10 +115,8 @@ bool yt_music_track(yyjson_val *node, trackref *track, char title[1024], char au
  }
  strview detail = yt_render_text(details, detail_buffer);
  strview fallback = {};
- for(size_t i = 0; i < detail.size;) {
-  size_t end = i;
-  while(end < detail.size && !(detail.size - end >= 3 && !memcmp(detail.data + end, "\xe2\x80\xa2", 3))) ++end;
-  strview part = yt_trim((strview){detail.data + i, end - i});
+ while(detail.size) {
+  const strview part = yt_bullet(&detail);
   if((ms = duration_label(part))) {
    if(!duration) duration = ms;
   } else if(!fallback.size && label_valid(part, 1024) && !text_is(part, "Song") && !text_is(part, "Video") && !text_is(part, "Album") && !text_is(part, "Single") &&
@@ -138,8 +130,6 @@ bool yt_music_track(yyjson_val *node, trackref *track, char title[1024], char au
    }
    if(!excluded) fallback = part;
   }
-  if(end == detail.size) break;
-  i = end + 3;
  }
  if(!duration) return false;
  strview artist = yt_music_authors(runs, author);
@@ -197,12 +187,17 @@ media_result yt_music_request(sources_host *host, const char *version, const cha
  return result_ok;
 }
 yyjson_val *yt_music_sections(yyjson_val *content) { return yyjson_obj_get(yyjson_obj_get(content, "sectionListRenderer"), "contents"); }
-yyjson_val *yt_selected_content(yyjson_val *tabs) {
- for(size_t i = 0; i < yyjson_arr_size(tabs); ++i) {
+yyjson_val *yt_selected_content(yyjson_val *tabs, bool strict) {
+ yyjson_val *selected = nullptr;
+ const size_t count = yyjson_arr_size(tabs);
+ for(size_t i = 0; i < count; ++i) {
   yyjson_val *tab = yyjson_obj_get(yyjson_arr_get(tabs, i), "tabRenderer");
-  if(yyjson_is_true(yyjson_obj_get(tab, "selected")) || yyjson_arr_size(tabs) == 1) return yyjson_obj_get(tab, "content");
+  if(!yyjson_is_true(yyjson_obj_get(tab, "selected")) && (strict || count != 1)) continue;
+  if(selected) return nullptr;
+  selected = yyjson_obj_get(tab, "content");
+  if(!strict) break;
  }
- return nullptr;
+ return selected;
 }
 media_result yt_music_search(sources_host *host, strview query, media_error_view *error) {
  query = yt_trim(query);
@@ -219,7 +214,7 @@ media_result yt_music_search(sources_host *host, strview query, media_error_view
  defer yyjson_doc_free(doc);
  yyjson_val *data = yyjson_doc_get_root(doc);
  yyjson_val *tabs = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(data, "contents"), "tabbedSearchResultsRenderer"), "tabs");
- yyjson_val *sections = yt_music_sections(yt_selected_content(tabs));
+ yyjson_val *sections = yt_music_sections(yt_selected_content(tabs, false));
  if(!yyjson_is_arr(sections)) {
   music_config_update(version, country, false);
   return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");

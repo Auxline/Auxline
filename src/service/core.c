@@ -147,21 +147,26 @@ static bool reply_health(Service *service, route_reply *response, strview path) 
  return reply_literal(response, "application/json", buffer, (size_t)length);
 }
 static bool decode_error(route_reply *response, strview path, codecrc status) {
+ json_reply_free(&response->body);
  if(status == codec_invalid) return response_error(response, 400, "invalid encoded track", path);
  return response_error(response, 500, "could not decode track", path);
 }
+static codecrc append_decoded(jsonreply *reply, strview encoded, bool comma, bool *wrote) {
+ DecodedTrack *decoded;
+ const codecrc status = track_decode(encoded, &decoded);
+ if(status != codec_ok) return status;
+ *wrote = *wrote && (!comma || byte(reply, ',')) && json_append_track(reply, decoded_view(decoded), encoded, false, (strview){});
+ free(decoded);
+ return codec_ok;
+}
 static bool on_decode_track(const routerequest *request, route_reply *response) {
  char encoded[encoded_limit];
- size_t size = 0;
+ size_t size;
  if(!route_track(request->query, "encodedTrack", encoded, sizeof(encoded), &size))
   return response_error(response, 400, "missing, ambiguous or invalid encodedTrack", request->path);
- const strview value = {encoded, size};
- DecodedTrack *decoded = nullptr;
- const codecrc status = track_decode(value, &decoded);
- if(status != codec_ok) return decode_error(response, request->path, status);
- const bool ok = response_track(decoded_view(decoded), value, &response->body);
- free(decoded);
- if(!ok) return decode_error(response, request->path, codec_error);
+ bool wrote = true;
+ const codecrc status = append_decoded(&response->body, (strview){encoded, size}, false, &wrote);
+ if(status != codec_ok || !wrote) return decode_error(response, request->path, status == codec_ok ? codec_error : status);
  json_ok(response);
  return true;
 }
@@ -178,31 +183,17 @@ static bool on_decode_tracks(const routerequest *request, route_reply *response)
  bool wrote = byte(reply, '[');
  codecrc status = codec_ok;
  yyjson_arr_iter iterator = yyjson_arr_iter_with(root);
- yyjson_val *item;
- bool comma = false;
- while((item = yyjson_arr_iter_next(&iterator))) {
+ for(size_t i = 0; i < count; ++i) {
+  yyjson_val *item = yyjson_arr_iter_next(&iterator);
   const strview encoded = {yyjson_get_str(item), yyjson_get_len(item)};
-  if(!encoded.size || encoded.size > encoded_limit) {
-   status = codec_invalid;
-   break;
-  }
-  DecodedTrack *decoded = nullptr;
-  status = track_decode(encoded, &decoded);
-  if(status != codec_ok) break;
-  const trackref *track = decoded_view(decoded);
-  wrote = wrote && (!comma || byte(reply, ',')) && json_append_track(reply, track, encoded, track->position_ms, false, (strview){});
-  comma = true;
-  free(decoded);
+  status = append_decoded(reply, encoded, i != 0, &wrote);
+  if(status != codec_ok) return decode_error(response, request->path, status);
  }
- if(status != codec_ok || !wrote || !byte(reply, ']')) {
-  json_reply_free(reply);
-  return decode_error(response, request->path, status == codec_ok ? codec_error : status);
- }
+ if(!wrote || !byte(reply, ']')) return decode_error(response, request->path, codec_error);
  json_ok(response);
  return true;
 }
 static bool parse_session(const char *body, size_t body_size, sesspatch *patch) {
- if(!body_size || body_size > 65536) return false;
  yyjson_doc *document = yyjson_read(body, body_size, 0);
  if(!document) return false;
  sesspatch parsed = {};

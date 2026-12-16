@@ -46,12 +46,10 @@ bool frameq_drop(framequeue *queue) {
  --queue->count;
  return true;
 }
-void frameq_clear(framequeue *queue) {
+size_t frameq_clear(framequeue *queue) {
+ const size_t count = queue->count;
  for(size_t i = 0; i < frameq_cap; ++i) free(queue->frames[i].opus);
- memset(queue->frames, 0, sizeof(queue->frames));
  free(queue->spare.opus);
- queue->spare = (queuedframe){};
- queue->detached_slot = nullptr;
- queue->head = queue->count = 0;
+ *queue = (framequeue){};
+ return count;
 }
-size_t frameq_count(const framequeue *queue) { return queue->count; }

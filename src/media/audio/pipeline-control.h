@@ -24,11 +24,22 @@ static inline iorc pipe_begin_op(media_pipeline *pipeline) {
  pipeline->input_active = status == io_ok;
  return status;
 }
-media_result pipe_media_error(media_error_view *error, mediastatus status, const char *context);
 media_result pipeline_io_error(media_error_view *error, iorc status, const char *context);
+void pipeline_clear(media_pipeline *pipeline);
+static inline media_result begin_input(media_pipeline *pipeline, media_error_view *error, bool keep_busy, bool keep_timeout) {
+ const iorc status = pipe_begin_op(pipeline);
+ if(status == io_ok) return result_ok;
+ const media_result result = pipeline_io_error(error, status, "media input operation could not start");
+ if(!(keep_busy && status == io_busy) && !(keep_timeout && status == io_timeout)) pipeline_clear(pipeline);
+ return result;
+}
+static inline media_result premature_end(const media_pipeline *pipeline, media_error_view *error) {
+ if(pipeline->duration_ms > 2000 && pipeline->out_pos / (pcm_rate / 1000U) < (uint64_t)(pipeline->duration_ms - 2000))
+  return error_set(error, op_failed, error_network, "media input ended before the declared duration");
+ return result_ok;
+}
 media_result pipe_decoder_error(media_error_view *error, opus_decoder_status status, int opus_error);
-media_result pipe_writer_error(media_error_view *error, opus_writer_status status, int opus_error);
-static inline bool cancel_requested(const media_pipeline *pipeline) { return pipeline != nullptr && pipeline->cancel && cancel_wanted(pipeline->cancel); }
+static inline bool cancel_requested(const media_pipeline *pipeline) { return pipeline != nullptr && cancel_wanted(pipeline->cancel); }
 static inline media_result cancel_error(media_error_view *error) { return error_set(error, result_cancelled, error_cancelled, "pipeline operation was cancelled"); }
 static inline void reset_effects(media_pipeline *pipeline) {
  eq_reset(&pipeline->effects.equalizer);
@@ -65,7 +76,6 @@ static inline void pending_consume(media_pipeline *pipeline, size_t frames) {
  pipeline->pending_frames -= frames;
  if(!pipeline->pending_frames) pipeline->pending_read = 0;
 }
-void pipeline_clear(media_pipeline *pipeline);
 bool warm_encoder(media_pipeline *pipeline);
 media_result pipeline_reset_pcm(media_pipeline *pipeline, media_error_view *error);
 media_result pipeline_reposition(media_pipeline *pipeline, uint64_t sample, bool initial, bool allow_pass, uint64_t decode_lead, media_error_view *error);

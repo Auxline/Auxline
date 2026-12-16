@@ -83,25 +83,20 @@ queue_push event_queue_put(deck_queue *queue, const deckevent *event, event_pred
   return was_empty ? queue_first : queue_added;
  }
  if(!stale) return queue_full;
- size_t replace_index = SIZE_MAX;
  for(size_t index = 0; index < queue->event_count; ++index) {
   const size_t slot = (queue->event_head + index) % event_cap;
   const eventkind kind = queue->events[slot].kind;
   if(kind == player_update || kind == voice_event) {
-   replace_index = index;
-   break;
+   queue_replace(queue, index, event);
+   return queue_added;
   }
  }
- if(replace_index == SIZE_MAX) {
-  for(size_t index = 0; index < queue->event_count; ++index) {
-   const size_t slot = (queue->event_head + index) % event_cap;
-   if(stale(context, &queue->events[slot])) {
-    replace_index = index;
-    break;
-   }
+ for(size_t index = 0; index < queue->event_count; ++index) {
+  const size_t slot = (queue->event_head + index) % event_cap;
+  if(stale(context, &queue->events[slot])) {
+   queue_replace(queue, index, event);
+   return queue_added;
   }
  }
- if(replace_index == SIZE_MAX) return queue_full;
- queue_replace(queue, replace_index, event);
- return queue_added;
+ return queue_full;
 }

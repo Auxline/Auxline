@@ -4,7 +4,6 @@
 #include "bandcamp/client.h"
 #include "fetch.h"
 #include "fetch-body.h"
-#include "html-parts.h"
 #include "http/connection.h"
 #include "internal/error.h"
 #include "internal/source-url.h"
@@ -33,7 +32,7 @@ bool url_append_encoded(char *output, size_t capacity, size_t *length, strview i
  output[end] = '\0';
  return true;
 }
-static bool view_valid(strview value, bool allow_empty) { return (allow_empty || value.size) && (!value.size || !memchr(value.data, '\0', value.size)); }
+static bool nonempty_view(strview value) { return value.size && !memchr(value.data, '\0', value.size); }
 static bool provider_host_ok(strview host) {
  static const char *const allowed_hosts[] = {
  "cipher.kikkia.dev",
@@ -60,7 +59,7 @@ static bool provider_host_ok(strview host) {
  "lrclib.net",
  };
  if(amazon_host_matches(host) || bc_host_matches(host)) return true;
- if(!view_valid(host, false) || host.size > 253 || !ascii_hostname(host.data, host.size)) return false;
+ if(!nonempty_view(host) || host.size > 253 || !ascii_hostname(host.data, host.size)) return false;
  for(size_t index = 0; index < _Countof(allowed_hosts); ++index) {
   if(text_is_ci(host, allowed_hosts[index])) return true;
  }
@@ -69,7 +68,7 @@ static bool provider_host_ok(strview host) {
 static source_url_status req_url_status(strview url, strview allowed_host) {
  static const char prefix[] = "https://";
  const size_t host_from = sizeof(prefix) - 1;
- if(!view_valid(url, false) || !provider_host_ok(allowed_host) || url.size > ref_max_bytes || url.size <= host_from || memcmp(url.data, prefix, host_from) ||
+ if(!nonempty_view(url) || !provider_host_ok(allowed_host) || url.size > ref_max_bytes || url.size <= host_from || memcmp(url.data, prefix, host_from) ||
     !url_has_authority(url.data, url.size))
   return url_bad_ref;
  size_t authority_end = host_from;

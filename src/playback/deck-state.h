@@ -38,7 +38,6 @@ struct Deck {
  media_catalog *catalog;
  media_play_id *playback_identity;
  int64_t recover_pos_ms;
- bool recovery_active;
  char bot_user_id[guild_cap];
  size_t bot_id_size;
  char guild_id[guild_cap];
@@ -70,7 +69,6 @@ struct Deck {
  uint64_t levels_sent;
  uint64_t levels_queued;
  uint64_t levels_start;
- uint64_t meter_start;
  uint64_t meter_end;
  bool meter_ready;
  size_t stale_frames;
@@ -120,9 +118,18 @@ static inline void watchdog_set_position(Deck *deck, int64_t position_ms) {
  deck->last_sent_ms = position_ms;
  atomic_store_explicit(&deck->watchdog.position_ms, position_ms > 0 ? (uint64_t)position_ms : 0, memory_order_release);
 }
+static inline void deck_record_position(Deck *deck, int64_t position_ms) {
+ watchdog_set_position(deck, position_ms);
+ deck->cur_pos_ms = position_ms;
+ if(deck->current_snapshot) deck->current_snapshot->position_ms = position_ms;
+}
 static inline void pending_frame_set(Deck *deck, bool pending) {
  deck->has_pending_frame = pending;
  atomic_store_explicit(&deck->watchdog.pending_frame, pending, memory_order_release);
+}
+static inline trackrange deck_source_range(const Deck *deck) {
+ if(deck->active_range.present) return deck->active_range;
+ return deck->current_snapshot ? deck->current_snapshot->source_range : (trackrange){};
 }
 static inline bool deck_has_pending(const Deck *deck) { return atomic_load_explicit(&deck->pending_snapshot, memory_order_relaxed) != nullptr; }
 static inline bool deck_is_stopping(const Deck *deck) { return !deck || atomic_load_explicit(&deck->stop_requested, memory_order_acquire); }

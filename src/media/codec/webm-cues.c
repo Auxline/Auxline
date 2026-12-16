@@ -1,55 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "byte-order.h"
 #include "webm-state.h"
-#include "grow.h"
 #include <stdlib.h>
 #include <string.h>
 static mediastatus webm_append_cue(WebmDemuxer *demuxer, uint64_t time_ns, uint64_t position, int strict_limit) {
  if(demuxer->cue_count >= webm_max_cues) return strict_limit ? invalid_media : media_ok;
- if(demuxer->cue_count == demuxer->cue_capacity) {
-  observed_cue *cues = grow_array(demuxer->cues, &demuxer->cue_capacity, demuxer->cue_count + 1U, 16, webm_max_cues, sizeof(*cues));
-  if(!cues) return media_oom;
-  demuxer->cues = cues;
- }
- demuxer->cues[demuxer->cue_count++] = (observed_cue){time_ns, position};
- return media_ok;
+ return cue_append(&demuxer->cues, &demuxer->cue_count, &demuxer->cue_capacity, 16, (observed_cue){time_ns, position});
 }
 static int webm_cue_compare(const void *left, const void *right) {
  const observed_cue *a = left;
  const observed_cue *b = right;
- if(a->time_ns < b->time_ns) return -1;
- if(a->time_ns > b->time_ns) return 1;
- if(a->position < b->position) return -1;
- if(a->position > b->position) return 1;
- return 0;
+ if(a->time_ns != b->time_ns) return a->time_ns < b->time_ns ? -1 : 1;
+ return (a->position > b->position) - (a->position < b->position);
 }
 observed_cue *webm_cue_anchor(WebmDemuxer *demuxer, uint64_t target) {
- size_t first = 0;
- size_t count = demuxer->cue_count;
- while(count) {
-  const size_t step = count / 2;
-  const size_t middle = first + step;
-  if(demuxer->cues[middle].time_ns <= target) {
-   first = middle + 1;
-   count -= step + 1;
-  } else {
-   count = step;
-  }
- }
+ const size_t first = cue_bound(demuxer->cues, demuxer->cue_count, target, true);
  return first == 0 ? nullptr : &demuxer->cues[first - 1];
-}
-static mediastatus cue_child(WebmDemuxer *demuxer, uint64_t end, size_t *budget, ebml_element *child) {
- if(!*budget) return invalid_media;
- --*budget;
- const mediastatus status = webm_element(demuxer, end, child);
- return status == media_ok && child->unknown ? invalid_media : status;
 }
 static mediastatus read_pair(WebmDemuxer *demuxer, uint64_t end, uint32_t first_id, uint32_t second_id, bool seek_id, bool *found, uint64_t *first, uint64_t *second) {
  size_t budget = track_nodes_max;
  bool has_first = false, has_second = false;
  while(demuxer->position < end) {
   ebml_element field = {};
-  mediastatus status = cue_child(demuxer, end, &budget, &field);
+  mediastatus status = webm_child(demuxer, end, &budget, &field);
   if(status != media_ok) return status;
   if(field.id == first_id) {
    if(has_first || (seek_id && field.end - field.data != 4)) return invalid_media;
@@ -72,17 +44,14 @@ mediastatus webm_parse_seekhead(WebmDemuxer *demuxer, const ebml_element *parent
  if(parent->unknown) return invalid_media;
  while(demuxer->position < parent->end) {
   ebml_element entry = {};
-  mediastatus status = cue_child(demuxer, parent->end, &budget, &entry);
+  mediastatus status = webm_child(demuxer, parent->end, &budget, &entry);
   if(status != media_ok) return status;
   if(entry.id == UINT32_C(0x4dbb)) {
    uint64_t identifier = 0, position = 0;
    bool found;
    status = read_pair(demuxer, entry.end, UINT32_C(0x53ab), UINT32_C(0x53ac), true, &found, &identifier, &position);
    if(status != media_ok) return status;
-   if(found && identifier == webm_cues_id && position < demuxer->segment_end - demuxer->segment_start) {
-    demuxer->cues_offset = demuxer->segment_start + position;
-    demuxer->has_cues_offset = 1;
-   }
+   if(found && identifier == webm_cues_id && position < demuxer->segment_end - demuxer->segment_start) demuxer->cues_offset = demuxer->segment_start + position;
   }
   status = webm_cursor_seek(demuxer, entry.end);
   if(status != media_ok) return status;
@@ -103,9 +72,7 @@ static mediastatus read_block_pts(WebmDemuxer *demuxer, const ebml_element *elem
  if(element->end - demuxer->position < sizeof(header)) return invalid_media;
  status = webm_cursor_read(demuxer, header, sizeof(header), element->end);
  if(status != media_ok) return status;
- const uint16_t raw = (uint16_t)read_be(header, 2);
- int16_t relative = 0;
- memcpy(&relative, &raw, sizeof(relative));
+ const int16_t relative = block_relative(header);
  int64_t sample = 0;
  status = webm_block_ts(demuxer, cluster_time, relative, &sample, pts_ns);
  if(status == media_ok) *has_pts = 1;
@@ -122,10 +89,8 @@ static mediastatus block_group_pts(WebmDemuxer *demuxer, const ebml_element *gro
  while(demuxer->position < group->end) {
   ebml_element child = {};
   if(!budget) return media_ok;
-  --budget;
-  status = webm_element(demuxer, group->end, &child);
+  status = webm_child(demuxer, group->end, &budget, &child);
   if(status != media_ok) return status;
-  if(child.unknown) return invalid_media;
   if(child.id == UINT32_C(0xa1)) {
    if(found_block) return invalid_media;
    found_block = 1;
@@ -154,6 +119,42 @@ static mediastatus cluster_child(WebmDemuxer *demuxer, const ebml_element *child
  }
  return media_ok;
 }
+typedef struct cue_pts {
+ int64_t value;
+ bool present;
+} cue_pts;
+static mediastatus scan_cluster(WebmDemuxer *demuxer, const ebml_element *cluster, cue_pts *first, cue_pts *previous, bool *complete, bool *boundary) {
+ uint64_t cluster_time = 0;
+ int has_time = 0;
+ *boundary = false;
+ for(unsigned i = 0; i < 64 && demuxer->position < cluster->end; ++i) {
+  ebml_element child = {};
+  mediastatus status = webm_element(demuxer, cluster->end, &child);
+  if(status != media_ok) return status;
+  if(cluster->unknown && webm_cluster_edge(child.id)) {
+   *boundary = true;
+   if(previous && (status = webm_cursor_seek(demuxer, child.header)) != media_ok) return status;
+   break;
+  }
+  int child_complete, has_pts = 0;
+  int64_t pts_ns = 0;
+  status = cluster_child(demuxer, &child, &has_time, &cluster_time, &child_complete, &has_pts, &pts_ns);
+  if(status != media_ok) return status;
+  if(!child_complete) break;
+  if(has_pts) {
+   if(previous) {
+    if(previous->present && pts_ns < previous->value) return invalid_media;
+    *previous = (cue_pts){pts_ns, true};
+   }
+   if(!first->present) *first = (cue_pts){pts_ns, true};
+  }
+  status = webm_cursor_seek(demuxer, child.end);
+  if(status != media_ok) return status;
+  if(!previous && first->present) break;
+ }
+ *complete = *boundary || demuxer->position >= (cluster->unknown ? demuxer->segment_end : cluster->end);
+ return !has_time && (!previous || *complete) ? invalid_media : media_ok;
+}
 static mediastatus first_pts(WebmDemuxer *demuxer, uint64_t position, int *has_pts, int64_t *pts_ns) {
  const uint64_t saved_position = demuxer->position;
  ebml_element cluster = {};
@@ -164,26 +165,14 @@ static mediastatus first_pts(WebmDemuxer *demuxer, uint64_t position, int *has_p
  status = webm_element(demuxer, demuxer->segment_end, &cluster);
  if(status == media_ok && cluster.id != webm_cluster_id) status = invalid_media;
  if(status == media_ok) {
-  uint64_t cluster_time = 0;
-  int has_cluster_ts = 0;
-  size_t budget = 64;
-  while(demuxer->position < cluster.end && budget > 0) {
-   ebml_element child = {};
-   --budget;
-   status = webm_element(demuxer, cluster.end, &child);
-   if(status != media_ok) break;
-   if(cluster.unknown && webm_cluster_edge(child.id)) break;
-   int complete;
-   status = cluster_child(demuxer, &child, &has_cluster_ts, &cluster_time, &complete, has_pts, pts_ns);
-   if(status != media_ok || !complete) break;
-   status = webm_cursor_seek(demuxer, child.end);
-   if(status != media_ok || *has_pts) break;
-  }
-  if(status == media_ok && !has_cluster_ts) status = invalid_media;
+  cue_pts first = {};
+  bool complete, boundary;
+  status = scan_cluster(demuxer, &cluster, &first, nullptr, &complete, &boundary);
+  *has_pts = first.present;
+  *pts_ns = first.value;
  }
  const mediastatus restore = webm_cursor_seek(demuxer, saved_position);
- if(status == media_ok && restore != media_ok) status = restore;
- return status;
+ return status == media_ok ? restore : status;
 }
 mediastatus webm_valid_cue(WebmDemuxer *demuxer, uint64_t cue_target_ns, uint64_t target_ns, uint64_t seen_pos, observed_cue *selected, int *found) {
  size_t budget = 16;
@@ -211,7 +200,7 @@ mediastatus webm_load_cues(WebmDemuxer *demuxer) {
  int has_track_cues = 0;
  mediastatus status = media_ok;
  demuxer->cue_count = 0;
- if(demuxer->has_cues_offset) {
+ if(demuxer->cues_offset) {
   ebml_element table = {};
   status = webm_cursor_seek(demuxer, demuxer->cues_offset);
   if(status != media_ok) return status;
@@ -221,7 +210,7 @@ mediastatus webm_load_cues(WebmDemuxer *demuxer) {
   size_t point_budget = webm_max_cues;
   while(demuxer->position < table.end) {
    ebml_element point = {};
-   status = cue_child(demuxer, table.end, &point_budget, &point);
+   status = webm_child(demuxer, table.end, &point_budget, &point);
    if(status != media_ok) return status;
    if(point.id == UINT32_C(0xbb)) {
     uint64_t time = 0;
@@ -231,7 +220,7 @@ mediastatus webm_load_cues(WebmDemuxer *demuxer) {
     size_t child_budget = track_nodes_max;
     while(demuxer->position < point.end) {
      ebml_element child = {};
-     status = cue_child(demuxer, point.end, &child_budget, &child);
+     status = webm_child(demuxer, point.end, &child_budget, &child);
      if(status != media_ok) return status;
      if(child.id == UINT32_C(0xb3)) {
       if(has_time) return invalid_media;
@@ -265,8 +254,7 @@ mediastatus webm_load_cues(WebmDemuxer *demuxer) {
  if(!demuxer->cue_count) {
   status = webm_cursor_seek(demuxer, demuxer->first_cluster);
   if(status != media_ok) return status;
-  int has_prev_pts = 0;
-  int64_t prev_pts_ns = 0;
+  cue_pts previous = {};
   for(size_t cluster_index = 0; cluster_index < 4096 && demuxer->position < demuxer->segment_end; ++cluster_index) {
    ebml_element entry = {};
    status = webm_element(demuxer, demuxer->segment_end, &entry);
@@ -277,48 +265,13 @@ mediastatus webm_load_cues(WebmDemuxer *demuxer) {
     if(status != media_ok) return status;
     continue;
    }
-   uint64_t cluster_time = 0;
-   int has_cluster_ts = 0;
-   int has_first_pts = 0;
-   uint64_t first_pts_ns = 0;
-   int complete = 0;
-   int boundary = 0;
-   unsigned children = 0;
-   while(children < 64 && demuxer->position < entry.end) {
-    ebml_element child = {};
-    int has_pts = 0;
-    int64_t pts_ns = 0;
-    status = webm_element(demuxer, entry.end, &child);
-    if(status != media_ok) return status;
-    if(entry.unknown && webm_cluster_edge(child.id)) {
-     complete = 1;
-     boundary = 1;
-     status = webm_cursor_seek(demuxer, child.header);
-     if(status != media_ok) return status;
-     break;
-    }
-    int child_complete;
-    status = cluster_child(demuxer, &child, &has_cluster_ts, &cluster_time, &child_complete, &has_pts, &pts_ns);
-    if(status != media_ok) return status;
-    if(!child_complete) break;
-    if(has_pts) {
-     if(has_prev_pts && pts_ns < prev_pts_ns) return invalid_media;
-     prev_pts_ns = pts_ns;
-     has_prev_pts = 1;
-     if(!has_first_pts) {
-      first_pts_ns = pts_ns > 0 ? (uint64_t)pts_ns : 0;
-      has_first_pts = 1;
-     }
-    }
-    status = webm_cursor_seek(demuxer, child.end);
-    if(status != media_ok) return status;
-    ++children;
-   }
-   if(!entry.unknown && demuxer->position >= entry.end) complete = 1;
-   if(entry.unknown && demuxer->position >= demuxer->segment_end) complete = 1;
+   cue_pts first = {};
+   bool complete, boundary;
+   status = scan_cluster(demuxer, &entry, &first, &previous, &complete, &boundary);
+   if(status != media_ok) return status;
    if(!complete) break;
-   if(!has_cluster_ts) return invalid_media;
-   if(has_first_pts) {
+   if(first.present) {
+    const uint64_t first_pts_ns = first.value > 0 ? (uint64_t)first.value : 0;
     if(demuxer->cue_count >= webm_max_cues) break;
     if(!demuxer->cue_count || first_pts_ns > demuxer->cues[demuxer->cue_count - 1u].time_ns) {
      status = webm_append_cue(demuxer, first_pts_ns, entry.header, 0);

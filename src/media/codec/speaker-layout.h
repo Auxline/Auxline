@@ -2,6 +2,9 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+static inline void expand_mono(float *out, const float *in, size_t frames) {
+ while(frames--) out[frames * 2] = out[frames * 2 + 1] = in[frames];
+}
 typedef struct speaker_layout {
  uint32_t channels;
  uint32_t canonical_from_src[8];

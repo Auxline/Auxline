@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "queue.h"
+#include "gateway-limits.h"
 #include <stdlib.h>
 #include <string.h>
-void queue_init_gw(gateway_queue *queue, uint32_t message_limit, size_t count_limit, size_t byte_limit) {
- queue->head = queue->count = queue->bytes = 0;
- queue->message_limit = message_limit;
- queue->count_limit = count_limit;
- queue->byte_limit = byte_limit;
-}
 bool queue_push_gw(gateway_queue *queue, int opcode, const uint8_t *payload, size_t payload_length, gateway_control control) {
  const size_t prefix = opcode >= 0;
- if(payload_length > queue->message_limit || prefix > queue->message_limit - payload_length || queue->count >= queue->count_limit || queue->bytes > queue->byte_limit ||
-    payload_length + prefix > queue->byte_limit - queue->bytes)
-  return false;
+ if(queue->count >= queue_cap_gw || queue->bytes > gateway_msg_max) return false;
+ const size_t available = gateway_msg_max - queue->bytes;
+ if(payload_length > available || prefix > available - payload_length) return false;
  uint8_t *copy = malloc(payload_length + prefix);
  if(!copy) return false;
  if(prefix) copy[0] = (uint8_t)opcode;

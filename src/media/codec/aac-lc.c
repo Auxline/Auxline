@@ -192,32 +192,24 @@ static void build_huff_prefixes(huffprefix *prefixes, const int16_t *tree) {
   prefixes[prefix] = (huffprefix){node, bits};
  }
 }
+static void build_windows(uint32_t size, double alpha, float *sine, float *kbd, float pre[][2], float post[][2], float twiddle[][2], uint16_t *bitrev) {
+ for(uint32_t index = 0; index < size; ++index) sine[index] = (float)sin(aac_pi / (2.0 * size) * ((double)index + 0.5));
+ kbd_window(kbd, size, alpha);
+ for(uint32_t index = 0; index < size / 2; ++index) {
+  const double a = -aac_pi * ((double)index + 0.25) / size, b = -aac_pi * (double)index / size;
+  pre[index][0] = (float)cos(a);
+  pre[index][1] = (float)sin(a);
+  post[index][0] = (float)cos(b);
+  post[index][1] = (float)sin(b);
+ }
+ fft_tables(size / 2, twiddle, bitrev);
+}
 static void build_tables(void) {
  build_huff_prefixes(tables.huffman[0], aac_sf_tree);
- for(size_t index = 0; index < 11; ++index) build_huff_prefixes(tables.huffman[index + 1U], aac_spectral_trees[index]);
- for(size_t index = 0; index < ((1U << (12U + 1U)) + aac_max_pulses * ((1U << 4U) - 1U)); ++index) tables.pow43[index] = (float)pow((double)index, 4.0 / 3.0);
- for(uint32_t index = 0; index < 1024; ++index) tables.sine_long[index] = (float)sin(aac_pi / 2048.0 * ((double)index + 0.5));
- for(uint32_t index = 0; index < 128; ++index) tables.sine_short[index] = (float)sin(aac_pi / 256.0 * ((double)index + 0.5));
- kbd_window(tables.kbd_long, 1024, 4.0);
- kbd_window(tables.kbd_short, 128, 6.0);
- for(uint32_t index = 0; index < 512; ++index) {
-  const double pre = -aac_pi * ((double)index + 0.25) / 1024.0;
-  const double post = -aac_pi * (double)index / 1024.0;
-  tables.pre_long[index][0] = (float)cos(pre);
-  tables.pre_long[index][1] = (float)sin(pre);
-  tables.post_long[index][0] = (float)cos(post);
-  tables.post_long[index][1] = (float)sin(post);
- }
- for(uint32_t index = 0; index < 64; ++index) {
-  const double pre = -aac_pi * ((double)index + 0.25) / 128.0;
-  const double post = -aac_pi * (double)index / 128.0;
-  tables.pre_short[index][0] = (float)cos(pre);
-  tables.pre_short[index][1] = (float)sin(pre);
-  tables.post_short[index][0] = (float)cos(post);
-  tables.post_short[index][1] = (float)sin(post);
- }
- fft_tables(512, tables.twiddle_long, tables.bitrev_long);
- fft_tables(64, tables.twiddle_short, tables.bitrev_short);
+ for(size_t index = 0; index < _Countof(aac_spectral_trees); ++index) build_huff_prefixes(tables.huffman[index + 1U], aac_spectral_trees[index]);
+ for(size_t index = 0; index < _Countof(tables.pow43); ++index) tables.pow43[index] = (float)pow((double)index, 4.0 / 3.0);
+ build_windows(1024, 4.0, tables.sine_long, tables.kbd_long, tables.pre_long, tables.post_long, tables.twiddle_long, tables.bitrev_long);
+ build_windows(128, 6.0, tables.sine_short, tables.kbd_short, tables.pre_short, tables.post_short, tables.twiddle_short, tables.bitrev_short);
 }
 static void fft_pass(float data[][2], uint32_t size, uint32_t half, const float twiddle[][2]) {
  const uint32_t span = half * 2U;
@@ -633,14 +625,12 @@ static void apply_stereo(chan *left, chan *right, uint32_t ms_mask_present, cons
     const uint32_t offset = (window_start + window) * (info->num_windows == 8 ? 128 : 0);
     float *l = left->coef + offset;
     float *r = right->coef + offset;
-    if(right_codebook == 15 || right_codebook == aac_intensity_hcb2) {
-     float scale = exp2f(-0.25f * (float)right->scale[group][band]);
-     if(right_codebook == aac_intensity_hcb2) scale = -scale;
-     if(ms_mask_present == 1 && ms_used[group][band]) scale = -scale;
-     for(uint32_t index = first; index < last; ++index) r[index] = l[index] * scale;
-    } else if(used && left_codebook == aac_noise_hcb && right_codebook == aac_noise_hcb) {
-     const float ratio = exp2f(0.25f * (float)(right->scale[group][band] - left->scale[group][band]));
-     for(uint32_t index = first; index < last; ++index) r[index] = l[index] * ratio;
+    const bool intensity = right_codebook == 15 || right_codebook == aac_intensity_hcb2;
+    if(intensity || (used && left_codebook == aac_noise_hcb && right_codebook == aac_noise_hcb)) {
+     const float gain = intensity ? -0.25f * (float)right->scale[group][band] : 0.25f * (float)(right->scale[group][band] - left->scale[group][band]);
+     const bool invert = intensity && ((right_codebook == aac_intensity_hcb2) != (ms_mask_present == 1 && ms_used[group][band]));
+     const float scale = exp2f(gain);
+     for(uint32_t index = first; index < last; ++index) r[index] = l[index] * (invert ? -scale : scale);
     } else if(used && left_codebook < aac_noise_hcb && right_codebook < aac_noise_hcb) {
      for(uint32_t index = first; index < last; ++index) {
       const float mid = l[index];

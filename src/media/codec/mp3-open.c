@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp3-state.h"
+#include <stddefer.h>
 #include "id3-smpb.h"
 #include "byte-order.h"
 #include <stdckdint.h>
@@ -28,7 +29,6 @@ static mediastatus read_id3(MediaMp3Decoder *decoder, uint8_t **raw, size_t *raw
 }
 typedef struct mp3tag {
  bool present;
- bool has_frames;
  bool lame;
  uint64_t frames;
  uint32_t delay;
@@ -44,7 +44,6 @@ static mp3tag parse_info_tag(const uint8_t *frame, size_t size, const l3_header 
   if((flags & 1U)) {
    if(size < cursor + 4U) return (mp3tag){};
    tag.frames = read_be32(frame + cursor);
-   tag.has_frames = tag.frames != 0;
    cursor += 4;
   }
   cursor += (flags & 2U) != 0 ? 4 : 0;
@@ -61,7 +60,6 @@ static mp3tag parse_info_tag(const uint8_t *frame, size_t size, const l3_header 
  if(size >= 36U + 18U && !memcmp(frame + 36U, "VBRI", 4)) {
   tag.present = true;
   tag.frames = read_be32(frame + 36U + 14U);
-  tag.has_frames = tag.frames != 0;
  }
  return tag;
 }
@@ -90,25 +88,21 @@ static mediastatus locate_first_frame(MediaMp3Decoder *decoder, uint64_t search_
  uint8_t *window = malloc(65536);
  size_t received = 0;
  if(!window) return media_oom;
+ defer free(window);
  mediastatus status = mp3_read_at(decoder, search_start, window, 65536, &received);
- if(status != media_ok) {
-  free(window);
-  return status;
- }
+ if(status != media_ok) return status;
  const uint8_t *frame = l3_find_header(window, (int)received, header);
- if(!frame) {
-  free(window);
-  return no_source;
- }
+ if(!frame) return no_source;
  const size_t offset = (size_t)(frame - window);
  memcpy(decoder->first_header, frame, sizeof(decoder->first_header));
  const size_t available = received - offset < header->frame_bytes ? received - offset : header->frame_bytes;
  *tag = parse_info_tag(frame, available, header);
- decoder->audio_start = search_start + offset + (tag->present ? header->frame_bytes : 0);
+ decoder->walk_offset = search_start + offset + (tag->present ? header->frame_bytes : 0);
  free(window);
+ window = nullptr;
  if(tag->present) {
   uint8_t next[4];
-  status = mp3_read_at(decoder, decoder->audio_start, next, sizeof(next), &received);
+  status = mp3_read_at(decoder, decoder->walk_offset, next, sizeof(next), &received);
   if(status != media_ok) return status;
   if(received == sizeof(next) && headers_match(decoder->first_header, next)) memcpy(decoder->first_header, next, sizeof(next));
  }
@@ -130,70 +124,43 @@ mediastatus mp3_open_view(const ioref *view, int64_t want_duration_ms, MediaMp3D
  *info = (typeof(*info)){};
  decoder = calloc(1, sizeof(*decoder));
  if(!decoder) return media_oom;
+ defer mp3_decoder_close(decoder);
+ defer free(id3);
  decoder->io_view = *view;
  iorc io_status = io_view_tell(&decoder->io_view, &decoder->io_origin);
  if(io_status == io_ok) io_status = io_view_size(&decoder->io_view, &file_size, &size_known);
- if(io_status != io_ok) {
-  status = packet_status(io_status);
-  goto failure;
- }
- if(!size_known) {
-  status = no_source;
-  goto failure;
- }
- if(file_size <= decoder->io_origin) {
-  status = invalid_media;
-  goto failure;
- }
+ if(io_status != io_ok) return packet_status(io_status);
+ if(!size_known) return no_source;
+ if(file_size <= decoder->io_origin) return invalid_media;
  decoder->stream_size = file_size - decoder->io_origin;
- if(decoder->stream_size > INT64_MAX) {
-  status = no_source;
-  goto failure;
- }
- decoder->audio_end = decoder->stream_size;
+ if(decoder->stream_size > INT64_MAX) return no_source;
  io_status = id3_audio_end(&decoder->io_view, decoder->io_origin, decoder->stream_size, &decoder->audio_end);
- if(io_status != io_ok) {
-  status = packet_status(io_status);
-  goto failure;
- }
+ if(io_status != io_ok) return packet_status(io_status);
  status = read_id3(decoder, &id3, &id3_size);
- if(status != media_ok) goto failure;
+ if(status != media_ok) return status;
  status = locate_first_frame(decoder, id3_size, &header, &tag);
- if(status != media_ok) goto failure;
- if(decoder->audio_start >= decoder->audio_end) {
-  status = invalid_media;
-  goto failure;
- }
- if(header.sample_rate < 8000 || header.sample_rate > 48000) {
-  status = no_source;
-  goto failure;
- }
+ if(status != media_ok) return status;
+ if(decoder->walk_offset >= decoder->audio_end) return invalid_media;
+ if(header.sample_rate < 8000 || header.sample_rate > 48000) return no_source;
  decoder->sample_rate = header.sample_rate;
  decoder->channels = header.channels;
  decoder->frame_samples = header.frame_samples;
- decoder->walk_offset = decoder->audio_start;
  itunes_gapless id3_gapless = {};
  const bool has_id3_gapless = !tag.lame && id3 && parse_id3_smpb(id3, id3_size, &id3_gapless);
  const uint64_t trim = tag.lame ? (uint64_t)tag.delay + tag.padding : tag.present ? mp3_decoder_delay : 0;
  decoder->raw_begin = tag.present ? mp3_decoder_delay + (tag.lame ? tag.delay : 0) : 0;
- if(tag.has_frames) {
+ if(tag.frames) {
   total_frames = tag.frames;
  } else if(want_duration_ms > 0 && !has_id3_gapless && hint_samples(decoder, want_duration_ms, trim)) {
   used_hint = true;
  } else {
   status = mp3_walk(decoder, UINT64_MAX - 1U);
-  if(status != media_ok) goto failure;
+  if(status != media_ok) return status;
   total_frames = decoder->walked_frames;
  }
  if(!used_hint) {
-  if(!total_frames || ckd_mul(&raw_total, total_frames, (uint64_t)decoder->frame_samples)) {
-   status = no_source;
-   goto failure;
-  }
-  if(tag.present && trim >= raw_total) {
-   status = invalid_media;
-   goto failure;
-  }
+  if(!total_frames || ckd_mul(&raw_total, total_frames, (uint64_t)decoder->frame_samples)) return no_source;
+  if(tag.present && trim >= raw_total) return invalid_media;
   decoder->source_samples = raw_total - trim;
  }
  if(has_id3_gapless && id3_gapless.padding >= mp3_decoder_delay && id3_gapless.priming <= raw_total && id3_gapless.content <= raw_total - id3_gapless.priming &&
@@ -203,22 +170,16 @@ mediastatus mp3_open_view(const ioref *view, int64_t want_duration_ms, MediaMp3D
  }
  free(id3);
  id3 = nullptr;
- if(!decoder->source_samples || decoder->source_samples > UINT64_C(414'720'000'000) * decoder->sample_rate / 48000U) {
-  status = no_source;
-  goto failure;
- }
+ if(!decoder->source_samples || decoder->source_samples > UINT64_C(414'720'000'000) * decoder->sample_rate / 48000U) return no_source;
  status = mp3_reposition(decoder, 0);
- if(status != media_ok) goto failure;
+ if(status != media_ok) return status;
  info->source_samples = decoder->source_samples;
  info->output_samples = (decoder->source_samples * UINT64_C(48000) + decoder->sample_rate - 1) / decoder->sample_rate;
- info->duration_ms = used_hint && !tag.has_frames ? (uint64_t)want_duration_ms : decoder->source_samples * UINT64_C(1000) / decoder->sample_rate;
+ info->duration_ms = used_hint ? (uint64_t)want_duration_ms : decoder->source_samples * UINT64_C(1000) / decoder->sample_rate;
  info->sample_rate = decoder->sample_rate;
  info->channels = decoder->channels;
  info->pcm_normalized = decoder->sample_rate == pcm_rate;
  *decoder_out = decoder;
+ decoder = nullptr;
  return media_ok;
-failure:
- free(id3);
- mp3_decoder_close(decoder);
- return status;
 }

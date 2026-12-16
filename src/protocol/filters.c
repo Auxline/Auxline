@@ -77,16 +77,19 @@ static const struct {
                                      {}}},
 {vib_filter, (const filter_field[]){field_default("frequency", vibrato.frequency, 0.0, 14.0, 2.0F), field_default("depth", vibrato.depth, 0.0, 1.0, 0.5F), {}}},
 {time_filter,
- (const filter_field[]){field_def("speed", timescale.speed, 0.0, 0.0), field_def("pitch", timescale.pitch, 0.0, 0.0), field_def("rate", timescale.rate, 0.0, 0.0), {}}},
+ (const filter_field[]){
+ field_default("speed", timescale.speed, 0.0, 0.0, 1.0F), field_default("pitch", timescale.pitch, 0.0, 0.0, 1.0F), field_default("rate", timescale.rate, 0.0, 0.0, 1.0F), {}}},
 {trem_filter, (const filter_field[]){field_default("frequency", tremolo.frequency, 0.0, 0.0, 2.0f), field_default("depth", tremolo.depth, 0.0, 0.0, 0.5f), {}}},
 };
+static void reset_fields(filter_values *values, const filter_field *fields) {
+ for(; fields->name; ++fields) *(float *)((char *)values + fields->offset) = fields->normal;
+}
 static filters_status parse_object(const yyjson_val *value, filter_patch *patch, enum filter_id kind, const filter_field *fields, bool compat) {
  const bool present = !yyjson_is_null(value);
  if(kind == time_filter && !present) patch->values.present &= (uint16_t)~(1U << kind);
  if(!present) return filters_ok;
  if(!yyjson_is_obj(value)) return filters_invalid;
- if(kind != time_filter && kind != rot_filter)
-  for(const filter_field *f = fields; f->name; ++f) *(float *)((char *)&patch->values + f->offset) = f->normal;
+ if(kind != time_filter && kind != rot_filter) reset_fields(&patch->values, fields);
  if(!parse_fields(value, patch, fields, compat)) return filters_invalid;
  if((kind == low_filter && patch->values.smoothing <= 1.0f) || (kind == verb_filter && patch->values.reverb.mix <= 0.0f)) patch->values.present &= (uint16_t)~(1U << kind);
  else patch->values.present |= (uint16_t)(1U << kind);
@@ -110,24 +113,15 @@ static filters_status parse_equalizer(const yyjson_val *value, filter_patch *pat
   if(!yyjson_is_int(band_value) || band_number < 0.0 || band_number >= (double)eq_bands) return filters_invalid;
   float gain = 0.0f;
   if(gain_value && !parse_number(gain_value, -0.25, 1.0, &gain)) return filters_invalid;
-  yyjson_obj_iter fields = yyjson_obj_iter_with(entry);
-  yyjson_val *key;
-  while((key = yyjson_obj_iter_next(&fields)))
-   if(!yyjson_equals_str(key, "band") && !yyjson_equals_str(key, "gain")) return filters_invalid;
   patch->values.gains[(size_t)band_number] = gain;
  }
  return filters_ok;
 }
 filters_status filters_parse(const yyjson_val *root, filter_patch *patch, bool compat) {
  if(!yyjson_is_obj(root)) return filters_invalid;
- *patch = (filter_patch){.values = {
-                         .timescale = {.speed = 1.0f, .pitch = 1.0f, .rate = 1.0f},
-                         .smoothing = 20.0f,
-                         .channel_mix = {.left_to_left = 1.0f, .right_to_right = 1.0f},
-                         .vibrato = {.frequency = 2.0f, .depth = 0.5f},
-                         .tremolo = {.frequency = 2.0f, .depth = 0.5f},
-                         .distortion = {.sin_scale = 1.0f, .cos_scale = 1.0f, .tan_scale = 1.0f, .scale = 1.0f},
-                         }};
+ *patch = (filter_patch){};
+ for(size_t i = 0; i < _Countof(specs); ++i)
+  if(specs[i].id != verb_filter) reset_fields(&patch->values, specs[i].fields);
  const yyjson_val *filters = yyjson_obj_get(root, "filters");
  if(!filters) return filters_ok;
  if(!yyjson_is_obj(filters)) return filters_invalid;
@@ -154,13 +148,10 @@ bool append_filters(jsonreply *buffer, const plr *player) {
   const char *data = (const char *)&player->filters;
   if(!(player->filters.present & (1U << specs[i].id))) continue;
   if((comma && !byte(buffer, ',')) || !string(buffer, text_from(filter_names[specs[i].id])) || !lit(buffer, ":{")) return false;
-  bool first = true;
-  for(const filter_field *field = specs[i].fields; field->name; ++field) {
-   if((!first && !byte(buffer, ',')) || !string(buffer, (strview){field->name, field->length}) || !byte(buffer, ':') ||
+  for(const filter_field *field = specs[i].fields; field->name; ++field)
+   if((field != specs[i].fields && !byte(buffer, ',')) || !string(buffer, (strview){field->name, field->length}) || !byte(buffer, ':') ||
       !real_number(buffer, *(const float *)(data + field->offset)))
     return false;
-   first = false;
-  }
   if(!byte(buffer, '}')) return false;
   comma = true;
  }

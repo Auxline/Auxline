@@ -4,31 +4,24 @@
 #include "lyrics-format.h"
 #include "../protocol/response-writer.h"
 static bool timestamp(const char **cursor, const char *end, int64_t *time) {
- const char *p = *cursor;
- if(p == end || *p++ != '[') return false;
- int64_t minutes = 0;
- if(p == end || !ascii_digit((unsigned char)*p)) return false;
- while(p < end && ascii_digit((unsigned char)*p)) {
-  minutes = minutes * 10 + (*p++ - '0');
-  if(minutes > 60) return false;
- }
- if(end - p < 4 || *p++ != ':' || !ascii_digit((unsigned char)p[0]) || !ascii_digit((unsigned char)p[1])) return false;
- const int seconds = (p[0] - '0') * 10 + p[1] - '0';
- p += 2;
- if(seconds >= 60) return false;
+ strview line = {*cursor, (size_t)(end - *cursor)};
+ if(!text_take(&line, "[")) return false;
+ strview section = text_split(&line, ']');
+ if(!line.data) return false;
+ const strview minutes = text_split(&section, ':');
+ const strview seconds = text_split(&section, '.');
+ uint64_t m, s;
+ if(seconds.size != 2 || !ascii_uint(minutes.data, minutes.size, 10, 60, &m) || !ascii_uint(seconds.data, seconds.size, 10, 59, &s)) return false;
  int64_t fraction = 0;
- if(p < end && *p == '.') {
-  ++p;
-  int scale = 100;
-  if(p == end || !ascii_digit((unsigned char)*p)) return false;
-  while(p < end && ascii_digit((unsigned char)*p)) {
-   fraction += (*p++ - '0') * scale;
-   scale /= 10;
-  }
+ int scale = 100;
+ if(section.data && !section.size) return false;
+ for(size_t i = 0; i < section.size; ++i, scale /= 10) {
+  const unsigned char digit = (unsigned char)section.data[i];
+  if(!ascii_digit(digit)) return false;
+  fraction += (digit - '0') * scale;
  }
- if(p == end || *p++ != ']') return false;
- *time = minutes * 60000 + seconds * 1000 + fraction;
- *cursor = p;
+ *time = (int64_t)(m * 60000 + s * 1000) + fraction;
+ *cursor = line.data;
  return true;
 }
 static int compare_lines(const void *a, const void *b) {
@@ -37,20 +30,15 @@ static int compare_lines(const void *a, const void *b) {
  return (left->text.data > right->text.data) - (left->text.data < right->text.data);
 }
 static bool parse_lines(lyrics_data *data, yyjson_val *value, int64_t duration) {
- const char *text = yyjson_get_str(value);
- if(!text) return true;
- const char *end = text + yyjson_get_len(value);
- size_t capacity = 0;
- size_t bytes = 0;
- while(text < end) {
-  const char *line_end = memchr(text, '\n', (size_t)(end - text));
-  if(!line_end) line_end = end;
-  const char *content_end = line_end;
-  if(content_end > text && content_end[-1] == '\r') --content_end;
-  const char *content = text;
+ strview rest = {yyjson_get_str(value), yyjson_get_len(value)};
+ if(!rest.data) return true;
+ size_t capacity = 0, bytes = 0;
+ while(rest.size) {
+  const strview line = text_split(&rest, '\n');
+  const char *content = line.data, *content_end = content + line.size;
+  if(line.size && content_end[-1] == '\r') --content_end;
   const size_t first = data->count;
   for(int64_t time; timestamp(&content, content_end, &time);) {
-   if(data->count == 4096) return false;
    if(data->count == capacity) {
     lyricsline *lines = grow_array(data->lines, &capacity, data->count + 1U, 32, 4096, sizeof(*lines));
     if(!lines) return false;
@@ -63,7 +51,6 @@ static bool parse_lines(lyrics_data *data, yyjson_val *value, int64_t duration) 
    bytes += data->lines[i].text.size;
    if(bytes > 512U * 1024U) return false;
   }
-  text = line_end == end ? end : line_end + 1;
  }
  if(data->count > 1) qsort(data->lines, data->count, sizeof(*data->lines), compare_lines);
  while(data->count && data->lines[data->count - 1U].time > duration) --data->count;

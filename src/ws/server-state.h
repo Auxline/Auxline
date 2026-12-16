@@ -5,9 +5,9 @@
 #include <stdckdint.h>
 #include <stdlib.h>
 #include <threads.h>
+static constexpr size_t ws_message_max = 64U * 1024U;
 struct ws_server {
  mtx_t lock;
- ws_server_config config;
  ws_callbacks callbacks;
  void *user_data;
  webcurl_loop *loop;

@@ -2,7 +2,6 @@
 #include "resampler.h"
 #include <math.h>
 #include <stdatomic.h>
-#include <stdckdint.h>
 #include <stdlib.h>
 static_assert(resampler_taps % 4U == 0, "stereo resampler tap count must be divisible by four");
 struct MediaResampler {
@@ -58,29 +57,20 @@ static unsigned common_divisor(unsigned left) {
  }
  return left;
 }
+static_assert(414'720'000'000 + framesamples + resampler_radius < UINT64_MAX / 192'000);
 static bool supported_rate(unsigned rate) { return rate >= 7350 && rate <= 192'000; }
 static mediastatus window_for_rate(unsigned rate, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window) {
- uint64_t last_output = 0;
- uint64_t first_position = 0;
- uint64_t last_position = 0;
  if(!supported_rate(rate) || !source_samples || !count || count > framesamples || output_start > 414'720'000'000) return invalid_media;
- if(ckd_add(&last_output, output_start, (uint64_t)count - 1U) || ckd_mul(&first_position, output_start, (uint64_t)rate) || ckd_mul(&last_position, last_output, (uint64_t)rate))
-  return invalid_media;
- const uint64_t first_base = first_position / pcm_rate;
- const uint64_t last_base = last_position / pcm_rate;
+ const uint64_t first_base = output_start * rate / pcm_rate;
+ const uint64_t last_base = (output_start + count - 1U) * rate / pcm_rate;
+ if(last_base >= source_samples) return media_busy;
  if(rate == pcm_rate) {
-  if(last_base >= source_samples) return media_busy;
-  window->first = first_base;
-  window->last = last_base;
-  return media_ok;
+  *window = (resampler_window){.first = first_base, .last = last_base};
+ } else {
+  const uint64_t padded_last = last_base + resampler_radius;
+  *window = (resampler_window){.first = first_base > resampler_radius - 1 ? first_base - resampler_radius + 1 : 0,
+                               .last = source_samples - 1 < padded_last ? source_samples - 1 : padded_last};
  }
- const uint64_t first = first_base > resampler_radius - 1 ? first_base - resampler_radius + 1 : 0;
- uint64_t padded_last = 0;
- if(ckd_add(&padded_last, last_base, (uint64_t)resampler_radius)) return invalid_media;
- const uint64_t last = source_samples - 1 < padded_last ? source_samples - 1 : padded_last;
- if(first > last || last_base >= source_samples) return media_busy;
- window->first = first;
- window->last = last;
  return media_ok;
 }
 static void generate_phases(MediaResampler *table) {

@@ -21,8 +21,7 @@ static inline bool distortion_on(const media_distortion *d) {
 }
 static constexpr uint32_t ring_size = 192;
 typedef struct vibrato_state {
- float left_buffer[(ring_size + 3U)];
- float right_buffer[(ring_size + 3U)];
+ float buffer[pcm_channels][ring_size + 3U];
  uint32_t write_index;
  float phase;
  float frequency;

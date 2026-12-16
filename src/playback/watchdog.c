@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "watchdog.h"
-#include <string.h>
 void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, const trackrange *active_range, const trackrange *snapshot_range,
                              uint64_t now_ms) {
  const bool was_active = atomic_load_explicit(&watchdog->active, memory_order_relaxed);
  const bool track_gen_changed = watchdog->track_gen != track_gen;
  const bool voice_gen_changed = watchdog->voice_gen != voice_gen;
  const bool was_suspended = watchdog->suspended;
+ const bool reset_window = track_gen_changed || voice_gen_changed || was_active != active;
  const uint64_t frame_pos_ms = atomic_load_explicit(&watchdog->frame_pos_ms, memory_order_acquire);
  if(track_gen_changed) watchdog->event_emitted = false;
- if(track_gen_changed || voice_gen_changed || was_active != active) {
-  watchdog->last_frame_pos_ms = was_suspended ? now_ms : frame_pos_ms;
-  watchdog->pending_active = false;
-  watchdog->pending_since_ms = 0;
- } else if(was_suspended) {
+ if(reset_window) watchdog->last_frame_pos_ms = was_suspended ? now_ms : frame_pos_ms;
+ else if(was_suspended) {
   const uint64_t suspended_ms = now_ms - watchdog->suspend_ms;
   if(frame_pos_ms > watchdog->last_frame_pos_ms) {
    watchdog->last_frame_pos_ms = frame_pos_ms < watchdog->suspend_ms ? frame_pos_ms + suspended_ms : now_ms;
@@ -29,7 +26,7 @@ void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_ge
   watchdog->voice_ready = false;
   watchdog->link_gen = 0;
  }
- if(!active || track_gen_changed || voice_gen_changed) {
+ if(!active || reset_window) {
   watchdog->pending_active = false;
   watchdog->pending_since_ms = 0;
  }
@@ -55,9 +52,9 @@ void dog_reset_locked(deckwatch *watchdog) {
  watchdog->pending_active = false;
  watchdog->pending_since_ms = 0;
 }
-bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, bool status_valid, const voice_status_snapshot *status,
-                           const queuestate *buffer, deckevent *stuck) {
- if(!active_voice_gen || active_voice_gen != voice_gen || !status_valid || !status->generation) {
+bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, const voice_status_snapshot *status, const queuestate *buffer,
+                           deckevent *stuck) {
+ if(!active_voice_gen || active_voice_gen != voice_gen || !status->generation) {
   dog_reset_locked(watchdog);
   return false;
  }

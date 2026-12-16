@@ -3,9 +3,8 @@
 #include "../internal/error.h"
 #include "pipeline-control.h"
 #include <stdlib.h>
-static bool valid_track_view(const trackref *track) {
- if(track->length_ms < 0 || track->length_ms > pipe_max_ms || track->position_ms < 0 || track->position_ms > pipe_max_ms ||
-    (track->duration_verified && (track->length_ms <= 0 || track->stream)))
+static bool valid_track_view(const trackref *track, uint64_t *start) {
+ if(track->length_ms < 0 || track->length_ms > pipe_max_ms || !sample_at_ms(track->position_ms, start) || (track->duration_verified && (track->length_ms <= 0 || track->stream)))
   return false;
  const bool has_start = track->has_source_range;
  if(track->length_ms > 0 && track->position_ms > track->length_ms) return false;
@@ -29,8 +28,8 @@ media_result pipeline_reset_pcm(media_pipeline *pipeline, media_error_view *erro
  if(!pipeline->encoder) {
   const media_result status = new_opus_decoder(pipeline, error);
   if(status != result_ok) return status;
-  const opus_writer_status writer_status = opus_writer_start(&pipeline->encoder, pipeline->opus_bitrate);
-  if(writer_status != opus_writer_ok) return pipe_writer_error(error, writer_status, opus_ok);
+  pipeline->encoder = opus_encoder_create(pipeline->opus_bitrate);
+  if(!pipeline->encoder) return error_set(error, op_failed, error_encode, "opus encode failed");
   pipeline->enc_buffers = malloc(sizeof(*pipeline->enc_buffers));
   if(!pipeline->enc_buffers) return result_oom;
  }
@@ -39,7 +38,7 @@ media_result pipeline_reset_pcm(media_pipeline *pipeline, media_error_view *erro
   const opus_decoder_status reset_status = opus_decoder_reset(&pipeline->decoder, pipeline->info->opus_gain_q8, &opus_error);
   if(reset_status != opus_decoder_ok) return pipe_decoder_error(error, reset_status, opus_error);
  }
- if(!writer_reset(&pipeline->encoder)) return error_set(error, op_failed, error_encode, "opus encoder reset failed");
+ opus_reset(pipeline->encoder);
  return result_ok;
 }
 media_result pipeline_create(int32_t bitrate, uint32_t fade_frames, media_pipeline **out) {
@@ -87,29 +86,22 @@ static media_result load_input(media_pipeline *pipeline, const trackref *track, 
  const ioref io = in_borrow_io(pipeline->input);
  const int64_t checked_duration_ms = track->duration_verified ? track->length_ms : 0;
  mediastatus media_status = demux_open(&io, checked_duration_ms, &pipeline->demuxer);
- if(media_status != media_ok) return pipe_media_error(error, media_status, "no supported media demuxer accepted the input");
+ if(media_status != media_ok) return demux_error(error, media_status, "no supported media demuxer accepted the input", false);
  pipeline->info = demuxer_get_info(pipeline->demuxer);
  if(pipeline->info->duration_ms < 0 || pipeline->info->duration_ms > pipe_max_ms) return error_set(error, op_failed, bad_media_err, "demuxer returned invalid media information");
  pipeline->duration_ms = live_source ? 0 : (pipeline->info->duration_ms > 0 ? pipeline->info->duration_ms : track->length_ms);
  if(pipeline->duration_ms > 0 && track->position_ms > pipeline->duration_ms) return error_set(error, op_failed, bad_media_err, "track position exceeds media duration");
- if(track->has_source_range) {
-  if(!sample_at_ms(track->source_start_ms, &pipeline->src_start_sample) || !sample_at_ms(track->source_end_ms, &pipeline->src_end_sample) ||
-     (pipeline->duration_ms > 0 && track->source_end_ms > pipeline->duration_ms))
-   return error_set(error, op_failed, bad_media_err, "track source interval exceeds media duration");
-  pipeline->has_src_start = true;
-  pipeline->has_source_end = true;
-  pipeline->own_end_sample = pipeline->src_end_sample;
- }
- if(has_play_end_ms) {
-  uint64_t playback_end = 0;
-  if(!sample_at_ms(play_end_ms, &playback_end)) return result_bad_arg;
-  if(!pipeline->has_source_end || playback_end < pipeline->src_end_sample) pipeline->src_end_sample = playback_end;
-  pipeline->has_source_end = true;
-  pipeline->has_play_end = true;
- }
- if(pipeline->has_source_end && ((pipeline->has_src_start && pipeline->src_end_sample <= pipeline->src_start_sample) || start_sample >= pipeline->src_end_sample))
+ if(has_source_range && (!sample_at_ms(track->source_start_ms, &pipeline->src_start_sample) || !sample_at_ms(track->source_end_ms, &pipeline->own_end_sample) ||
+                         (pipeline->duration_ms > 0 && track->source_end_ms > pipeline->duration_ms)))
+  return error_set(error, op_failed, bad_media_err, "track source interval exceeds media duration");
+ uint64_t playback_end = 0;
+ if(has_play_end_ms && !sample_at_ms(play_end_ms, &playback_end)) return result_bad_arg;
+ const uint64_t end_sample = play_end_sample(pipeline, playback_end, has_play_end_ms);
+ if((has_source_range || has_play_end_ms) && (end_sample <= pipeline->src_start_sample || start_sample >= end_sample))
   return error_set(error, op_failed, bad_media_err, "requested playback interval is empty");
- if(pipeline->has_src_start && start_sample < pipeline->src_start_sample) return error_set(error, op_failed, bad_media_err, "track position precedes the source interval");
+ if(has_source_range && start_sample < pipeline->src_start_sample) return error_set(error, op_failed, bad_media_err, "track position precedes the source interval");
+ pipeline->src_end_sample = end_sample;
+ pipeline->has_play_end = has_play_end_ms;
  const media_result repos_status = pipeline_reposition(pipeline, start_sample, true, true, 0, error);
  if(repos_status == result_ok && stream_source && !pipeline->pending_frames && pipeline->eof)
   return error_set(error, op_failed, bad_media_err, "live stream ended before producing audio");
@@ -118,22 +110,17 @@ static media_result load_input(media_pipeline *pipeline, const trackref *track, 
 media_result pipeline_load(media_pipeline *pipeline, const trackref *track, bool has_expected_size, uint64_t expected_size, bool has_play_end_ms, int64_t play_end_ms,
                            media_input *input, cancel_token *cancel, media_error_view *error) {
  clear_error(error);
- if(!valid_track_view(track) || (has_play_end_ms && play_end_ms < 0)) return result_bad_arg;
+ uint64_t start_sample;
+ if(!valid_track_view(track, &start_sample) || (has_play_end_ms && play_end_ms < 0)) return result_bad_arg;
  pipeline_clear(pipeline);
  const bool stream_source = track->stream;
  if(!has_expected_size && !stream_source && !in_is_segmented(input)) return error_set(error, op_failed, bad_media_err, "finite media input requires a known expected size");
- uint64_t start_sample = 0;
- if(!sample_at_ms(track->position_ms, &start_sample)) return result_bad_arg;
  pipeline->input = input;
  input_retain(input);
  pipeline->cancel = cancel;
  cancel_retain(cancel);
- const iorc io_status = pipe_begin_op(pipeline);
- if(io_status != io_ok) {
-  const media_result result = pipeline_io_error(error, io_status, "media input operation could not start");
-  pipeline_clear(pipeline);
-  return result;
- }
+ const media_result started = begin_input(pipeline, error, false, false);
+ if(started != result_ok) return started;
  const media_result result = load_input(pipeline, track, has_expected_size, expected_size, has_play_end_ms, play_end_ms, start_sample, error);
  pipe_end_op(pipeline);
  if(result != result_ok) pipeline_clear(pipeline);

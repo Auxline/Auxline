@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "catalog-http.h"
-#include "ascii.h"
 #include "http-media.h"
 #include "../http/outbound-policy.h"
-#include "../internal/cancel.h"
 #include "clock.h"
 #include "../codec/demux.h"
-bool http_scheme(strview identifier) {
- if(identifier.size < 7 || !ascii_eq(identifier.data, "http", 4)) return false;
- const size_t separator = ascii_lower((unsigned char)identifier.data[4]) == 's' ? 5 : 4;
- return identifier.size >= separator + 3 && !memcmp(identifier.data + separator, "://", 3);
-}
+bool http_scheme(strview identifier) { return text_starts_ci(identifier, "http://") || text_starts_ci(identifier, "https://"); }
 bool http_id_valid(strview identifier) {
  outbound_url parsed = {};
  return http_scheme(identifier) && out_parse_url(identifier.data, identifier.size, &parsed);
@@ -64,34 +58,17 @@ static media_result inspect_input(media_input *input, cancel_token *cancel, uint
  }
  media_demuxer_close(demuxer);
  in_end_op(input);
- if(media_status != media_ok) {
-  const http_error mapped = (const http_error[]){
-  [invalid_argument] = {result_bad_arg, bad_media_err},
-  [invalid_media] = {op_failed, bad_media_err},
-  [no_source] = {media_unsupported, error_no_source},
-  [decode_failure] = {op_failed, error_decode},
-  [media_oom] = {result_oom, error_internal},
-  [media_ioerr] = {op_failed, error_network},
-  [media_eof] = {op_failed, bad_media_err},
-  [media_cancelled] = {result_cancelled, error_cancelled},
-  [media_timeout] = {result_timeout, error_timeout},
-  [media_busy] = {result_busy, error_congested},
-  [invalid_state] = {internal_error, error_internal},
-  }[media_status];
-  return error_set(error, mapped.status, mapped.code, "http media metadata inspection failed");
- }
+ if(media_status != media_ok) return demux_error(error, media_status, "http media metadata inspection failed", true);
  if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "media metadata inspection cancelled");
  return result_ok;
 }
 media_result http_load_track(strview identifier, cancel_token *cancel, trackref *track, media_error_view *error) {
  media_input *input = nullptr;
- iorc open_status;
- media_result status;
  int64_t duration_ms = 0;
  if(!http_id_valid(identifier)) return error_set(error, result_bad_arg, bad_media_err, "invalid direct http media identifier");
- open_status = http_source_open(identifier.data, identifier.size, false, 0, false, false, &input);
+ iorc open_status = http_source_open(identifier.data, identifier.size, false, 0, false, false, &input);
  if(open_status != io_ok) return http_open_error(error, open_status, "direct http media could not be opened");
- status = inspect_input(input, cancel, 0, &duration_ms, error);
+ media_result status = inspect_input(input, cancel, 0, &duration_ms, error);
  input_release(input);
  bool live = false;
  if(status == media_unsupported) {
@@ -99,23 +76,24 @@ media_result http_load_track(strview identifier, cancel_token *cancel, trackref 
   input = nullptr;
   uint64_t now = 0;
   if(!mono_now_ns(&now) || now > UINT64_MAX - UINT64_C(8'000'000'000)) return error_set(error, op_failed, error_internal, "live media clock unavailable");
-  open_status = hls_src_open(identifier.data, identifier.size, cancel, now + UINT64_C(8'000'000'000), &input);
+  const uint64_t deadline = now + UINT64_C(8'000'000'000);
+  open_status = hls_src_open(identifier.data, identifier.size, cancel, deadline, &input);
   if(open_status != io_ok) return http_open_error(error, open_status, "live http media could not be opened");
-  status = inspect_input(input, cancel, now + UINT64_C(8'000'000'000), &duration_ms, error);
+  status = inspect_input(input, cancel, deadline, &duration_ms, error);
   input_release(input);
   live = status == result_ok;
   if(live) duration_ms = 0;
  }
  if(status != result_ok) return status;
  if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "catalog request cancelled");
- *track = (trackref){};
- track->stream = live;
- track->seekable = !live && duration_ms > 0;
- track->duration_verified = track->seekable;
- track->identifier = identifier;
- track->source_name = (strview){"http", sizeof("http") - 1u};
- track->title = http_title(identifier);
- track->uri = identifier;
- track->length_ms = duration_ms;
+ const bool seekable = !live && duration_ms > 0;
+ *track = (trackref){.stream = live,
+                     .seekable = seekable,
+                     .duration_verified = seekable,
+                     .identifier = identifier,
+                     .source_name = text_from("http"),
+                     .title = http_title(identifier),
+                     .uri = identifier,
+                     .length_ms = duration_ms};
  return result_ok;
 }

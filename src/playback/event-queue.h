@@ -16,20 +16,6 @@ typedef struct {
  size_t event_head;
  size_t event_count;
 } deck_queue;
-static inline bool queue_pending(const deck_queue *queue) { return queue->event_count != 0 || queue->overflow.count || queue->terminal_active; }
-static inline bool queue_fits(const deck_queue *queue, bool needs_reservation) {
- return !queue->terminal_active && !queue->overflow.count && (!needs_reservation || queue->event_count < event_cap);
-}
-static inline void queue_reserve(deck_queue *queue, uint64_t generation) {
- queue->terminal_active = true;
- queue->terminal_gen = generation;
-}
-static inline bool queue_room_end(const deck_queue *queue, size_t count, bool use_reservation) {
- const size_t reserved_slots = queue->terminal_active ? 1 : 0;
- const size_t consumed_slots = use_reservation ? 1 : 0;
- const size_t required_slots = count - consumed_slots;
- return queue->event_count + reserved_slots + required_slots <= event_cap;
-}
 typedef enum {
  queue_full,
  queue_added,

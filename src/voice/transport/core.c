@@ -4,7 +4,6 @@
 #include "../dave/context.h"
 #include "../gateway/backoff.h"
 #include "../gateway/credentials.h"
-#include "../gateway/gateway-limits.h"
 #include "../gateway/heartbeat.h"
 #include "../gateway/payload.h"
 #include "../gateway/queue.h"
@@ -65,10 +64,7 @@ static void close_udp(VoiceTransport *transport) {
  transport->protocol_selected = false;
  transport->discovery_pending = false;
  transport->ssrc = 0;
- discovery_reset(&transport->discovery_schedule);
- keepalive_reset(&transport->udp_keepalive);
- send_budget_reset(&transport->keepalive_budget);
- send_budget_reset(&transport->udp_send_budget);
+ reset_udp_timing(transport);
  atomic_store_explicit(&transport->ping_ms, -1, memory_order_release);
 }
 void reset_gateway(VoiceTransport *transport) {
@@ -102,9 +98,7 @@ void reset_conn(VoiceTransport *transport) {
  mtx_lock(&transport->queue_mutex);
  stutter_reset(&transport->stutter);
  transport->counts.first_media_ns = 0;
- const size_t queued = frameq_count(&transport->frames);
- frameq_clear(&transport->frames);
- transport->counts.discarded += queued;
+ transport->counts.discarded += frameq_clear(&transport->frames);
  transport->sending_frame = false;
  transport->next_frame_ns = 0;
  transport->frame_slot_ns = 0;
@@ -121,11 +115,10 @@ void voice_schedule_retry(VoiceTransport *transport, voice_retry_error failure) 
   return;
  }
  const uint32_t ceiling = retry_delay_s(&transport->retry_backoff);
- const uint32_t lower = ceiling > 1 ? ceiling - ceiling / 4U : 1;
- const uint32_t span = ceiling >= lower ? ceiling - lower + 1U : 1;
+ const uint32_t span = ceiling / 4U + 1U;
  uint32_t jitter = 0;
  if(span > 1 && !random_uniform(span, &jitter)) jitter = 0;
- const uint32_t delay_seconds = lower + jitter;
+ const uint32_t delay_seconds = ceiling - (span - 1U) + jitter;
  transport->next_attempt_ns = time_add_sat(monotonic_ns(), (int64_t)delay_seconds * INT64_C(1'000'000'000));
  transport->reconnecting = true;
  voice_publish(transport);
@@ -275,7 +268,7 @@ static int64_t serve_interval_us(VoiceTransport *transport, int64_t now_ns, int6
  int64_t refresh_by_ns = 0;
  if(!control_quiet || queued_by_ns <= now_ns) {
   mtx_lock(&transport->queue_mutex);
-  no_media_deadline = transport->paused || (!transport->speaking && !frameq_count(&transport->frames) && !transport->silence_left);
+  no_media_deadline = transport->paused || (!transport->speaking && !transport->frames.count && !transport->silence_left);
   next_frame_ns = transport->next_frame_ns;
   refresh_pending = transport->speak_refresh_pending;
   refresh_dirty = transport->speak_refresh_dirty;
@@ -314,12 +307,9 @@ bool voice_poll_open(VoiceTransport *transport) {
 void voice_poll_close(VoiceTransport *transport) {
  gateway_ctx_free(transport);
  reset_conn(transport);
- set_ready(transport, false);
  set_connected(transport, false);
- atomic_store_explicit(&transport->awaiting_dave, false, memory_order_release);
  creds_clear(&transport->credentials);
  transport->reconnecting = false;
- transport->pending_failure = reconnect_none;
  voice_publish(transport);
  mtx_lock(&transport->life_mutex);
  atomic_store_explicit(&transport->started, false, memory_order_release);

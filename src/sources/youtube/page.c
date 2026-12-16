@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "page.h"
-#include "shared.h"
 #include "embedded-json.h"
 static bool name_byte(unsigned char c) { return !script_space(c) && c != '/' && c != '>' && c != '=' && c != '<' && c != 0; }
 static size_t html_find_end(strview page, size_t from, const char *needle) {
@@ -34,18 +33,16 @@ static bool tag_end(strview page, size_t *pos, bool *inline_script) {
    ++i;
    while(i < page.size && script_space((unsigned char)page.data[i])) ++i;
    if(i == page.size) return false;
-   if(page.data[i] == '"' || page.data[i] == '\'') {
-    const char quote = page.data[i++];
-    const size_t begin = i;
+   const char quote = page.data[i] == '"' || page.data[i] == '\'' ? page.data[i++] : 0;
+   const size_t begin = i;
+   if(quote) {
     while(i < page.size && page.data[i] != quote) ++i;
     if(i == page.size) return false;
-    value = (strview){page.data + begin, i - begin};
-    ++i;
    } else {
-    const size_t begin = i;
     while(i < page.size && !script_space((unsigned char)page.data[i]) && page.data[i] != '>') ++i;
-    value = (strview){page.data + begin, i - begin};
    }
+   value = (strview){page.data + begin, i - begin};
+   i += quote != 0;
   }
   if(inline_script && (text_is_ci(key, "src") || (text_is_ci(key, "type") && value.size && !text_is_ci(value, "module") && !text_is_ci(value, "text/javascript") &&
                                                   !text_is_ci(value, "application/javascript"))))
@@ -88,16 +85,13 @@ yyjson_doc *yt_extract_page(sources_host *host, strview page, const char *marker
    } else if(templates) --templates;
   }
   if(closing) continue;
-  const char *raw = script                                       ? "</script"
-                    : text_is_ci(name, "style")                  ? "</style"
-                      : text_is_ci(name, "textarea")             ? "</textarea"
-                        : text_is_ci(name, "title")              ? "</title"
-                          : text_is_ci(name, "noscript")         ? "</noscript"
-                            : text_is_ci(name, "iframe")         ? "</iframe"
-                              : text_is_ci(name, "xmp")          ? "</xmp"
-                                : text_is_ci(name, "noembed")    ? "</noembed"
-                                  : text_is_ci(name, "noframes") ? "</noframes"
-                                                                 : nullptr;
+  static const char *const raw_tags[] = {"</script", "</style", "</textarea", "</title", "</noscript", "</iframe", "</xmp", "</noembed", "</noframes"};
+  const char *raw = nullptr;
+  for(size_t j = 0; j < _Countof(raw_tags); ++j)
+   if(text_is_ci(name, raw_tags[j] + 2)) {
+    raw = raw_tags[j];
+    break;
+   }
   if(!raw) continue;
   const size_t length = strlen(raw);
   size_t end = i;

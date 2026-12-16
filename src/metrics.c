@@ -19,9 +19,8 @@ static struct { atomic_uint_fast64_t bins[_Countof(edges) + 1], sum; } spans[_Co
 static void tick(atomic_uint_fast64_t *count) { atomic_fetch_add_explicit(count, 1, memory_order_relaxed); }
 static uint64_t read_count(const atomic_uint_fast64_t *count) { return atomic_load_explicit(count, memory_order_relaxed); }
 size_t metric_source(strview name) {
- for(size_t i = 0; i < sources_len; ++i)
-  if(text_equal(sources_entries[i].name, name)) return i;
- return sources_len + !text_is(name, "http");
+ const size_t index = source_index(name);
+ return index + (index == sources_len && !text_is(name, "http"));
 }
 static const char *source_name(size_t source) {
  if(source < sources_len) return sources_entries[source].name.data;

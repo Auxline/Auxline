@@ -78,21 +78,10 @@ bool yt_finite_renderer(yyjson_val *node) {
  }
  return true;
 }
-bool yt_endpoint_matches(yyjson_val *endpoint, strview id) {
- if(!endpoint) return true;
- if(!yyjson_is_obj(endpoint)) return false;
- yyjson_val *watch = yyjson_obj_get(endpoint, "watchEndpoint");
- if(!watch) return true;
- return yyjson_is_obj(watch) && yt_identity_matches(watch, "videoId", id);
-}
 bool yt_video_renderer(yyjson_val *node, trackref *track, char title[1024], char author[1024], char uri[64]) {
  const strview id = json_field(node, "videoId");
- if(!yt_video_id_ok(id) || !yt_finite_renderer(node) || !yt_endpoint_matches(yyjson_obj_get(node, "navigationEndpoint"), id)) return false;
- yyjson_val *title_node = yyjson_obj_get(node, "title");
- yyjson_val *runs = yyjson_obj_get(title_node, "runs");
- for(size_t i = 0; i < yyjson_arr_size(runs); ++i)
-  if(!yt_endpoint_matches(yyjson_obj_get(yyjson_arr_get(runs, i), "navigationEndpoint"), id)) return false;
- const strview t = yt_render_text(title_node, title);
+ if(!yt_video_id_ok(id) || !yt_finite_renderer(node)) return false;
+ const strview t = yt_render_text(yyjson_obj_get(node, "title"), title);
  strview a = yt_render_text(yyjson_obj_get(node, "ownerText"), author);
  if(!label_valid(a, 1024)) a = yt_render_text(yyjson_obj_get(node, "shortBylineText"), author);
  if(!label_valid(a, 1024)) a = yt_render_text(yyjson_obj_get(node, "longBylineText"), author);
@@ -124,8 +113,6 @@ static strview channel_label(yyjson_val *text) {
 bool yt_lockup_renderer(yyjson_val *node, trackref *track, char author[1024], char uri[64]) {
  const strview id = json_field(node, "contentId");
  if(!yt_video_id_ok(id) || !text_is(json_field(node, "contentType"), "LOCKUP_CONTENT_TYPE_VIDEO") || !yt_finite_renderer(node)) return false;
- yyjson_val *command = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(node, "rendererContext"), "commandContext"), "onTap"), "innertubeCommand");
- if(!yt_endpoint_matches(command, id)) return false;
  yyjson_val *meta = yyjson_obj_get(yyjson_obj_get(node, "metadata"), "lockupMetadataViewModel");
  yyjson_val *thumb = yyjson_obj_get(yyjson_obj_get(node, "contentImage"), "thumbnailViewModel");
  yyjson_val *overlays = yyjson_obj_get(thumb, "overlays");
@@ -173,8 +160,4 @@ bool yt_lockup_renderer(yyjson_val *node, trackref *track, char author[1024], ch
  if(!label_valid(a, 1024)) a = text_from("unknown artist");
  *track = yt_track(id, title, a, length, last_artwork(yyjson_obj_get(yyjson_obj_get(thumb, "image"), "sources")), false, uri);
  return true;
-}
-bool yt_identity_matches(yyjson_val *node, const char *key, strview id) {
- yyjson_val *value = yyjson_obj_get(node, key);
- return !value || text_equal(json_text(value), id);
 }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pipeline-state.h"
-#include <math.h>
 #include <string.h>
 #include <stdlib.h>
 void pipeline_set_volume(media_pipeline *pipeline, int32_t volume_percent) {
@@ -11,7 +10,7 @@ void pipeline_set_volume(media_pipeline *pipeline, int32_t volume_percent) {
 media_result pipeline_set_bitrate(media_pipeline *pipeline, int32_t bitrate) {
  if(bitrate < opus_min_bps || bitrate > opus_max_bps) return result_bad_arg;
  if(bitrate == pipeline->opus_bitrate) return result_ok;
- if(pipeline->encoder && !writer_set_bitrate(pipeline->encoder, bitrate)) return op_failed;
+ if(pipeline->encoder) opus_rate(pipeline->encoder, bitrate);
  pipeline->opus_bitrate = bitrate;
  return result_ok;
 }

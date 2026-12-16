@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "status.h"
-#include <string.h>
 void status_init(voicestore *store) {
  *store = (typeof(*store)){.snapshot.ping_ms = -1};
  mtx_init(&store->mutex, mtx_plain);

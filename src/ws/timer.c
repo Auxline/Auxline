@@ -17,7 +17,7 @@ int64_t ws_run_timers(struct ws_server *server, int64_t now) {
   ws_timer **entry = &server->timers;
   for(; *entry; entry = &(*entry)->next) {
    ws_timer *timer = *entry;
-   remove = timer->cancelled || server->stopping || server->destroyed;
+   remove = timer->cancelled || server->stopping;
    if(remove || timer->due_ms <= now) break;
    if(timer->due_ms < next_due) next_due = timer->due_ms;
   }
@@ -34,7 +34,7 @@ int64_t ws_run_timers(struct ws_server *server, int64_t now) {
   }
   selected->callback(selected->user_data);
   ws_lock(server);
-  remove = selected->cancelled || !selected->repeat_ms || server->stopping || server->destroyed;
+  remove = selected->cancelled || !selected->repeat_ms || server->stopping;
   if(remove) {
    entry = &server->timers;
    while(*entry && *entry != selected) entry = &(*entry)->next;
@@ -60,7 +60,7 @@ uint64_t timer_schedule(ws_server *server, uint32_t delay_ms, uint32_t repeat_ms
  if(!timer) return 0;
  *timer = (ws_timer){.due_ms = deadline_after(ws_now_ms(), (int64_t)delay_ms), .repeat_ms = repeat_ms, .callback = callback, .user_data = user_data};
  ws_lock(server);
- if(server->next_timer_id == UINT64_MAX || server->stopping || server->destroyed || !server->loop) {
+ if(server->next_timer_id == UINT64_MAX || server->stopping || !server->loop) {
   ws_unlock(server);
   free(timer);
   return 0;

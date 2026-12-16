@@ -7,8 +7,6 @@
 #include "deck-media.h"
 #include "deck-timeline.h"
 #include "deck-voice.h"
-#include "track.h"
-#include <string.h>
 deckstatus deck_apply_update(Deck *deck, plr *snapshot) {
  if(!text_equal(snapshot->guild_id, text_view(deck->guild_id, deck->guild_id_size))) return deck_invalid;
  mtx_lock(&deck->state_mutex);
@@ -31,12 +29,16 @@ deckstatus deck_apply_update(Deck *deck, plr *snapshot) {
  const bool has_active_track = atomic_load_explicit(&deck->event_track, memory_order_relaxed);
  const uint64_t active_track_gen = atomic_load_explicit(&deck->event_gen, memory_order_relaxed);
  const bool needs_terminal = has_active_track && (!snapshot->has_track || snapshot->track_gen != active_track_gen);
- if(deck->events_resetting || !queue_fits(&deck->event_queue, needs_terminal)) {
+ deck_queue *queue = &deck->event_queue;
+ if(deck->events_resetting || queue->terminal_active || queue->overflow.count || (needs_terminal && queue->event_count >= event_cap)) {
   mtx_unlock(&deck->event_mutex);
   mtx_unlock(&deck->state_mutex);
   return deck_full;
  }
- if(needs_terminal) queue_reserve(&deck->event_queue, active_track_gen);
+ if(needs_terminal) {
+  queue->terminal_active = true;
+  queue->terminal_gen = active_track_gen;
+ }
  mtx_unlock(&deck->event_mutex);
  atomic_store_explicit(&deck->pending_snapshot, snapshot, memory_order_release);
  deck->pending_supersedes = supersedes;
@@ -54,23 +56,31 @@ plr *deck_take_snapshot(Deck *deck) {
  deck_schedule_ready(deck);
  return snapshot;
 }
-static bool deck_track_equal(const plr *left, const plr *right) {
- if(!left || !right || !left->has_track || !right->has_track) return false;
- return left->src_rev == right->src_rev && text_equal(left->encoded_track, right->encoded_track) && text_equal(left->wanted_rendition, right->wanted_rendition);
+static bool refresh_cancel(Deck *deck, bool *refreshed) {
+ if(*refreshed || !cancel_wanted(deck->media_cancel)) return true;
+ if((*refreshed = deck_renew_cancel(deck))) return true;
+ deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
+ return false;
+}
+static void release_track_media(Deck *deck, bool drop_pipe) {
+ if(drop_pipe) deck_drop_pipe(deck);
+ deck_drop_cancel(deck);
+ release_identity(deck);
+ deck->recover_pos_ms = -1;
 }
 void deck_process(Deck *deck, plr *snapshot) {
  plr *previous = deck->current_snapshot;
- const bool same_track = deck_track_equal(previous, snapshot);
  const bool had_track = previous != nullptr && previous->has_track;
+ const bool same_track = had_track && snapshot->has_track && previous->src_rev == snapshot->src_rev && text_equal(previous->encoded_track, snapshot->encoded_track) &&
+                         text_equal(previous->wanted_rendition, snapshot->wanted_rendition);
  const uint64_t prev_track_gen = had_track ? previous->track_gen : 0;
  const bool track_gen_changed = prev_track_gen != snapshot->track_gen;
- const bool track_changed = (!previous && snapshot->has_track) || (had_track != snapshot->has_track) || (had_track && snapshot->has_track && !same_track);
+ const bool track_changed = had_track != snapshot->has_track || (had_track && !same_track);
  const bool voice_changed = !previous || previous->has_voice != snapshot->has_voice || previous->voice_gen != snapshot->voice_gen;
  const bool reset_events = track_changed || (voice_changed && had_track);
  const uint64_t next_voice_gen = snapshot->has_voice ? snapshot->voice_gen : 0;
  const bool seek_changed = same_track && previous->seek_generation != snapshot->seek_generation;
- const bool range_changed = !previous || !range_equal(previous->source_range, snapshot->source_range);
- const bool end_changed = !previous || previous->end_time_ms != snapshot->end_time_ms || range_changed;
+ const bool end_changed = !previous || previous->end_time_ms != snapshot->end_time_ms || !range_equal(previous->source_range, snapshot->source_range);
  const bool filters_changed = !previous || !deck_filters_equal(previous, snapshot);
  const bool levels_gen_changed = !previous || previous->levels_gen != snapshot->levels_gen;
  const bool previous_paused = previous != nullptr && previous->paused;
@@ -90,11 +100,7 @@ void deck_process(Deck *deck, plr *snapshot) {
  }
  if(track_changed) {
   deck->seek_pending = false;
-  deck_drop_pipe(deck);
-  deck_drop_cancel(deck, &deck->media_cancel);
-  release_identity(deck);
-  deck->recover_pos_ms = 0;
-  deck->recovery_active = false;
+  release_track_media(deck, true);
  }
  if(voice_changed && !deck_drop_link(deck, next_voice_gen)) {
   deck_link_error(deck, "unable to safely replace the previous voice transport");
@@ -128,7 +134,7 @@ void deck_process(Deck *deck, plr *snapshot) {
  atomic_store_explicit(&deck->event_track, snapshot->has_track, memory_order_release);
  deck->events_resetting = false;
  mtx_unlock(&deck->event_mutex);
- if(had_track && !track_changed && prev_track_gen != snapshot->track_gen) {
+ if(had_track && !track_changed && track_gen_changed) {
   release_terminal(deck, prev_track_gen);
   const deckevent superseded = {
   .kind = track_replaced,
@@ -139,11 +145,7 @@ void deck_process(Deck *deck, plr *snapshot) {
   deck_event_push(deck, &superseded);
  }
  deck->active_levels_gen = snapshot->levels_gen;
- if(deck->pipeline_loaded && levels_gen_changed) {
-  deck_drop_levels(deck);
-  levels_reset(deck);
-  if(!reset_levels(deck)) deck_fail_pipe(deck);
- }
+ if(deck->pipeline_loaded && levels_gen_changed) levels_restart(deck);
  if(!voice_changed) {
   atomic_store_explicit(&deck->active_voice_gen, next_voice_gen, memory_order_release);
   deck_prune_events(deck);
@@ -170,35 +172,24 @@ void deck_process(Deck *deck, plr *snapshot) {
   if(seek_pending && seek_changed) deck->seek_pos_ms = snapshot->seek_to_ms;
   deck_prune_events(deck);
   reset_link_queue(deck);
-  if(!track_changed && !deck->pipeline_loaded && (deck->recovery_active || deck->track_started)) {
-   deck->recovery_active = true;
+  if(!track_changed && !deck->pipeline_loaded && (deck->recover_pos_ms >= 0 || deck->track_started)) {
    deck->recover_pos_ms = seek_changed ? snapshot->seek_to_ms : seek_pending ? deck->seek_pos_ms : deck->last_sent_ms;
   }
   if(!track_changed && !range_invalid && deck->pipeline_loaded) {
-   if(seek_changed || seek_pending) {
-    if(seek_pending ? deck_commit_seek(deck) : deck_apply_seek(deck, snapshot->seek_to_ms)) {
-     pipe_moved = true;
-    } else if(deck->pipeline_loaded) {
-     if(!deck_rewind_pipe(deck, deck->last_sent_ms)) range_invalid = true;
-     else {
-      token_refreshed = true;
-      pipe_moved = true;
-     }
-    }
-   } else if(!deck_rewind_pipe(deck, deck->last_sent_ms)) {
-    range_invalid = true;
-   } else {
-    token_refreshed = true;
+   if((seek_changed || seek_pending) && (seek_pending ? deck_commit_seek(deck) : deck_apply_seek(deck, snapshot->seek_to_ms))) {
     pipe_moved = true;
+   } else if(deck->pipeline_loaded) {
+    if(deck_rewind_pipe(deck, deck->last_sent_ms)) token_refreshed = pipe_moved = true;
+    else range_invalid = true;
    }
-  } else if(deck->media_cancel) {
-   deck_drop_cancel(deck, &deck->media_cancel);
+  } else {
+   deck_drop_cancel(deck);
   }
   if(deck->seek_pending) (void)deck_commit_seek(deck);
   if(snapshot->has_voice) deck_new_link(deck, snapshot);
- } else if(seek_changed && !track_changed && !range_invalid) {
+ } else if(seek_changed && !range_invalid) {
   const bool already_started = snapshot->started_gen == snapshot->track_gen;
-  const bool reopening = !deck->pipeline_loaded && (deck->recovery_active || deck->track_started || already_started);
+  const bool reopening = !deck->pipeline_loaded && (deck->recover_pos_ms >= 0 || deck->track_started || already_started);
   if(!deck_stage_seek(deck, snapshot->seek_to_ms)) {
    if(deck->seek_pending) {
     deck->seek_pos_ms = snapshot->seek_to_ms;
@@ -209,17 +200,12 @@ void deck_process(Deck *deck, plr *snapshot) {
   }
   if(pipe_moved && reopening) {
    if(already_started) dog_start_track(deck, true);
-   deck->recovery_active = true;
    deck->recover_pos_ms = snapshot->seek_to_ms;
   }
  }
  if(snapshot->paused && deck->seek_pending) pipe_moved = deck_commit_seek(deck);
  if(!snapshot->has_track) {
-  if(deck->pipeline_loaded) deck_drop_pipe(deck);
-  deck_drop_cancel(deck, &deck->media_cancel);
-  release_identity(deck);
-  deck->recover_pos_ms = 0;
-  deck->recovery_active = false;
+  release_track_media(deck, deck->pipeline_loaded);
   deck->range_pinned = false;
   dog_start_track(deck, false);
   release_terminal(deck, 0);
@@ -228,12 +214,7 @@ void deck_process(Deck *deck, plr *snapshot) {
  }
  if(deck->pipeline_loaded && !range_invalid) {
   if(end_changed) {
-   bool cancel_ready = true;
-   if(deck->media_cancel && !token_refreshed && cancel_wanted(deck->media_cancel)) {
-    token_refreshed = cancel_ready = deck_renew_cancel(deck, &deck->media_cancel);
-    if(!cancel_ready) deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
-   }
-   if(!cancel_ready || !deck_apply_end(deck, snapshot)) {
+   if(!refresh_cancel(deck, &token_refreshed) || !deck_apply_end(deck, snapshot)) {
     deck_fail_pipe(deck);
    } else {
     pipe_moved = true;
@@ -244,26 +225,17 @@ void deck_process(Deck *deck, plr *snapshot) {
     deck_emit_error(deck, nullptr, "unable to apply the updated playback filters");
     deck_fail_pipe(deck);
    } else {
-    deck_drop_levels(deck);
-    levels_reset(deck);
-    if(!reset_levels(deck)) deck_fail_pipe(deck);
+    levels_restart(deck);
    }
   }
  }
- if(deck->pipeline_loaded && deck->media_cancel && !token_refreshed && cancel_wanted(deck->media_cancel)) {
-  if(!deck_renew_cancel(deck, &deck->media_cancel)) {
-   deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
-   deck_fail_pipe(deck);
-  }
- } else if(!deck->pipeline_loaded && deck->media_cancel) {
-  deck_drop_cancel(deck, &deck->media_cancel);
+ if(deck->pipeline_loaded) {
+  if(!refresh_cancel(deck, &token_refreshed)) deck_fail_pipe(deck);
+ } else {
+  deck_drop_cancel(deck);
  }
  player_free(previous);
- if(pause_changed && !pipe_moved && !track_changed) {
-  deck_drop_levels(deck);
-  levels_reset(deck);
-  if(deck->pipeline && !reset_levels(deck)) deck_fail_pipe(deck);
- }
+ if(pause_changed && !pipe_moved && !track_changed) levels_restart(deck);
  const bool interrupted = track_changed || voice_changed || seek_changed || end_changed || pipe_moved;
  if(pause_changed || (interrupted && deck->pause_pending)) {
   const unsigned ramp = snapshot->pause_ramp < 0 ? deck->pause_ramp_ms : (unsigned)snapshot->pause_ramp;

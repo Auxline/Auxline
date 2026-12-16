@@ -69,6 +69,10 @@ static webcurl_result inflate_body(const fetch_request *request, HttpReply *resp
   if(!input.len && written < sizeof(gzip->buffer)) return wc_ok;
  }
 }
+static void copy_header(const webcurl_http_head *head, const char *name, char *out, size_t capacity) {
+ webcurl_bytes value;
+ if(webcurl_http_find(head, name, &value) == 1 && value.len < capacity) text_copyz(out, (strview){(const char *)value.data, value.len});
+}
 webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfer, HttpReply *response, size_t limit, int64_t deadline, long *http_status, bool *fully_read) {
  const media_web_check check = {provider_op_check, (void *)request};
  webcurl_result result = wc_ok;
@@ -88,28 +92,19 @@ webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfe
    *http_status = (long)head->status;
    if(head->status != 200) check_after = SIZE_MAX;
    if(head->status == 200 && html.count) reader = &html;
-   if(request->redirect_location && head->status >= 300 && head->status < 400) {
-    webcurl_bytes location;
-    if(webcurl_http_find(head, "Location", &location) == 1 && location.len < request->redirect_capacity) {
-     memcpy(request->redirect_location, location.data, location.len);
-     request->redirect_location[location.len] = 0;
-    }
-   }
+   if(request->redirect_location && head->status >= 300 && head->status < 400) copy_header(head, "Location", request->redirect_location, request->redirect_capacity);
    if(request->retry_after && (head->status == 429 || head->status == 503)) {
     if(request->retry_after_capacity >= sizeof("60")) memcpy(request->retry_after, "60", sizeof("60"));
-    webcurl_bytes retry_after;
-    if(webcurl_http_find(head, "Retry-After", &retry_after) == 1 && retry_after.len < request->retry_after_capacity) {
-     memcpy(request->retry_after, retry_after.data, retry_after.len);
-     request->retry_after[retry_after.len] = 0;
-    }
+    copy_header(head, "Retry-After", request->retry_after, request->retry_after_capacity);
    }
    webcurl_bytes encoding = {};
    const size_t encodings = webcurl_http_find(head, "Content-Encoding", &encoding);
-   if(encodings > 1 || (encodings == 1 && !field_equals(encoding, "gzip") && !field_equals(encoding, "identity"))) {
+   const bool compressed = encodings == 1 && field_equals(encoding, "gzip");
+   if(encodings > 1 || (encodings == 1 && !compressed && !field_equals(encoding, "identity"))) {
     result = wc_invalid;
     break;
    }
-   if(encodings && field_equals(encoding, "gzip")) {
+   if(compressed) {
     gzip = gzip_open(limit);
     if(!gzip) {
      result = wc_nomem;
@@ -126,9 +121,8 @@ webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfe
   } else if(result == wc_done) {
    if(gzip) {
     result = inflate_body(request, response, reader, gzip, &check_after, (webcurl_bytes){}, deadline);
-    if(result == wc_ok || result == wc_done) result = gzip->ended ? wc_done : wc_invalid;
-   }
-   if(result == wc_done) result = wc_ok;
+    if(result == wc_ok || result == wc_done) result = gzip->ended ? wc_ok : wc_invalid;
+   } else result = wc_ok;
    *fully_read = result == wc_ok;
    break;
   } else {

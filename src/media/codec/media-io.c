@@ -3,13 +3,12 @@
 static iorc norm_status(iorc status) { return (unsigned)status <= io_failure ? status : io_failure; }
 iorc io_view_check(const ioref *view) { return norm_status(view->check(view->context)); }
 static iorc read_chunk(const ioref *view, uint8_t *buffer, size_t capacity, size_t *read) {
- iorc status = norm_status(view->check(view->context));
+ iorc status = io_view_check(view);
  if(status != io_ok) return status;
  size_t amount = 0;
  status = norm_status(view->read(view->context, buffer, capacity, &amount));
  if(amount > capacity || (status == io_ok) != (amount != 0)) return io_failure;
- if(status != io_ok) return status;
- status = norm_status(view->check(view->context));
+ if(status == io_ok) status = io_view_check(view);
  if(status != io_ok) return status;
  *read = amount;
  return io_ok;
@@ -32,8 +31,7 @@ iorc io_view_seek(const ioref *view, uint64_t position) {
  iorc status = io_view_check(view);
  if(status != io_ok) return status;
  status = norm_status(view->seek(view->context, position));
- if(status != io_ok) return status;
- return io_view_check(view);
+ return status == io_ok ? io_view_check(view) : status;
 }
 iorc io_view_tell(const ioref *view, uint64_t *position) {
  iorc status = io_view_check(view);

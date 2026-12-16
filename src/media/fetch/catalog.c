@@ -10,7 +10,6 @@
 #include "results.h"
 #include "webcurl.h"
 #include "../http/outbound-policy.h"
-#include "../internal/cancel.h"
 #include "../internal/media-input.h"
 #include "clock.h"
 #include "../internal/source-url.h"
@@ -31,7 +30,7 @@ struct media_reference {
 static bool capture_media(void *opaque, const ref_view *media) {
  media_reference *reference = opaque;
  reference->view = *media;
- strview *views[] = {&reference->view.url, &reference->view.mime_type, &reference->view.codec, &reference->view.rendition_id, &reference->view.source_name};
+ strview *views[] = {&reference->view.url};
  return pack_text(&reference->media_storage, views, _Countof(views), true, false);
 }
 static media_result copy_source_error(media_error_view *out, const media_error_view *source, media_result status) {
@@ -85,8 +84,7 @@ media_result catalog_create(const config *cfg, media_catalog **out) {
   atomic_init(&catalog->resolves[i].failed, 0);
  }
  for(size_t i = 0; i < cfg->source_count; ++i) {
-  size_t j = 0;
-  while(j < sources_len && !text_is(sources_entries[j].name, cfg->sources[i])) ++j;
+  const size_t j = source_index(text_from(cfg->sources[i]));
   if(j == sources_len) {
    free(catalog);
    return result_bad_arg;
@@ -161,9 +159,8 @@ static media_result make_identity(const sources_entry *source, strview id, bool 
  return result_ok;
 }
 static const sources_entry *enabled_source(const media_catalog *catalog, strview name) {
- for(size_t i = 0; i < sources_len; ++i)
-  if(catalog->enabled[i] && text_equal(name, sources_entries[i].name)) return &sources_entries[i];
- return nullptr;
+ const size_t index = source_index(name);
+ return index < sources_len && catalog->enabled[index] ? &sources_entries[index] : nullptr;
 }
 static media_result select_play(media_catalog *catalog, const trackref *track, cancel_token *cancel, media_play_id **out, media_error_view *error) {
  const sources_entry *source = enabled_source(catalog, track->source_name);
@@ -281,15 +278,8 @@ media_result catalog_resolve_play(const media_play_id *identity, uint32_t attemp
    input_release(input);
    return error_oom(error);
   }
-  if(live) {
-   reference->view.flags = has_mime | media_has_codec;
-   reference->view.mime_type = (strview){"audio/mpeg", sizeof("audio/mpeg") - 1u};
-   reference->view.codec = (strview){"mp3", sizeof("mp3") - 1u};
-  } else if(length_known) {
-   reference->view.flags = media_has_len;
-   reference->view.content_length = content_length;
-  }
-  reference->view.source_name = (strview){"http", sizeof("http") - 1u};
+  reference->view.content_length = content_length;
+  reference->view.length_known = length_known;
   reference->view.input = input;
   *out = reference;
   return result_ok;
@@ -302,15 +292,12 @@ media_result catalog_resolve_play(const media_play_id *identity, uint32_t attemp
   media_ref_release(reference);
   return copy_source_error(error, &provider_error, status);
  }
- const bool known = (reference->view.flags & media_has_len) != 0;
- const bool hls = (reference->view.flags & has_mime) != 0 && text_is(reference->view.mime_type, "application/vnd.apple.mpegurl");
- iorc io = hls ? hls_source_open(reference->view.url.data, reference->view.url.size, &reference->view.input)
-               : http_source_open(reference->view.url.data, reference->view.url.size, known, reference->view.content_length, (reference->view.flags & 0x200U) != 0, true,
-                                  &reference->view.input);
- if(io == io_ok && !known && !hls) {
-  bool size_known = false, started;
-  io = probe_size(reference->view.input, cancel, &reference->view.content_length, &size_known, &started);
-  if(io == io_ok && size_known) reference->view.flags |= media_has_len;
+ ref_view *view = &reference->view;
+ iorc io = view->hls ? hls_source_open(view->url.data, view->url.size, &view->input)
+                     : http_source_open(view->url.data, view->url.size, view->length_known, view->content_length, view->immutable, true, &view->input);
+ if(io == io_ok && !view->length_known && !view->hls) {
+  bool started;
+  io = probe_size(view->input, cancel, &view->content_length, &view->length_known, &started);
  }
  const bool cancelled = cancel_wanted(cancel);
  if(io != io_ok || cancelled) {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "music-render.h"
 #include <stddefer.h>
-#include "page.h"
 #include "shared.h"
 #include "catalog-limits.h"
 #include <stdio.h>
@@ -15,15 +14,6 @@ static yyjson_val *music_shelf(yyjson_val *sections, const char *first, const ch
  }
  return nullptr;
 }
-static bool album_token(yyjson_val *shelf, strview *token) {
- if(!yt_legacy_token(shelf, token)) return false;
- yyjson_val *items = yyjson_obj_get(shelf, "continuations");
- for(size_t i = 0; i < yyjson_arr_size(items); ++i) {
-  yyjson_val *reload = yyjson_obj_get(yyjson_obj_get(yyjson_arr_get(items, i), "continuation"), "reloadContinuationData");
-  if(reload && !yt_capture_token(json_field(reload, "continuation"), token)) return false;
- }
- return true;
-}
 typedef struct album_progress {
  size_t count, scanned;
  uint64_t duration;
@@ -31,7 +21,7 @@ typedef struct album_progress {
 } album_progress;
 static media_result album_append(sources_host *host, album_progress *progress, yyjson_val *shelf, strview author, strview artwork, strview *token, media_error_view *error) {
  yyjson_val *items = yyjson_obj_get(shelf, "contents");
- if(!yyjson_is_arr(items) || !album_token(shelf, token)) return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");
+ if(!yyjson_is_arr(items) || !yt_list_token(shelf, token, token_album)) return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");
  progress->scanned += yyjson_arr_size(items);
  for(size_t i = 0; i < yyjson_arr_size(items) && progress->count < collection_max; ++i) {
   char title[1024], artist[1024], uri[64];
@@ -57,15 +47,13 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  yyjson_val *contents = yyjson_obj_get(root, "contents");
  yyjson_val *layout = yyjson_obj_get(contents, "twoColumnBrowseResultsRenderer");
  if(!layout) layout = yyjson_obj_get(contents, "singleColumnBrowseResultsRenderer");
- yyjson_val *tab = yt_selected_content(yyjson_obj_get(layout, "tabs"));
+ yyjson_val *tab = yt_selected_content(yyjson_obj_get(layout, "tabs"), false);
  yyjson_val *header = music_shelf(yt_music_sections(tab), "musicResponsiveHeaderRenderer", nullptr);
  if(!header) header = yyjson_obj_get(yyjson_obj_get(root, "header"), "musicDetailHeaderRenderer");
  char title[1024], author_buffer[1024], subtitle_buffer[1024], uri[192];
  strview name = yt_render_text(yyjson_obj_get(header, "title"), title);
  strview subtitle = yt_render_text(yyjson_obj_get(header, "subtitle"), subtitle_buffer);
- size_t separator = 0;
- while(separator < subtitle.size && !(subtitle.size - separator >= 3 && !memcmp(subtitle.data + separator, "\xe2\x80\xa2", 3))) ++separator;
- strview kind = yt_trim((strview){subtitle.data, separator});
+ const strview kind = yt_bullet(&subtitle);
  defer {
   free(artwork_storage);
   yt_free_continues(seen);
@@ -86,14 +74,8 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  status = album_append(host, &progress, shelf, author, artwork, &token, error);
  if(status != result_ok) return status;
  if(token.size && progress.count < collection_max) {
-  if(name.data != title) {
-   memcpy(title, name.data, name.size);
-   name.data = title;
-  }
-  if(author.size && author.data != author_buffer) {
-   memcpy(author_buffer, author.data, author.size);
-   author.data = author_buffer;
-  }
+  yt_save_label(&name, title);
+  yt_save_label(&author, author_buffer);
   if(artwork.size) {
    artwork_storage = malloc(artwork.size);
    if(!artwork_storage) return error_oom(error);
@@ -116,21 +98,10 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  }
  if(!progress.count) return error_set(error, media_unsupported, error_no_matches, "no available youtube music album tracks");
  snprintf(uri, sizeof(uri), "https://music.youtube.com/browse/%.*s", (int)id.size, id.data);
- collection_view collection = {.flags = collection_has_id | collection_has_uri | collection_duration,
-                               .identifier = id,
-                               .uri = text_from(uri),
-                               .source_name = text_from("youtube"),
-                               .artwork_url = artwork,
-                               .known_dur_ms = progress.duration,
-                               .loaded_tracks = progress.count};
- if(is_album) {
-  collection.kind = collection_album;
-  collection.flags |= collection_has_kind;
- }
- if(author.size) {
-  collection.author = author;
-  collection.flags |= collection_has_author;
- }
+ collection_view collection = {
+ .has_duration = true, .identifier = id, .uri = text_from(uri), .source_name = text_from("youtube"), .artwork_url = artwork, .known_dur_ms = progress.duration};
+ if(is_album) collection.kind = collection_album;
+ if(author.size) collection.author = author;
  if(!sources_collection(host, -1, name, &collection, token.size || progress.count < progress.scanned)) status = error_oom(error);
  return status;
 }

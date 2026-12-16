@@ -66,11 +66,7 @@ bool downmix_stereo(const speaker_layout *layout, const float *source, size_t so
 bool compact_stereo(float *samples, size_t sample_count, size_t frames, uint32_t channels) {
  if(channels < 1 || channels > 8 || frames > sample_count / channels || frames > sample_count / 2) return false;
  if(channels == 1) {
-  for(size_t frame = frames; frame > 0; --frame) {
-   const float sample = samples[frame - 1];
-   samples[2 * (frame - 1)] = sample;
-   samples[2 * (frame - 1) + 1] = sample;
-  }
+  expand_mono(samples, samples, frames);
   return true;
  }
  if(channels == 2) return true;

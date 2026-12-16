@@ -25,6 +25,14 @@ static inline iorc http_prepare(const outbound_url *target, webcurl_url *url, ch
  if(!webcurl_url_parse(text, url) || url->port != target->port || url->tls != target->https) return io_no_source;
  return webcurl_url_authority(url, host, cap, length) == wc_ok ? io_ok : io_failure;
 }
+static inline bool http_deadline(int64_t delay, int64_t *until) {
+ const int64_t now = webcurl_now_ms();
+ return now >= 0 && !ckd_add(until, now, delay);
+}
+static inline bool http_media_deadlines(int64_t *connect_by, int64_t *deadline) {
+ const int64_t now = webcurl_now_ms();
+ return now >= 0 && !ckd_add(connect_by, now, 3000) && !ckd_add(deadline, now, 8000);
+}
 static inline webcurl_result http_checked(iorc status) { return status == io_ok ? wc_ok : status == io_timeout ? wc_timeout : wc_invalid; }
 static inline iorc http_xfer_error(iorc status, webcurl_result result) {
  if(status != io_ok) return status;
@@ -33,4 +41,8 @@ static inline iorc http_xfer_error(iorc status, webcurl_result result) {
 static inline void http_close(web_transfer **transfer) {
  web_transfer_free(*transfer);
  *transfer = nullptr;
+}
+static inline void http_complete(web_transfer **transfer, iorc status, webcurl_result result) {
+ if(status == io_ok && result == wc_done && web_reusable(*transfer)) web_transfer_finish(*transfer);
+ else http_close(transfer);
 }

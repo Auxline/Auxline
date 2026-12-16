@@ -15,6 +15,7 @@ typedef struct sources_entry {
 } sources_entry;
 static constexpr size_t sources_len = 8;
 extern const sources_entry sources_entries[sources_len];
+size_t source_index(strview name);
 bool source_domain(const sources_entry *source, strview host);
 typedef struct sources_http {
  strview url;

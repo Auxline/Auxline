@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "audio.h"
 #include "clock.h"
 #include "deck-state.h"
 #include "metrics.h"
@@ -38,17 +39,17 @@ strview end_reason_of(endreason reason) {
  case end_replaced: return (strview){"replaced", sizeof("replaced") - 1U};
  case end_stopped: return (strview){"stopped", sizeof("stopped") - 1U};
  case end_failed: return (strview){"loadFailed", sizeof("loadFailed") - 1U};
- case end_cleanup: return (strview){"cleanup", sizeof("cleanup") - 1U};
+ case end_cleanup:
+ default: return text_from("cleanup");
  }
- return (strview){"cleanup", sizeof("cleanup") - 1U};
 }
 static strview error_severity(errorseverity severity) {
  switch(severity) {
- case error_common: return (strview){"common", sizeof("common") - 1U};
  case error_suspicious: return (strview){"suspicious", sizeof("suspicious") - 1U};
  case error_fault: return (strview){"fault", sizeof("fault") - 1U};
+ case error_common:
+ default: return text_from("common");
  }
- return (strview){"common", sizeof("common") - 1U};
 }
 static const char *voice_error_of(uint32_t failure) {
  switch(failure) {
@@ -196,7 +197,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
      metric_fault(event->error_domain, event->error_code);
      snapshot->position_ms = event->position_ms;
     }
-    registry_claim_end_error(service->registry, session_id, guild_id, event->track_gen, now_ms);
+    registry_prune(service->registry, now_ms);
     const strview detail = overflow && !deliver_events ? (strview){} : (strview){event->error_detail, strnlen(event->error_detail, sizeof(event->error_detail))};
     if(!overflow) deck_log_track(log_error, "failed", guild_id, snapshot->encoded_track, detail.size ? detail : (strview){}, 0);
     if(deliver_events) {
@@ -236,7 +237,7 @@ static void handle_levels(Service *service, struct ServiceDeck *entry, const dec
  if(!current) return;
  const bool new_stream = entry->levels_track != audio_levels->track_gen || entry->levels_voice != audio_levels->voice_gen || entry->levels_version != audio_levels->levels_gen;
  const uint64_t prev_window_end = new_stream ? 0 : entry->levels_end;
- if(audio_levels->win_start < prev_window_end) return;
+ if(audio_levels->win_end - meterring < prev_window_end) return;
  jsonreply response = {};
  if(reply_levels(&audio_levels->snapshot, guild_id, audio_levels->position_ms, &response)) {
   entry->levels_track = audio_levels->track_gen;
@@ -251,5 +252,5 @@ void deck_drain(Service *service, struct ServiceDeck *entry, uint64_t now_ms, bo
  while(deck_take_event(entry->deck, &event))
   if(!deck_on_event(service, entry, &event, now_ms, deliver_events)) return;
  decklevels audio_levels;
- while(deck_has_levels(entry->deck) && deck_take_levels(entry->deck, &audio_levels)) handle_levels(service, entry, &audio_levels, now_ms, deliver_events);
+ while(deck_take_levels(entry->deck, &audio_levels)) handle_levels(service, entry, &audio_levels, now_ms, deliver_events);
 }

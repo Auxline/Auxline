@@ -41,8 +41,7 @@ static void ws_ws_fail(ws_conn *connection, uint16_t close_code, const char *rea
 }
 void ws_established(ws_conn *connection) {
  struct ws_server *server = connection->server;
- const ws_server_config *config = &server->config;
- ws_link *ws = http_take_ws(connection->http, config->ws_msg_max, config->ws_msg_max < 65472 ? 65536 : config->ws_msg_max + 64U, 16384);
+ ws_link *ws = http_take_ws(connection->http, ws_message_max, ws_message_max + 64U, 16384);
  const webcurl_http_head *head = http_server_head(connection->http);
  ws_req request;
  if(!ws) {
@@ -51,7 +50,7 @@ void ws_established(ws_conn *connection) {
  }
  connection->ws = ws;
  ws_lock(server);
- const bool stopping = server->stopping || server->destroyed || server->next_conn_id == UINT64_MAX;
+ const bool stopping = server->stopping || server->next_conn_id == UINT64_MAX;
  if(!stopping) {
   const size_t bucket = ws_bucket(server->next_conn_id);
   connection->id = server->next_conn_id++;
@@ -67,7 +66,7 @@ void ws_established(ws_conn *connection) {
  connection->phase = ws_open;
  connection->wait = 0;
  connection->write_wait = 0;
- connection->next_ping_ms = deadline_after(ws_now_ms(), (int64_t)config->ws_ping_ms);
+ connection->next_ping_ms = deadline_after(ws_now_ms(), 30'000);
  if(connection->upgrade_text) {
   ws_req_view(&request, head, connection->upgrade_text, nullptr, 0);
   server->callbacks.websocket_open(server->user_data, connection->id, &request);
@@ -92,7 +91,7 @@ void ws_ws_read(ws_conn *connection) {
   case wc_pong:
    if(connection->awaiting_pong && event.data.len == sizeof(connection->ping_payload) && !memcmp(event.data.data, connection->ping_payload, sizeof(connection->ping_payload))) {
     connection->awaiting_pong = false;
-    connection->next_ping_ms = deadline_after(ws_now_ms(), (int64_t)server->config.ws_ping_ms);
+    connection->next_ping_ms = deadline_after(ws_now_ms(), 30'000);
    }
    if(connection->phase != ws_open) return;
    break;
@@ -241,7 +240,7 @@ static void ws_ws_ping(ws_conn *connection, int64_t now) {
   return;
  }
  connection->awaiting_pong = true;
- connection->pong_by_ms = deadline_after(now, (int64_t)connection->server->config.pong_timeout_ms);
+ connection->pong_by_ms = deadline_after(now, 10000);
  ws_ws_pump(connection);
 }
 void ws_ws_tick(ws_conn *connection, int64_t now) {

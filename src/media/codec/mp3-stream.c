@@ -40,17 +40,14 @@ static mediastatus mp3_stream_fill(mp3_stream_state *state) {
   return invalid_state;
  size_t tail_frames = mp3_src_cap - state->buffer_offset - state->buffer_frames;
  const size_t total_free_frames = mp3_src_cap - state->buffer_frames;
+ if(state->buffer_offset && (tail_frames * state->channels < 2 || (tail_frames < 1152 && total_free_frames >= 1152))) {
+  if(state->buffer_frames) memmove(state->source, state->source + state->buffer_offset * state->channels, state->buffer_frames * state->channels * sizeof(*state->source));
+  state->buffer_offset = 0;
+  tail_frames = total_free_frames;
+ }
  size_t sample_capacity = tail_frames * state->channels;
  if(sample_capacity > mp3_decode_cap) sample_capacity = mp3_decode_cap;
  sample_capacity &= ~(size_t)1;
- if(state->buffer_offset && (sample_capacity < 2 || (tail_frames < 1152 && total_free_frames >= 1152))) {
-  if(state->buffer_frames) memmove(state->source, state->source + state->buffer_offset * state->channels, state->buffer_frames * state->channels * sizeof(*state->source));
-  state->buffer_offset = 0;
-  tail_frames = mp3_src_cap - state->buffer_frames;
-  sample_capacity = tail_frames * state->channels;
-  if(sample_capacity > mp3_decode_cap) sample_capacity = mp3_decode_cap;
-  sample_capacity &= ~(size_t)1;
- }
  if(sample_capacity < 2) return invalid_state;
  const size_t destination = (state->buffer_offset + state->buffer_frames) * state->channels;
  const iorc status = mp3_stream_dec_read(state->decoder, state->source + destination, sample_capacity, &samples_read);

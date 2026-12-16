@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../ascii.h"
+#include <stddefer.h>
 #include "../text.h"
 #include "config.h"
 #include "../filter-names.h"
@@ -13,12 +14,6 @@ static bool fail(const char **error, const char *message) {
  *error = message;
  return false;
 }
-static bool parse_uint(const char *text, size_t length, unsigned int minimum, unsigned int maximum, unsigned int *out) {
- uint64_t value;
- if(!ascii_uint(text, length, 10, maximum, &value) || value < minimum) return false;
- *out = (unsigned int)value;
- return true;
-}
 static bool blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 void config_free(config *config) {
  if(!config) return;
@@ -28,16 +23,26 @@ void config_free(config *config) {
  free(config->clients);
  free(config);
 }
-static bool read_file(char *buffer, size_t *length, const char **error) {
+static char *read_config(size_t *length, const char **error) {
+ char *buffer = malloc(config_max_bytes + 1);
+ if(!buffer) {
+  *error = "out of memory";
+  return nullptr;
+ }
  FILE *file = fopen("auxline.conf", "rb");
- if(!file) return fail(error, "could not read configuration file");
- *length = fread(buffer, 1, config_max_bytes + 1, file);
- const bool failed = ferror(file) != 0;
- fclose(file);
- if(failed) return fail(error, "could not read configuration file");
- if(*length > config_max_bytes) return fail(error, "configuration file exceeds 65536 bytes");
- if(memchr(buffer, 0, *length)) return fail(error, "configuration contains a raw nul byte");
- return true;
+ if(file) {
+  *length = fread(buffer, 1, config_max_bytes + 1, file);
+  const bool failed = ferror(file) != 0;
+  fclose(file);
+  if(!failed) {
+   if(*length > config_max_bytes) *error = "configuration file exceeds 65536 bytes";
+   else if(memchr(buffer, 0, *length)) *error = "configuration contains a raw nul byte";
+   else return buffer;
+  }
+ }
+ if(!*error) *error = "could not read configuration file";
+ free(buffer);
+ return nullptr;
 }
 static strview trim(strview value) {
  while(value.size && blank(*value.data)) {
@@ -67,17 +72,16 @@ static bool set_list(char ***items, size_t *item_count, strview text, const char
   const strview item = trim(text_split(&text, ','));
   if(!item.size) return fail(error, "list contains an empty entry");
   list[i] = buffer;
-  memcpy(buffer, item.data, item.size);
-  buffer += item.size;
-  *buffer++ = 0;
+  text_copyz(buffer, item);
+  buffer += item.size + 1;
  }
  return true;
 }
-static bool set_filters(config *cfg, const char *text, size_t length, const char **error) {
+static bool set_filters(config *cfg, strview text, const char **error) {
  cfg->filters = 0;
- strview rest = {text, length};
- for(size_t remaining = list_count(text, length); remaining > 0; --remaining) {
-  const strview item = trim(text_split(&rest, ','));
+ if(!text.size) return true;
+ while(text.data) {
+  const strview item = trim(text_split(&text, ','));
   if(!item.size) return fail(error, "filters contains an empty entry");
   size_t index = 0;
   while(index < filter_count && !text_is(item, filter_names[index])) ++index;
@@ -101,28 +105,22 @@ static bool apply_setting(config *cfg, strview key, strview value, bool quoted, 
  };
  for(size_t i = 0; i < _Countof(numbers); ++i) {
   if(!text_is(key, numbers[i].name)) continue;
-  unsigned int *target = (unsigned int *)((char *)cfg + numbers[i].offset);
-  if(quoted || !parse_uint(value.data, value.size, numbers[i].minimum, numbers[i].maximum, target)) return fail(error, "numeric setting is missing or out of range");
+  uint64_t number;
+  if(quoted || !ascii_uint(value.data, value.size, 10, numbers[i].maximum, &number) || number < numbers[i].minimum)
+   return fail(error, "numeric setting is missing or out of range");
+  *(unsigned int *)((char *)cfg + numbers[i].offset) = (unsigned int)number;
   return true;
  }
- static const struct {
-  const char *name;
-  size_t offset;
- } flags[] = {
- {"oauth", offsetof(config, oauth)},
- {"lyrics", offsetof(config, lyrics)},
- };
- for(size_t i = 0; i < _Countof(flags); ++i) {
-  if(!text_is(key, flags[i].name)) continue;
-  bool *enabled = (bool *)((char *)cfg + flags[i].offset);
+ bool *enabled = text_is(key, "oauth") ? &cfg->oauth : text_is(key, "lyrics") ? &cfg->lyrics : nullptr;
+ if(enabled) {
   if(!quoted && text_is(value, "true")) *enabled = true;
   else if(!quoted && text_is(value, "false")) *enabled = false;
   else return fail(error, "boolean setting must be true or false");
   return true;
  }
  if(text_is(key, "port")) {
-  unsigned int port = 0;
-  if(quoted || !parse_uint(value.data, value.size, 1, 65535, &port)) return fail(error, "port must be between 1 and 65535");
+  uint64_t port;
+  if(quoted || !ascii_uint(value.data, value.size, 10, 65535, &port) || !port) return fail(error, "port must be between 1 and 65535");
   cfg->port = (uint16_t)port;
   return true;
  }
@@ -140,7 +138,7 @@ static bool apply_setting(config *cfg, strview key, strview value, bool quoted, 
    if(strcmp(cfg->clients[i], "visionos") && strcmp(cfg->clients[i], "tv") && strcmp(cfg->clients[i], "cast")) return fail(error, "clients must be visionos, tv or cast");
   return true;
  }
- if(text_is(key, "filters")) return set_filters(cfg, value.data, value.size, error);
+ if(text_is(key, "filters")) return set_filters(cfg, value, error);
  if(text_is(key, "log")) {
   static const char *const levels[] = {[log_debug] = "debug", [log_info] = "info", [log_warn] = "warn", [log_error] = "error"};
   for(size_t i = 0; i < _Countof(levels); ++i)
@@ -188,33 +186,26 @@ static bool parse_config(config *config, const char *content, size_t length, con
          set_list(&config->sources, &config->source_count, text_from("youtube,spotify,applemusic,soundcloud,deezer,amazonmusic,audius,bandcamp"), error)) &&
         (config->client_count != SIZE_MAX || set_list(&config->clients, &config->client_count, text_from("visionos,cast,tv"), error));
 }
-static void set_defaults(config *config) {
- config->source_count = config->client_count = SIZE_MAX;
- config->port = 2777;
- config->opus_bitrate = 128'000;
- config->search_limit = 20;
- config->playlist_limit = 100;
- config->filter_ramp_ms = 250;
- config->seek_ramp_ms = 250;
- config->pause_ramp_ms = 250;
- config->log_level = log_info;
- config->filters = (1U << filter_count) - 1U;
-}
 bool config_load(config **out, const char **error) {
  *error = nullptr;
  *out = nullptr;
- config *config = calloc(1, sizeof(*config));
- char *content = malloc(config_max_bytes + 1);
- if(!config || !content) {
-  free(config);
-  free(content);
-  return fail(error, "out of memory");
- }
- size_t length = 0;
- set_defaults(config);
- const bool ok = read_file(content, &length, error) && parse_config(config, content, length, error);
- free(content);
- if(!ok) {
+ config *config = malloc(sizeof(*config));
+ if(!config) return fail(error, "out of memory");
+ *config = (struct config){.source_count = SIZE_MAX,
+                           .client_count = SIZE_MAX,
+                           .port = 2777,
+                           .opus_bitrate = 128'000,
+                           .search_limit = 20,
+                           .playlist_limit = 100,
+                           .filter_ramp_ms = 250,
+                           .seek_ramp_ms = 250,
+                           .pause_ramp_ms = 250,
+                           .log_level = log_info,
+                           .filters = (1U << filter_count) - 1U};
+ size_t length;
+ char *content = read_config(&length, error);
+ defer free(content);
+ if(!content || !parse_config(config, content, length, error)) {
   config_free(config);
   return false;
  }
@@ -225,16 +216,14 @@ static bool write_token(const char *content, size_t length, const char *token, c
  const char *end = content + length;
  const char *found = end;
  const char *found_end = end;
- for(const char *line = content; line < end;) {
-  const char *line_end = memchr(line, '\n', (size_t)(end - line));
-  if(!line_end) line_end = end;
-  const char *p = line;
-  while(p < line_end && blank(*p)) ++p;
-  if(line_end - p >= 5 && !memcmp(p, "token", 5) && (p + 5 == line_end || blank(p[5]) || p[5] == '=')) {
-   found = line;
-   found_end = line_end;
+ strview rest = {content, length};
+ while(rest.size) {
+  const strview line = text_split(&rest, '\n');
+  strview value = trim(line);
+  if(text_take(&value, "token") && (!value.size || blank(*value.data) || *value.data == '=')) {
+   found = line.data;
+   found_end = line.data + line.size;
   }
-  line = line_end < end ? line_end + 1 : end;
  }
  const bool append = found == end;
  const bool separator = append && length && end[-1] != '\n';
@@ -251,10 +240,8 @@ bool config_set_token(config *config, char *token, const char **error) {
  *error = nullptr;
  free(config->token);
  config->token = token;
- char *content = malloc(config_max_bytes + 1);
- if(!content) return fail(error, "out of memory");
- size_t length = 0;
- const bool ok = read_file(content, &length, error) && write_token(content, length, token, error);
- free(content);
- return ok;
+ size_t length;
+ char *content = read_config(&length, error);
+ defer free(content);
+ return content && write_token(content, length, token, error);
 }

@@ -5,8 +5,6 @@
 #include "clock.h"
 #include "log/log.h"
 #include "route.h"
-#include "service.h"
-#include "sources.h"
 #include "webcurl.h"
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -38,13 +36,14 @@ media_catalog *catalog_catalog(CatalogRuntime *runtime) { return runtime->catalo
 media_resolver *catalog_resolver(CatalogRuntime *runtime) { return runtime->resolver; }
 bool catalog_rt_stop(CatalogRuntime *runtime) {
  if(runtime->stopped) return true;
- if(resolver_stop(runtime->resolver) != result_ok) return false;
+ resolver_stop(runtime->resolver);
  runtime->stopped = true;
  return true;
 }
 bool catalog_rt_free(CatalogRuntime *runtime) {
  if(!runtime) return true;
- if(!catalog_rt_stop(runtime) || resolver_release(runtime->resolver) != result_ok) return false;
+ runtime->stopped = true;
+ if(resolver_release(runtime->resolver) != result_ok) return false;
  free(runtime->catalog);
  free(runtime);
  return true;
@@ -129,7 +128,7 @@ void catalog_rt_load(CatalogRuntime *runtime, strview query, bool v1, ws_reply *
  if(runtime->stopped) goto unavailable;
  char identifier[2048];
  size_t size;
- if(!route_load_id(query, identifier, sizeof(identifier) - 1U, &size)) {
+ if(query.size > 8192 || !route_track(query, "identifier", identifier, sizeof(identifier) - 1U, &size)) {
   send_status(response, v1, 400, "Bad Request", "Missing, ambiguous or invalid identifier");
   return;
  }

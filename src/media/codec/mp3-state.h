@@ -8,7 +8,6 @@ struct MediaMp3Decoder {
  uint64_t io_origin;
  uint64_t stream_size;
  uint64_t audio_end;
- uint64_t audio_start;
  uint8_t first_header[4];
  uint32_t frame_samples;
  unsigned sample_rate;

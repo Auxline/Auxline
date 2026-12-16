@@ -2,7 +2,6 @@
 #include "grow.h"
 #include "internal.h"
 #include "http-syntax.h"
-#include <openssl/crypto.h>
 #include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -189,15 +188,9 @@ static bool valid_trailer(webcurl_bytes line) {
 }
 static bool reserve_head(webcurl_http *p, size_t needed) {
  if(needed <= p->allocated) return true;
- const size_t capacity = grow_count(p->allocated, needed, 1024, p->cap);
- uint8_t *buf = malloc(capacity);
+ uint8_t *buf = grow_array(p->buf, &p->allocated, needed, 1024, p->cap, 1);
  if(!buf) return false;
- if(p->buf) {
-  memcpy(buf, p->buf, p->len);
-  free(p->buf);
- }
  p->buf = buf;
- p->allocated = capacity;
  return true;
 }
 webcurl_result webcurl_http_feed(webcurl_http *p, webcurl_bytes in, size_t *used, webcurl_bytes *body) {
@@ -359,15 +352,15 @@ void http_peer_free(http_peer *peer) {
  free(peer->parser.buf);
  free(peer);
 }
-webcurl_result http_events(http_peer *peer, webcurl_bytes *body, unsigned *interim, bool reply_to_head, bool upgrade) {
+webcurl_result http_events(http_peer *peer, webcurl_bytes *body, bool upgrade) {
  for(unsigned i = 0; i < 8; ++i) {
   const webcurl_result result = http_read(peer, body);
   if(result == wc_ok) continue;
-  if(result == wc_headers && interim) {
+  if(result == wc_headers && !peer->parser.head.request) {
    const unsigned status = http_get_head(&peer->parser)->status;
    if(status < 200 && status != 101) {
-    if(++*interim > 8) return wc_invalid;
-    webcurl_http_reset(&peer->parser, reply_to_head);
+    if(++peer->interim > 8) return wc_invalid;
+    webcurl_http_reset(&peer->parser, peer->parser.reply_to_head);
     continue;
    }
    if(status == 101 && !upgrade) return wc_invalid;

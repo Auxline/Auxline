@@ -1,9 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <openssl/bytestring.h>
 #include <openssl/evp.h>
 #include <openssl/hpke.h>
 #include <stdint.h>
 enum { mls_leaves = 128, mls_nodes = 2 * mls_leaves - 1, mls_levels = 7 };
+static inline CBS cbb_view(const CBB *buffer) {
+ CBS out;
+ CBS_init(&out, CBB_data(buffer), CBB_len(buffer));
+ return out;
+}
 struct mls_set { uint64_t word[mls_leaves / 64]; };
 static inline int mls_has(const struct mls_set *s, size_t i) { return (int)((s->word[i / 64] >> (i % 64)) & 1); }
 static inline void mls_mark(struct mls_set *s, size_t i) { s->word[i / 64] |= UINT64_C(1) << (i % 64); }

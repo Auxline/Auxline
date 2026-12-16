@@ -32,17 +32,6 @@ struct ssl_ctx_st *web_tls_context(void) {
  call_once(&tls_once, init_tls);
  return tls_context;
 }
-static web_resolution *web_res_create(const webcurl_url *url) {
- web_resolution *resolution = calloc(1, sizeof(*resolution));
- if(!resolution) {
-  release_slot();
-  return nullptr;
- }
- atomic_init(&resolution->references, 1);
- atomic_init(&resolution->done, false);
- resolution->url = *url;
- return resolution;
-}
 webcurl_result web_check_deadline(const media_web_check *check, int64_t deadline) {
  if(check->callback) {
   const webcurl_result result = check->callback(check->context);
@@ -70,6 +59,13 @@ static int resolution_main(void *context) {
  web_res_release(resolution);
  return 0;
 }
+static webcurl_result wait_event(webcurl_loop *loop, int64_t deadline, int64_t slice) {
+ const int64_t now = webcurl_now_ms();
+ if(now < 0) return wc_io_error;
+ webcurl_event event;
+ size_t count;
+ return webcurl_loop_wait(loop, &event, 1, &count, deadline - now > slice ? now + slice : deadline);
+}
 static webcurl_result web_resolve(const media_web_check *check, web_resolution *resolution, int64_t deadline) {
  const webcurl_result initial_check = web_check_deadline(check, deadline);
  if(initial_check != wc_ok) return initial_check;
@@ -92,11 +88,7 @@ static webcurl_result web_resolve(const media_web_check *check, web_resolution *
  while(!atomic_load_explicit(&resolution->done, memory_order_acquire)) {
   const webcurl_result checked = web_check_deadline(check, deadline);
   if(checked != wc_ok) return checked;
-  const int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
-  webcurl_event event;
-  size_t count;
-  const webcurl_result waited = webcurl_loop_wait(resolution->completion, &event, 1, &count, deadline - now > 10 ? now + 10 : deadline);
+  const webcurl_result waited = wait_event(resolution->completion, deadline, 10);
   if(waited != wc_ok && waited != wc_timeout) return waited;
  }
  const webcurl_result checked = web_check_deadline(check, deadline);
@@ -178,11 +170,10 @@ webcurl_result web_transfer_restart(web_transfer *transfer, const webcurl_reques
  if(!web_reusable(transfer) || transfer->resolution || transfer->has_slot) return wc_invalid;
  const webcurl_result checked = web_check_deadline(check, deadline);
  if(checked != wc_ok) return checked;
- if(!take_slot()) {
+ if(!web_take_slot(transfer)) {
   *busy = true;
   return wc_limit;
  }
- transfer->has_slot = true;
  const webcurl_result result = http_client_begin(transfer->client, request);
  if(result != wc_ok) web_transfer_finish(transfer);
  return result;
@@ -202,12 +193,15 @@ webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *
   release_slot();
   return wc_nomem;
  }
- transfer->resolution = web_res_create(url);
- if(!transfer->resolution) {
-  free(transfer);
-  return wc_nomem;
- }
  defer web_transfer_free(transfer);
+ transfer->has_slot = true;
+ web_resolution *resolution = calloc(1, sizeof(*resolution));
+ if(!resolution) return wc_nomem;
+ atomic_init(&resolution->references, 1);
+ atomic_init(&resolution->done, false);
+ resolution->url = *url;
+ transfer->resolution = resolution;
+ transfer->has_slot = false;
  webcurl_stream *stream = nullptr;
  defer stream_free(stream);
  struct ssl_ctx_st *tls = nullptr;
@@ -251,11 +245,7 @@ webcurl_result web_transfer_step(web_transfer *transfer, const media_web_check *
    if(result != wc_ok) return result;
    transfer->interest = wanted;
   }
-  const int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
-  webcurl_event event;
-  size_t count;
-  result = webcurl_loop_wait(transfer->loop, &event, 1, &count, deadline - now > 50 ? now + 50 : deadline);
+  result = wait_event(transfer->loop, deadline, 50);
   if(result != wc_ok && result != wc_timeout) return result;
  }
 }

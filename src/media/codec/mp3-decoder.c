@@ -139,16 +139,14 @@ static mediastatus decode_next_frame(MediaMp3Decoder *decoder, bool *produced) {
   if(!info.hz) {
    if(!info.frame_bytes && decoder->input.eof) return finish_input(decoder);
    const size_t consumed = info.frame_bytes == 0 ? decoder->input.size : (size_t)info.frame_bytes;
-   decoder->input.start += consumed;
-   decoder->input.size -= consumed;
+   mp3_consume(&decoder->input, consumed);
    continue;
   }
   if(info.frame_bytes <= 0) return decode_failure;
   if(info.layer != 3 || (unsigned)info.hz != decoder->sample_rate || (unsigned)info.channels != decoder->channels) return no_source;
   const mediastatus index_status = record_frame(decoder, cur_frame_offset, (size_t)info.frame_bytes);
   if(index_status != media_ok) return index_status;
-  decoder->input.start += (size_t)info.frame_bytes;
-  decoder->input.size -= (size_t)info.frame_bytes;
+  mp3_consume(&decoder->input, (size_t)info.frame_bytes);
   size_t values;
   size_t pcm_bytes;
   if(ckd_mul(&values, (size_t)decoder->frame_samples, (size_t)decoder->channels) || values > sizeof(decoder->pcm) / sizeof(*decoder->pcm) ||

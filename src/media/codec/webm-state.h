@@ -60,7 +60,7 @@ typedef struct WebmDemuxer {
  webm_queued *owned_pad_packet;
  webm_queued *laced_packets;
  webm_queued inline_packet;
- bool has_origin, has_last_pts, has_cues_offset, has_cluster_ts, has_anchor;
+ bool has_origin, has_cluster_ts;
  bool cluster_unknown, cues_loaded, cues_use_pts, start_pos, lacing;
 } WebmDemuxer;
 mediastatus webm_read_header(WebmDemuxer *d, unsigned *max_size);
@@ -68,6 +68,7 @@ mediastatus webm_cursor_seek(WebmDemuxer *demuxer, uint64_t position);
 mediastatus webm_cursor_read(WebmDemuxer *demuxer, uint8_t *buffer, size_t size, uint64_t limit);
 mediastatus webm_cursor_vint(WebmDemuxer *demuxer, uint64_t limit, ebml_vint *value);
 mediastatus webm_element(WebmDemuxer *demuxer, uint64_t limit, ebml_element *element);
+mediastatus webm_child(WebmDemuxer *demuxer, uint64_t end, size_t *budget, ebml_element *child);
 mediastatus webm_int(WebmDemuxer *demuxer, const ebml_element *element, uint64_t *value);
 mediastatus webm_int_default(WebmDemuxer *demuxer, const ebml_element *element, uint64_t fallback, uint64_t *value);
 mediastatus webm_signed_int(WebmDemuxer *demuxer, const ebml_element *element, int64_t *value);
@@ -78,6 +79,10 @@ mediastatus webm_parse_tracks(WebmDemuxer *demuxer, const ebml_element *parent, 
 mediastatus webm_parse_seekhead(WebmDemuxer *demuxer, const ebml_element *parent);
 mediastatus webm_load_cues(WebmDemuxer *demuxer);
 mediastatus webm_valid_cue(WebmDemuxer *demuxer, uint64_t cue_target_ns, uint64_t target_ns, uint64_t seen_pos, observed_cue *selected, int *found);
+static inline int16_t block_relative(const uint8_t *bytes) {
+ const uint16_t bits = (uint16_t)(((uint16_t)bytes[0] << 8) | bytes[1]);
+ return (int16_t)((int32_t)(bits ^ 0x8000) - 0x8000);
+}
 static inline mediastatus webm_block_ts(const WebmDemuxer *demuxer, uint64_t cluster_time, int16_t relative, int64_t *sample, int64_t *pts_ns) {
  const int64_t codec_delay = (int64_t)demuxer->codec_delay_ns;
  if(demuxer->scale_ns == webm_tick_ns) {

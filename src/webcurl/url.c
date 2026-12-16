@@ -163,7 +163,7 @@ webcurl_result webcurl_url_resolve(const webcurl_url *u, address_policy policy, 
   if(!a->ai_addr || (a->ai_family != AF_INET && a->ai_family != AF_INET6) || a->ai_addrlen > sizeof(struct sockaddr_storage)) continue;
   webcurl_address addr = {.length = (socklen_t)a->ai_addrlen};
   memcpy(&addr.address, a->ai_addr, a->ai_addrlen);
-  if(policy(u, &addr)) out[(*count)++] = addr;
+  if(!policy || policy(u, &addr)) out[(*count)++] = addr;
  }
  freeaddrinfo(addresses);
  return *count ? wc_ok : wc_invalid;

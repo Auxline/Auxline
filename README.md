@@ -96,7 +96,7 @@ using `/v1` or the extra player fields? see [`docs/api.md`](docs/api.md)
 
 ### clients
 
-auxline speaks the current lavalink v4 api and nothing older. deprecated fields like `encodedTrack` get rejected on purpose, so clients that still send them won't work. here's where the ones i know of stand:
+auxline speaks the current lavalink v4 api and nothing older. deprecated fields like `encodedTrack` are ignored, so clients that still send them won't work. here's where the ones i know of stand:
 
 | language | works | doesn't work |
 |:--|:--|:--|

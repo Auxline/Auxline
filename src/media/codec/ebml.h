@@ -24,5 +24,5 @@ typedef struct {
  uint64_t end;
  bool unknown;
 } ebml_element;
-bool ebml_vint_decode(const uint8_t *bytes, size_t available, int id, ebml_vint *result, size_t *consumed);
+bool ebml_vint_decode(const uint8_t *bytes, size_t available, int id, ebml_vint *result);
 bool ebml_element_decode(const uint8_t *bytes, size_t available, uint64_t absolute, uint64_t limit, ebml_element *result);

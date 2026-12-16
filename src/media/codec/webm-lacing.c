@@ -26,17 +26,13 @@ int webm_lacing_decode(const uint8_t *payload, size_t payload_size, unsigned mod
   }
  } else {
   ebml_vint first = {};
-  size_t consumed = 0;
-  if(!ebml_vint_decode(payload + position, payload_size - position, 0, &first, &consumed) || first.value > max_block) return 0;
+  if(!ebml_vint_decode(payload + position, payload_size - position, 0, &first) || first.value > max_block) return 0;
   result->frame_sizes[0] = (size_t)first.value;
-  size_t next_position = 0;
-  if(ckd_add(&next_position, position, consumed) || next_position > payload_size) return 0;
-  position = next_position;
+  position += first.width;
   for(size_t i = 1; i + 1 < count; ++i) {
    ebml_vint delta = {};
-   if(!ebml_vint_decode(payload + position, payload_size - position, 0, &delta, &consumed)) return 0;
-   if(ckd_add(&next_position, position, consumed) || next_position > payload_size) return 0;
-   position = next_position;
+   if(!ebml_vint_decode(payload + position, payload_size - position, 0, &delta)) return 0;
+   position += delta.width;
    const uint64_t bias = (UINT64_C(1) << (delta.width * 7 - 1)) - 1;
    const int64_t adjustment = (int64_t)delta.value - (int64_t)bias;
    const int64_t previous = (int64_t)result->frame_sizes[i - 1];

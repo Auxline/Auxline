@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp3-stream-decoder.h"
+#include <stddefer.h>
 #include "../audio/resampler.h"
 #include "id3-smpb.h"
 #include "mp3-layer3.h"
@@ -22,10 +23,8 @@ typedef struct mp3_stream_decoder {
  size_t pcm_size;
  uint32_t sample_rate;
  uint32_t channels;
- bool format_ready;
  bool audio_end_known;
  bool header_ready;
- bool first_checked;
  bool eof;
 } mp3_stream_decoder;
 static iorc fill_input(mp3_stream_decoder *decoder, size_t wanted) {
@@ -33,7 +32,7 @@ static iorc fill_input(mp3_stream_decoder *decoder, size_t wanted) {
 }
 static bool account_id3_tag(mp3_stream_decoder *decoder, uint64_t bytes) {
  const uint64_t limit = 64ULL * 1024ULL * 1024ULL;
- uint64_t *count = decoder->format_ready ? &decoder->trailing_tag_bytes : &decoder->tag_bytes;
+ uint64_t *count = decoder->sample_rate ? &decoder->trailing_tag_bytes : &decoder->tag_bytes;
  if(*count > limit || bytes > limit - *count) return false;
  *count += bytes;
  return true;
@@ -57,17 +56,16 @@ static iorc skip_id3(mp3_stream_decoder *decoder) {
   const iorc status = fill_input(decoder, 10);
   if(status != io_ok) return status;
   const uint8_t *data = decoder->input.bytes + decoder->input.start;
-  if(decoder->input.size >= 3 && !memcmp(data, "TAG", 3)) {
+  if(decoder->input.size < 3) return io_ok;
+  size_t total;
+  if(!memcmp(data, "TAG", 3)) {
    if(decoder->input.size < 128 && !decoder->input.eof) {
     const iorc fill_status = fill_input(decoder, 128);
     if(fill_status != io_ok) return fill_status;
     continue;
    }
-   if(!account_id3_tag(decoder, 128)) return io_no_source;
-   decoder->id3_left = 128;
-   continue;
-  }
-  if(decoder->input.size >= 3 && !memcmp(data, "ID3", 3)) {
+   total = 128;
+  } else if(!memcmp(data, "ID3", 3)) {
    if(decoder->input.size < 10) {
     if(decoder->input.eof) {
      mp3_consume(&decoder->input, decoder->input.size);
@@ -75,20 +73,18 @@ static iorc skip_id3(mp3_stream_decoder *decoder) {
     }
     continue;
    }
-   const uint32_t total = id3_tag_size(data);
+   total = id3_tag_size(data);
    if(!total) {
     mp3_consume(&decoder->input, 3);
     continue;
    }
-   if(!account_id3_tag(decoder, total)) return io_no_source;
-   decoder->id3_left = total;
-   continue;
-  }
-  return io_ok;
+  } else return io_ok;
+  if(!account_id3_tag(decoder, total)) return io_no_source;
+  decoder->id3_left = total;
  }
 }
 static size_t input_limit(const mp3_stream_decoder *decoder) {
- if(!decoder->format_ready || !decoder->header_ready) return decoder->input.size;
+ if(!decoder->sample_rate || !decoder->header_ready) return decoder->input.size;
  const uint8_t *data = decoder->input.bytes + decoder->input.start;
  size_t offset = 0;
  while(offset < decoder->input.size) {
@@ -111,16 +107,17 @@ static bool is_info_frame(const uint8_t *frame, size_t size, const l3_header *he
  if(size >= xing + 4U && (!memcmp(frame + xing, "Xing", 4) || !memcmp(frame + xing, "Info", 4))) return true;
  return size >= 36U + 4U && memcmp(frame + 36U, "VBRI", 4) == 0;
 }
+static iorc stream_eof(mp3_stream_decoder *decoder) {
+ decoder->eof = true;
+ return decoder->sample_rate ? io_eof : io_no_source;
+}
 static iorc decode_frame(mp3_stream_decoder *decoder) {
  for(unsigned attempt = 0; attempt < 64; ++attempt) {
   iorc status = skip_id3(decoder);
   if(status != io_ok) return status;
   status = fill_input(decoder, 8192);
   if(status != io_ok) return status;
-  if(!decoder->input.size) {
-   decoder->eof = true;
-   return decoder->format_ready ? io_eof : io_no_source;
-  }
+  if(!decoder->input.size) return stream_eof(decoder);
   const size_t decode_size = input_limit(decoder);
   if(!decode_size) {
    status = skip_id3(decoder);
@@ -133,10 +130,7 @@ static iorc decode_frame(mp3_stream_decoder *decoder) {
   if(info.frame_bytes < 0 || (size_t)info.frame_bytes > decode_size) return io_failure;
   const size_t junk = info.hz == 0 ? (size_t)info.frame_bytes : (size_t)info.frame_offset;
   if(!info.hz && !info.frame_bytes) {
-   if(decoder->input.eof) {
-    decoder->eof = true;
-    return decoder->format_ready ? io_eof : io_no_source;
-   }
+   if(decoder->input.eof) return stream_eof(decoder);
    if(decoder->input.size < sizeof(decoder->input.bytes)) {
     status = fill_input(decoder, sizeof(decoder->input.bytes));
     if(status != io_ok) return status;
@@ -144,7 +138,7 @@ static iorc decode_frame(mp3_stream_decoder *decoder) {
    }
   }
   const size_t discarded = info.hz == 0 && info.frame_bytes == 0 ? decode_size : junk;
-  if(!decoder->format_ready) {
+  if(!decoder->sample_rate) {
    if(discarded > 64ULL * 1024ULL - decoder->junk_bytes) return io_no_source;
    decoder->junk_bytes += discarded;
   } else if(discarded > 1024) {
@@ -157,11 +151,10 @@ static iorc decode_frame(mp3_stream_decoder *decoder) {
    continue;
   }
   if(info.layer != 3 || info.hz < 8000 || info.hz > 48000 || info.channels < 1 || info.channels > 2) return io_no_source;
-  if(decoder->format_ready && ((uint32_t)info.hz != decoder->sample_rate || (uint32_t)info.channels != decoder->channels)) return io_no_source;
+  if(decoder->sample_rate && ((uint32_t)info.hz != decoder->sample_rate || (uint32_t)info.channels != decoder->channels)) return io_no_source;
   bool info_frame = false;
-  if(!decoder->first_checked) {
+  if(!decoder->sample_rate) {
    l3_header header;
-   decoder->first_checked = true;
    const uint8_t *frame = data + info.frame_offset;
    const size_t frame_size = (size_t)(info.frame_bytes - info.frame_offset);
    if(l3_parse_header(frame, &header)) {
@@ -173,7 +166,6 @@ static iorc decode_frame(mp3_stream_decoder *decoder) {
   mp3_consume(&decoder->input, (size_t)info.frame_bytes);
   decoder->sample_rate = (uint32_t)info.hz;
   decoder->channels = (uint32_t)info.channels;
-  decoder->format_ready = true;
   if(info_frame) continue;
   size_t values = samples > 0 ? (size_t)samples * (size_t)info.channels : 0;
   if(!values) {
@@ -197,6 +189,7 @@ iorc mp3_stream_dec_open(const ioref *io, mp3_stream_decoder **decoder_out) {
  *decoder_out = nullptr;
  mp3_stream_decoder *decoder = calloc(1, sizeof(*decoder));
  if(!decoder) return io_oom;
+ defer free(decoder);
  decoder->io = *io;
  uint64_t origin = 0;
  uint64_t file_size = 0;
@@ -204,29 +197,18 @@ iorc mp3_stream_dec_open(const ioref *io, mp3_stream_decoder **decoder_out) {
  iorc status = io_view_tell(io, &origin);
  if(status == io_ok) {
   status = io_view_size(io, &file_size, &size_known);
-  if(status != io_ok && status != io_no_source) {
-   free(decoder);
-   return status;
-  }
+  if(status != io_ok && status != io_no_source) return status;
   if(status == io_ok && size_known) {
-   if(file_size < origin) {
-    free(decoder);
-    return io_bad_arg;
-   }
+   if(file_size < origin) return io_bad_arg;
    decoder->audio_end = file_size - origin;
    decoder->audio_end_known = true;
    status = id3_audio_end(io, origin, decoder->audio_end, &decoder->audio_end);
-   if(status != io_ok) {
-    free(decoder);
-    return status;
-   }
+   if(status != io_ok) return status;
   }
- } else if(status != io_no_source) {
-  free(decoder);
-  return status;
- }
+ } else if(status != io_no_source) return status;
  l3_init(&decoder->layer3);
  *decoder_out = decoder;
+ decoder = nullptr;
  return io_ok;
 }
 iorc mp3_stream_dec_read(mp3_stream_decoder *decoder, float *samples, size_t sample_capacity, size_t *samples_read) {
@@ -250,7 +232,7 @@ iorc mp3_stream_dec_read(mp3_stream_decoder *decoder, float *samples, size_t sam
 iorc mp3_stream_info(const mp3_stream_decoder *decoder, uint32_t *sample_rate, uint32_t *channels) {
  *sample_rate = 0;
  *channels = 0;
- if(!decoder->format_ready) return io_invalid_state;
+ if(!decoder->sample_rate) return io_invalid_state;
  *sample_rate = decoder->sample_rate;
  *channels = decoder->channels;
  return io_ok;

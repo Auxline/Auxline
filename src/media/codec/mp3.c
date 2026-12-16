@@ -4,7 +4,6 @@
 #include "mp3-decoder.h"
 #include "mp3-input.h"
 #include "pcm-packet.h"
-#include <stdlib.h>
 #include <string.h>
 typedef struct mp3_demuxer_state {
  MediaMp3Decoder *decoder;
@@ -60,7 +59,7 @@ static mediastatus mp3_open(const ioref *io, int64_t want_duration_ms, void *opa
  status = mp3_open_view(io, want_duration_ms, &state->decoder, &source);
  if(status != media_ok) return status;
  if(!source.source_samples || !source.output_samples || source.source_samples > UINT64_C(414'720'000'000) || source.output_samples > UINT64_C(414'720'000'000) ||
-    source.output_samples > INT64_MAX || source.duration_ms > INT64_MAX || source.sample_rate < 8000 || source.sample_rate > 192'000 || !source.channels || source.channels > 2) {
+    source.duration_ms > INT64_MAX || source.sample_rate < 8000 || source.sample_rate > 192'000 || !source.channels || source.channels > 2) {
   return no_source;
  }
  status = pcm_start(&state->pcm, source.channels, source.sample_rate, source.source_samples, source.output_samples);

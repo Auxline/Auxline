@@ -28,12 +28,9 @@ static inline void deck_watchdog_init(deckwatch *watchdog) {
  atomic_init(&watchdog->frame_pos_ms, 0);
  atomic_init(&watchdog->position_ms, 0);
 }
-static inline bool deck_dog_active(const deckwatch *watchdog) {
- return atomic_load_explicit(&watchdog->active, memory_order_acquire) && atomic_load_explicit(&watchdog->track_started, memory_order_acquire);
-}
 void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, const trackrange *active_range, const trackrange *snapshot_range,
                              uint64_t now_ms);
 void watchdog_suspend_locked(deckwatch *watchdog, uint64_t now_ms);
 void dog_reset_locked(deckwatch *watchdog);
-bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, bool status_valid, const voice_status_snapshot *status,
-                           const queuestate *buffer, deckevent *stuck);
+bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, const voice_status_snapshot *status, const queuestate *buffer,
+                           deckevent *stuck);

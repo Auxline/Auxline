@@ -14,37 +14,42 @@ static void deck_set_cancel(Deck *deck, cancel_token *token) {
  if((deck_has_pending(deck) && deck->pending_supersedes) || atomic_load_explicit(&deck->stop_requested, memory_order_acquire)) cancel_request(token);
  mtx_unlock(&deck->state_mutex);
 }
-cancel_token *deck_new_cancel(Deck *deck) {
- cancel_token *token = nullptr;
- if(cancel_create(&token) != result_ok || !token) return nullptr;
+bool deck_require_cancel(Deck *deck) {
+ if(deck->media_cancel) return true;
+ cancel_token *token;
+ if(cancel_create(&token) != result_ok) {
+  deck_emit_error(deck, nullptr, "unable to create a media cancellation token");
+  return false;
+ }
  deck_set_cancel(deck, token);
- return token;
+ deck->media_cancel = token;
+ return true;
 }
-void deck_drop_cancel(Deck *deck, cancel_token **token_pointer) {
- if(!*token_pointer) return;
- cancel_token *token = *token_pointer;
+void deck_drop_cancel(Deck *deck) {
+ cancel_token *token = deck->media_cancel;
+ if(!token) return;
  mtx_lock(&deck->state_mutex);
  if(deck->active_cancel == token) deck->active_cancel = nullptr;
  mtx_unlock(&deck->state_mutex);
  cancel_release(token);
- *token_pointer = nullptr;
+ deck->media_cancel = nullptr;
 }
 void release_identity(Deck *deck) {
  free(deck->playback_identity);
  deck->playback_identity = nullptr;
 }
-bool deck_renew_cancel(Deck *deck, cancel_token **token_pointer) {
- if(!*token_pointer) return false;
- cancel_token *next = nullptr;
- if(cancel_create(&next) != result_ok || !next) return false;
+bool deck_renew_cancel(Deck *deck) {
+ if(!deck->media_cancel) return false;
+ cancel_token *next;
+ if(cancel_create(&next) != result_ok) return false;
  if(deck->pipeline && pipeline_set_cancel(deck->pipeline, next) != result_ok) {
   cancel_release(next);
   return false;
  }
- cancel_token *previous = *token_pointer;
+ cancel_token *previous = deck->media_cancel;
  deck_set_cancel(deck, next);
  cancel_release(previous);
- *token_pointer = next;
+ deck->media_cancel = next;
  return true;
 }
 static void release_pipe_inner(Deck *deck, bool reset_transport) {
@@ -76,26 +81,20 @@ int64_t resume_pos(const Deck *deck) {
  return deck->last_sent_ms;
 }
 static bool deck_ensure_pipe(Deck *deck) {
- if(deck->pipeline) return true;
- const media_result status = pipeline_create((int32_t)deck->opus_bitrate, deck->fade_frames, &deck->pipeline);
- if(status != result_ok) {
-  deck_emit_error(deck, nullptr, "unable to create the playback pipeline");
-  deck->pipeline = nullptr;
-  return false;
- }
- return true;
+ if(deck->pipeline || pipeline_create((int32_t)deck->opus_bitrate, deck->fade_frames, &deck->pipeline) == result_ok) return true;
+ deck_emit_error(deck, nullptr, "unable to create the playback pipeline");
+ return false;
+}
+static void pin_range(Deck *deck, trackrange range) {
+ if(deck->range_pinned) return;
+ deck->active_range = range;
+ deck->range_pinned = true;
 }
 bool deck_load_track(Deck *deck) {
  if(!deck->current_snapshot || !deck->current_snapshot->has_track) return false;
- const bool recovering = deck->recovery_active;
+ const bool recovering = deck->recover_pos_ms >= 0;
  if(!deck_ensure_pipe(deck)) return false;
- if(!deck->media_cancel) {
-  deck->media_cancel = deck_new_cancel(deck);
-  if(!deck->media_cancel) {
-   deck_emit_error(deck, nullptr, "unable to create a media cancellation token");
-   return false;
-  }
- }
+ if(!deck_require_cancel(deck)) return false;
  trackref track_view = {};
  if(!deck_track_view(deck->current_snapshot, &track_view)) {
   deck_emit_error(deck, nullptr, "the selected track metadata is invalid");
@@ -106,23 +105,22 @@ bool deck_load_track(Deck *deck) {
  const unsigned int max_attempts = retryable_source ? 3 : 1;
  bool try_range_pinned = false;
  trackrange try_range = {};
- media_result status = internal_error;
- media_reference *reference = nullptr;
- media_error_view error = {};
  uint32_t format = 0;
  for(unsigned int attempt = 0; attempt < max_attempts; ++attempt) {
   if(load_cancelled(deck)) return false;
+  media_result status = result_ok;
+  media_reference *reference = nullptr;
+  media_error_view error = {};
   if(!deck->playback_identity) {
    media_play_id *selected = nullptr;
    status = catalog_select_play(deck->catalog, &track_view, deck->media_cancel, &selected, &error);
-   if(status == result_ok && selected && !load_cancelled(deck)) {
+   if(status == result_ok && selected) {
+    if(load_cancelled(deck)) {
+     free(selected);
+     return false;
+    }
     deck->playback_identity = selected;
-   } else {
-    free(selected);
-    if(status == result_ok && selected) return false;
-   }
-  } else {
-   status = result_ok;
+   } else free(selected);
   }
   if(status == result_ok && !deck->playback_identity) status = internal_error;
   if(status == result_ok) {
@@ -131,12 +129,8 @@ bool deck_load_track(Deck *deck) {
   }
   if(status != result_ok || !reference) {
    media_ref_release(reference);
-   reference = nullptr;
    if(load_cancelled(deck)) return false;
-   if(status != result_cancelled && attempt + 1U < max_attempts && deck_net_error(&error)) {
-    error = (media_error_view){};
-    continue;
-   }
+   if(status != result_cancelled && attempt + 1U < max_attempts && deck_net_error(&error)) continue;
    if(status != result_cancelled) deck_emit_error(deck, &error, "unable to resolve the selected media source");
    return false;
   }
@@ -146,16 +140,15 @@ bool deck_load_track(Deck *deck) {
   }
   error = (media_error_view){};
   const ref_view *media = reference_view(reference);
-  if(!media->input) {
-   media_ref_release(reference);
-   if(!load_cancelled(deck)) deck_emit_error(deck, nullptr, "the selected source did not provide a readable media input");
-   return false;
-  }
   trackrange resolved_range = {};
-  if(!deck_track_range(&track_view, media, deck->current_snapshot->source_range, &resolved_range) || (deck->range_pinned && !range_equal(deck->active_range, resolved_range)) ||
-     (try_range_pinned && !range_equal(try_range, resolved_range))) {
+  const char *invalid = nullptr;
+  if(!media->input) invalid = "the selected source did not provide a readable media input";
+  else if(!deck_track_range(&track_view, deck->current_snapshot->source_range, &resolved_range) || (deck->range_pinned && !range_equal(deck->active_range, resolved_range)) ||
+          (try_range_pinned && !range_equal(try_range, resolved_range)))
+   invalid = "the resolved media source range changed during playback";
+  if(invalid) {
    media_ref_release(reference);
-   if(!load_cancelled(deck)) deck_emit_error(deck, nullptr, "the resolved media source range changed during playback");
+   if(!load_cancelled(deck)) deck_emit_error(deck, nullptr, invalid);
    return false;
   }
   if(load_cancelled(deck)) {
@@ -172,31 +165,23 @@ bool deck_load_track(Deck *deck) {
   if(has_eff_end && track_view.position_ms >= eff_end_time) {
    media_ref_release(reference);
    if(load_cancelled(deck)) return false;
-   if(!deck->range_pinned) {
-    deck->active_range = try_range;
-    deck->range_pinned = true;
-   }
+   pin_range(deck, try_range);
    deck->pipeline_eof = true;
-   deck->recovery_active = false;
-   deck->recover_pos_ms = 0;
-   deck_drop_cancel(deck, &deck->media_cancel);
+   deck->recover_pos_ms = -1;
+   deck_drop_cancel(deck);
    if(!recovering) {
-    watchdog_set_position(deck, eff_end_time);
-    deck->cur_pos_ms = eff_end_time;
-    deck->current_snapshot->position_ms = eff_end_time;
+    deck_record_position(deck, eff_end_time);
     deck_emit_end(deck, end_finished, deck->current_snapshot);
    }
    return true;
   }
-  const bool has_expected_size = (media->flags & media_has_len) != 0;
+  const bool has_expected_size = media->length_known;
   status =
   pipeline_load(deck->pipeline, &track_view, has_expected_size, has_expected_size ? media->content_length : 0, has_eff_end, eff_end_time, media->input, deck->media_cancel, &error);
   media_ref_release(reference);
-  reference = nullptr;
   if(status != result_ok) {
    if(load_cancelled(deck)) return false;
    if(status != result_cancelled && attempt + 1U < max_attempts && deck_net_error(&error)) {
-    error = (media_error_view){};
     ++format;
     deck_close_audio(deck);
     if(!deck_ensure_pipe(deck)) return false;
@@ -205,28 +190,21 @@ bool deck_load_track(Deck *deck) {
    if(status != result_cancelled) deck_emit_error(deck, &error, "unable to load the selected media source");
    return false;
   }
-  error = (media_error_view){};
   if(load_cancelled(deck)) {
    deck_close_audio(deck);
    return false;
   }
-  if(!deck->range_pinned) {
-   deck->active_range = try_range;
-   deck->range_pinned = true;
-  }
+  pin_range(deck, try_range);
   deck->pipeline_loaded = true;
   deck->pipeline_eof = false;
   deck->track_completed = false;
   pending_frame_set(deck, false);
   if(!recovering) {
-   watchdog_set_position(deck, track_view.position_ms);
-   deck->cur_pos_ms = deck->last_sent_ms;
-   deck->current_snapshot->position_ms = track_view.position_ms;
+   deck_record_position(deck, track_view.position_ms);
    deck->frame_pos_head = 0;
    deck->frame_pos_count = 0;
   }
-  deck->recovery_active = false;
-  deck->recover_pos_ms = 0;
+  deck->recover_pos_ms = -1;
   deck->last_report_ms = deck_now_ms();
   dog_note_frame(deck, deck->last_report_ms);
   if(!deck_apply_filters(deck->pipeline, deck->current_snapshot)) {

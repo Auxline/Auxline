@@ -38,9 +38,8 @@ static iorc source_check_op(httpctx *context) { return media_input_check(context
 static webcurl_result src_transfer_check(void *opaque) { return http_checked(source_check_op(opaque)); }
 static iorc src_transfer_status(httpctx *context, webcurl_result result) { return http_xfer_error(source_check_op(context), result); }
 static int64_t body_deadline(int64_t deadline) {
- const int64_t now = webcurl_now_ms();
  int64_t next;
- return now >= 0 && !ckd_add(&next, now, 8000) ? next : deadline;
+ return http_deadline(8000, &next) ? next : deadline;
 }
 static iorc http_transfer(httpctx *context, uint64_t first, uint64_t last) {
  const bool initial = !context->size_known && first == 0;
@@ -63,9 +62,8 @@ static iorc http_transfer(httpctx *context, uint64_t first, uint64_t last) {
  fields[count++] = (webcurl_field){http_text("Accept"), http_text("*/*")};
  const webcurl_request request = {.method = http_text("GET"), .target = http_text(url.target), .fields = fields, .field_count = count};
  const media_web_check check = {src_transfer_check, context};
- const int64_t now = webcurl_now_ms();
  int64_t deadline, connect_by;
- if(now < 0 || ckd_add(&deadline, now, 8000) || ckd_add(&connect_by, now, 3000)) return io_failure;
+ if(!http_media_deadlines(&connect_by, &deadline)) return io_failure;
  bool reused = web_reusable(context->connection);
  if(!reused) http_close(&context->connection);
  iorc status = io_failure;
@@ -123,11 +121,7 @@ static iorc http_transfer(httpctx *context, uint64_t first, uint64_t last) {
     break;
    }
   }
-  if(status == io_ok && result == wc_done && web_reusable(context->connection)) {
-   web_transfer_finish(context->connection);
-  } else {
-   http_close(&context->connection);
-  }
+  http_complete(&context->connection, status, result);
   if(!retry) break;
   reused = false;
  }
@@ -167,8 +161,7 @@ static iorc http_src_pending(httpctx *context, uint8_t *buffer, size_t capacity,
    return io_ok;
   }
   if(deadline < 0) {
-   const int64_t now = webcurl_now_ms();
-   if(now < 0 || ckd_add(&deadline, now, context->budget_ms)) break;
+   if(!http_deadline(context->budget_ms, &deadline)) break;
    if(context->budget_ms <= 0) {
     status = io_timeout;
     break;
@@ -190,8 +183,7 @@ static iorc http_src_pending(httpctx *context, uint8_t *buffer, size_t capacity,
    continue;
   } else if(result == wc_done) {
    if(response->progress == response->content_length) {
-    if(web_reusable(context->connection)) web_transfer_finish(context->connection);
-    else http_close(&context->connection);
+    http_complete(&context->connection, io_ok, result);
     status = io_ok;
    }
   } else {
@@ -232,45 +224,40 @@ static iorc http_source_fetch(httpctx *context, uint64_t first, uint64_t limit) 
  if(limit > (uint64_t)SIZE_MAX || ckd_sub(&extent, limit, 1) || ckd_add(&last, first, extent)) return http_source_fail(context, io_bad_arg);
  for(;;) {
   result = source_check_op(context);
-  if(result != io_ok) goto cleanup;
+  if(result != io_ok) break;
   http_media_reset(&context->response, (size_t)limit, !context->size_known, (64UL * 1024UL) - redirects_dropped_total);
   if(!context->response.body) {
-   result = http_source_fail(context, io_oom);
-   goto cleanup;
+   result = io_oom;
+   break;
   }
   result = http_transfer(context, first, last);
-  if(result != io_ok || context->pending) goto cleanup;
-  if(!context->response.headers_done || !context->response.status) {
-   result = http_source_fail(context, io_failure);
-   goto cleanup;
-  }
+  if(result != io_ok || context->pending) break;
+  result = io_failure;
+  if(!context->response.headers_done || !context->response.status) break;
   if(http_redirect_status(context->response.status)) {
    if(!context->response.location) {
-    result = http_source_fail(context, io_no_source);
-    goto cleanup;
+    result = io_no_source;
+    break;
    }
    if(!history.count && !save_url(&history, &context->url)) {
     http_src_cleanup(context);
-    result = http_source_fail(context, io_oom);
-    goto cleanup;
+    result = io_oom;
+    break;
    }
    outbound_url resolved;
    result = next_url(&history, &context->url, context->response.location, context->response.location_len, &resolved, nullptr);
-   if(result != io_ok) goto cleanup;
+   if(result != io_ok) break;
    if(!http_same_origin(&context->url, &resolved)) http_close(&context->connection);
    redirects_dropped_total += context->response.redirect_discarded;
    context->url = resolved;
    continue;
   }
   if(context->response.status >= 300) {
-   result = http_source_fail(context, status_error(context->response.status));
-   goto cleanup;
+   result = status_error(context->response.status);
+   break;
   }
   body_view = context->response.body;
-  if(!body_view) {
-   result = http_source_fail(context, io_failure);
-   goto cleanup;
-  }
+  if(!body_view) break;
   context->response.body = nullptr;
   const size_t reply_body_size = body_view->size;
   if(context->response.status == 200 && !context->size_known && !context->response.range_seen && reply_body_size &&
@@ -281,31 +268,26 @@ static iorc http_source_fetch(httpctx *context, uint64_t first, uint64_t limit) 
    const uint64_t body_size = (uint64_t)reply_body_size;
    const uint64_t maximum_last = returned.total - 1U < last ? returned.total - 1U : last;
    if(returned.first != first || returned.last > maximum_last || (context->size_known && returned.total != context->total) || returned.last - returned.first + 1U != body_size) {
-    result = http_source_fail(context, io_failure);
-    goto cleanup;
+    break;
    }
    context->total = returned.total;
   } else {
-   result = http_source_fail(context, io_no_source);
-   goto cleanup;
+   result = io_no_source;
+   break;
   }
-  if(context->want_size_known && context->total != context->expected_size) {
-   result = http_source_fail(context, io_failure);
-   goto cleanup;
-  }
+  if(context->want_size_known && context->total != context->expected_size) break;
   context->random_access = context->response.status == 206 || (context->response.status == 200 && reply_body_size <= (2UL * 1024UL * 1024UL));
   context->size_known = true;
   http_blocks_insert(&context->ranges, body_view, first);
   body_view = nullptr;
   result = io_ok;
-  goto cleanup;
+  break;
  }
-cleanup:
  if(result != io_ok) http_close(&context->connection);
  reply_free(body_view);
  clear_location(&context->response);
  free_urls(&history);
- return result == io_ok || context->failed ? result : http_source_fail(context, result);
+ return result == io_ok ? result : http_source_fail(context, result);
 }
 static iorc http_src_ensure(httpctx *context) {
  uint64_t initial_limit = 65536;

@@ -394,6 +394,21 @@ struct long_plan {
  struct plan band;
  int intensity, dual, anti;
 };
+static int offered_bits(int value, int threshold, int cap, int floor, bool *on) {
+ if(!*on && value < threshold) return value >= floor ? floor : 0;
+ *on = true;
+ return min(value, cap);
+}
+[[gnu::always_inline]] static inline int interpolated_bits(int bands, int mix, const int *base, const int *diff, const int *thr, const int *cap, int floor, int *levels) {
+ bool on = false;
+ int sum = 0;
+ for(int j = bands - 1; j >= 0; --j) {
+  int bits = offered_bits(base[j] + mix * diff[j] / 64, thr[j], cap[j], floor, &on);
+  if(levels) levels[j] = bits;
+  sum += bits;
+ }
+ return sum;
+}
 static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
  const bool writing = s->r.dst != nullptr;
  static const uint8_t lf[m + 1] = {0, 8, 13, 16, 19, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 32, 33, 34, 34, 35, 36, 36};
@@ -425,14 +440,9 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
  }
  int low = 0, high = 11;
  while(low + 1 < high) {
-  int i = (low + high) / 2, sum = 0, on = 0;
-  for(int j = bands - 1; j >= 0; j--) {
-   int v = table[i][j] + s->boost[j];
-   if(on || v >= thr[j]) {
-    on = 1;
-    sum += min(v, cap[j]);
-   } else if(v >= floor) sum += floor;
-  }
+  int i = (low + high) / 2, sum = 0;
+  bool on = false;
+  for(int j = bands - 1; j >= 0; --j) sum += offered_bits(table[i][j] + s->boost[j], thr[j], cap[j], floor, &on);
   if(sum > total) high = i;
   else low = i;
  }
@@ -440,31 +450,13 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
   base[j] = table[low][j] + (low ? s->boost[j] : 0);
   diff[j] = max(0, table[high][j] + s->boost[j] - base[j]);
  }
- int a = 0, b = 64, sum = 0, on = 0;
- for(int it = 0; it < 6; it++) {
+ int a = 0, b = 64;
+ for(int it = 0; it < 6; ++it) {
   int t = (a + b) / 2;
-  sum = 0;
-  on = 0;
-  for(int j = bands - 1; j >= 0; j--) {
-   int v = base[j] + t * diff[j] / 64;
-   if(on || v >= thr[j]) {
-    on = 1;
-    sum += min(v, cap[j]);
-   } else if(v >= floor) sum += floor;
-  }
-  if(sum > total) b = t;
+  if(interpolated_bits(bands, t, base, diff, thr, cap, floor, nullptr) > total) b = t;
   else a = t;
  }
- sum = 0;
- on = 0;
- for(int j = bands - 1; j >= 0; j--) {
-  int v = base[j] + a * diff[j] / 64;
-  if(on || v >= thr[j]) {
-   on = 1;
-   alloc[j] = min(v, cap[j]);
-  } else alloc[j] = v >= floor ? floor : 0;
-  sum += alloc[j];
- }
+ int sum = interpolated_bits(bands, a, base, diff, thr, cap, floor, alloc);
  int used = bands;
  for(; used > start + 1; used--) {
   int span = edge[used];

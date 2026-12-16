@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
+#include <stddefer.h>
 #include "clock.h"
 #include "catalog-limits.h"
 #include "search-internal.h"
@@ -7,12 +8,12 @@
 #include "../media/fetch/labels.h"
 #include "json.h"
 #include "internal/error.h"
+#include "internal/source-url.h"
 #include <stdckdint.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <threads.h>
 #include <time.h>
 size_t search_find(strview text, size_t from, const char *needle) {
  if(from > text.size) return SIZE_MAX;
@@ -39,8 +40,6 @@ media_result search_get_session(const search_context *context, fetch_session *se
                                 .is_cancelled = context->is_cancelled,
                                 .cancel_context = context->cancel_context,
                                 .session = session};
- *body = nullptr;
- *code = 0;
  return sources_fetch(&request, body, code, error);
 }
 media_result search_get(const search_context *context, strview url, const char *host, const strview *headers, size_t header_count, bool large, HttpReply **body, long *code,
@@ -58,13 +57,22 @@ void token_store(anonymous_token *token, strview value, int64_t expires_ms, char
  token->expires_ms = expires_ms;
  memcpy(output, token->value, value.size + 1U);
 }
+results_builder *search_tracks(yyjson_val *items, bool (*parse)(results_builder *, yyjson_val *)) {
+ results_builder *builder = results_create(load_search);
+ if(!builder) return nullptr;
+ const size_t size = yyjson_arr_size(items);
+ const size_t count = size < search_max ? size : search_max;
+ for(size_t i = 0; i < count; ++i)
+  if(!parse(builder, yyjson_arr_get(items, i))) {
+   results_free(builder);
+   return nullptr;
+  }
+ return builder;
+}
 bool search_label(yyjson_val *value, strview *output) { return json_string_view(value, output) && label_valid(*output, 1024); }
 bool search_https_url(strview value, const char *prefix) {
  const size_t length = strlen(prefix);
- if(value.size <= length || value.size > search_url_len || memcmp(value.data, prefix, length)) return false;
- for(size_t index = 0; index < value.size; ++index)
-  if((unsigned char)value.data[index] <= 32 || value.data[index] == 127 || value.data[index] == '\\') return false;
- return true;
+ return value.size > length && value.size <= search_url_len && !memcmp(value.data, prefix, length) && url_text_ok(value, true);
 }
 void search_set_isrc(trackref *track, yyjson_val *value, char isrc[13]) {
  strview text;
@@ -110,18 +118,14 @@ media_result provider_search(strview source, strview query, cancel_check is_canc
   if(text_is(source, providers[index].name)) p = &providers[index];
  const bool spotify = text_is(source, "spotify");
  if((!p && !spotify) || !query.size || query.size > 512) return error_bad_media(error, "invalid provider search");
- bool nonblank = false;
- for(size_t index = 0; index < query.size; ++index) nonblank = nonblank || query.data[index] != ' ';
- if(!nonblank) return error_bad_media(error, "invalid provider search");
+ size_t first = 0;
+ while(first < query.size && query.data[first] == ' ') ++first;
+ if(first == query.size) return error_bad_media(error, "invalid provider search");
  const search_context context = {is_cancelled, cancel_context};
  if(spotify) return spotify_search(&context, query, out, error);
  char token[token_bytes + 1U];
- HttpReply *body = nullptr;
- long code = 0;
- media_result status = result_ok;
- for(int attempt = 0; attempt < 2; ++attempt) {
-  reply_free(body);
-  status = p->token(&context, attempt != 0, token, error);
+ for(bool refresh = false;; refresh = true) {
+  media_result status = p->token(&context, refresh, token, error);
   if(status != result_ok) return status;
   char url[search_url_len];
   size_t url_length = 0;
@@ -136,30 +140,18 @@ media_result provider_search(strview source, strview query, cancel_check is_canc
      !search_append(header, sizeof(header), &header_length, "Authorization: Bearer ", 22) || !search_append(header, sizeof(header), &header_length, token, strlen(token)))
    return error_bad_media(error, "provider search query is too long");
   const strview headers[] = {{header, header_length}, text_from("Origin: https://music.apple.com")};
+  HttpReply *body = nullptr;
+  defer reply_free(body);
+  long code = 0;
   status = search_get(&context, (strview){url, url_length}, p->host, p->header_token ? headers : nullptr, p->header_token ? 2 : 0, false, &body, &code, error);
-  if(status != result_ok || (code != 401 && code != 403)) break;
+  if(status != result_ok) return status;
+  if(!refresh && (code == 401 || code == 403)) continue;
+  if(code != 200) return error_set(error, media_rejected, error_network, "provider search request failed");
+  yyjson_doc *document = json_parse(reply_text(body));
+  if(!document) return error_bad_media(error, "invalid provider search response");
+  defer yyjson_doc_free(document);
+  yyjson_val *items = yyjson_doc_get_root(document);
+  for(size_t index = 0; index < _Countof(p->path) && p->path[index]; ++index) items = yyjson_obj_get(items, p->path[index]);
+  return (*out = search_tracks(items, p->parse)) ? result_ok : error_oom(error);
  }
- if(status == result_ok && code != 200) status = error_set(error, media_rejected, error_network, "provider search request failed");
- yyjson_doc *document = nullptr;
- yyjson_val *items = nullptr;
- if(status == result_ok) {
-  document = json_parse(reply_text(body));
-  items = yyjson_doc_get_root(document);
-  for(size_t index = 0; index < 3 && p->path[index]; ++index) items = yyjson_obj_get(items, p->path[index]);
-  if(!document) status = error_bad_media(error, "invalid provider search response");
- }
- results_builder *builder = nullptr;
- if(status == result_ok) {
-  builder = results_create(load_search);
-  for(size_t index = 0; builder && index < yyjson_arr_size(items) && index < search_max; ++index)
-   if(!p->parse(builder, yyjson_arr_get(items, index))) {
-    results_free(builder);
-    builder = nullptr;
-   }
-  if(!builder) status = error_oom(error);
- }
- yyjson_doc_free(document);
- reply_free(body);
- *out = builder;
- return status;
 }

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "http-syntax.h"
 #include "utf8.h"
 #include "connection-state.h"
 #include "listener.h"
 #include "websocket.h"
 #include "webcurl.h"
-#include <threads.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
@@ -57,10 +55,8 @@ void ws_server_signal(struct ws_server *server) {
 }
 static ws_result queue_locked(ws_server *server, ws_command *command, size_t allocated) {
  command->accounted_bytes = allocated;
- if(server->destroyed || server->stopping || !server->loop) return ws_closed;
- if(server->command_count >= server->config.cmd_queue_items || server->command_bytes > server->config.cmd_queue_bytes ||
-    command->accounted_bytes > server->config.cmd_queue_bytes - server->command_bytes)
-  return ws_queue_full;
+ if(server->stopping || !server->loop) return ws_closed;
+ if(server->command_count >= 1024 || server->command_bytes > (4U << 20) || command->accounted_bytes > (4U << 20) - server->command_bytes) return ws_queue_full;
  command->next = nullptr;
  if(!server->command_tail) server->command_head = command;
  else server->command_tail->next = command;
@@ -234,7 +230,7 @@ static void ws_run_commands(struct ws_server *server) {
    server->command_count--;
    server->command_bytes = server->command_bytes >= command->accounted_bytes ? server->command_bytes - command->accounted_bytes : 0;
   }
-  const bool stopping = server->stopping || server->destroyed;
+  const bool stopping = server->stopping;
   ws_unlock(server);
   if(!command) return;
   switch(command->kind) {
@@ -373,7 +369,7 @@ ws_result ws_server_run(ws_server *server) {
   ws_unlock(server);
   if(draining && !server->connection_count && !queued) break;
   if(draining && now >= shutdown_by) break;
-  int64_t deadline = deadline_after(now, (int64_t)server->config.service_timeout_ms);
+  int64_t deadline = deadline_after(now, 5000);
   if(next_timer < deadline) deadline = next_timer;
   if(server->next_sweep_ms < deadline) deadline = server->next_sweep_ms;
   if(draining && shutdown_by < deadline) deadline = shutdown_by;
@@ -408,14 +404,14 @@ ws_result ws_server_run(ws_server *server) {
 }
 void ws_server_stop(ws_server *server) {
  ws_lock(server);
- if(!server->destroyed) server->stopping = true;
+ server->stopping = true;
  ws_unlock(server);
  ws_server_signal(server);
 }
 void ws_server_destroy(ws_server *server) {
  ws_lock(server);
+ server->stopping = true;
  if(server->running) {
-  server->stopping = true;
   ws_unlock(server);
   ws_server_signal(server);
   return;
@@ -424,7 +420,6 @@ void ws_server_destroy(ws_server *server) {
   ws_unlock(server);
   return;
  }
- server->stopping = true;
  ws_unlock(server);
  ws_close_listener(server);
  ws_destroy_conns(server);
@@ -452,7 +447,7 @@ ws_result reply_send(ws_reply *response, unsigned int status, const char *conten
  struct ws_server *server = response->server;
  size_t allocated = 0;
  ws_result result;
- if(body_length > server->config.max_reply_size) return ws_too_large;
+ if(body_length > 1024U * 1024U) return ws_too_large;
  ws_payload *payload = ws_payload_create(status, content_type, body, body_length, false, &allocated);
  ws_command *command = calloc(1, sizeof(*command));
  if(!payload || !command) {
@@ -464,7 +459,7 @@ ws_result reply_send(ws_reply *response, unsigned int status, const char *conten
  *command = (ws_command){.kind = cmd_http_reply, .data.http_reply = {.response = response, .payload = payload}};
  ws_lock(server);
  if(response->state != ws_reply_open) result = response->state == ws_reply_aborted ? ws_closed : ws_responded;
- else if(server->stopping || server->destroyed || !server->loop) result = ws_closed;
+ else if(server->stopping || !server->loop) result = ws_closed;
  else if(response->references == UINT_MAX) result = ws_queue_full;
  else if((result = queue_locked(server, command, command_bytes)) == ws_ok) {
   response->references++;
@@ -478,7 +473,7 @@ ws_result reply_send(ws_reply *response, unsigned int status, const char *conten
  return result;
 }
 static ws_conn *open_ws_locked(ws_server *server, uint64_t id) {
- if(server->stopping || server->destroyed || !server->loop) return nullptr;
+ if(server->stopping || !server->loop) return nullptr;
  ws_conn *connection = ws_find_locked(server, id);
  return connection && connection->established && !connection->close_requested ? connection : nullptr;
 }
@@ -486,7 +481,7 @@ ws_result ws_ws_send(ws_server *server, uint64_t connection_id, const void *payl
  ws_command *command;
  ws_message *message;
  ws_result result;
- if(payload_length > server->config.ws_msg_max) return ws_too_large;
+ if(payload_length > ws_message_max) return ws_too_large;
  const size_t message_bytes = sizeof(*message) + payload_length;
  const size_t command_bytes = sizeof(*command) + message_bytes;
  if(opcode == ws_text && !utf8_valid(payload, payload_length)) return ws_bad_arg;
@@ -503,7 +498,7 @@ ws_result ws_ws_send(ws_server *server, uint64_t connection_id, const void *payl
  ws_lock(server);
  ws_conn *connection = open_ws_locked(server, connection_id);
  if(!connection) result = ws_closed;
- else if(connection->send_bytes > server->config.ws_backlog_max || message_bytes > server->config.ws_backlog_max - connection->send_bytes) result = ws_queue_full;
+ else if(connection->send_bytes > (1U << 20) || message_bytes > (1U << 20) - connection->send_bytes) result = ws_queue_full;
  else if((result = queue_locked(server, command, command_bytes)) == ws_ok) connection->send_bytes += message_bytes;
  ws_unlock(server);
  if(result != ws_ok) cmd_free(command);

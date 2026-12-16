@@ -13,10 +13,8 @@ mediastatus webm_read_header(WebmDemuxer *d, unsigned *max_size) {
  size_t budget = 4096;
  while(d->position < header.end) {
   ebml_element child = {};
-  if(!budget--) return invalid_media;
-  status = webm_element(d, header.end, &child);
+  status = webm_child(d, header.end, &budget, &child);
   if(status != media_ok) return status;
-  if(child.unknown) return invalid_media;
   unsigned field;
   switch(child.id) {
   case UINT32_C(0x4286): field = version; break;

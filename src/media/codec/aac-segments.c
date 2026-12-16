@@ -13,9 +13,7 @@ mediastatus aac_open_segments(aac_demuxer_state *state) {
  if(status != media_ok) return status;
  status = mp4_fragment_init(data, size, &state->index, &state->fragment_config);
  if(status != media_ok) return status;
- size_t bytes;
- if(ckd_mul(&bytes, count, sizeof(*state->segment_ends))) return media_oom;
- state->segment_ends = malloc(bytes);
+ state->segment_ends = malloc(count * sizeof(*state->segment_ends));
  if(!state->segment_ends) return media_oom;
  uint64_t previous = 0, total = 0;
  for(size_t i = 0; i < count; ++i) {
@@ -33,17 +31,6 @@ mediastatus aac_open_segments(aac_demuxer_state *state) {
  state->index.length = total;
  state->index.sample_count = (size_t)((total + aac_frame_samples - 1U) / aac_frame_samples);
  return media_ok;
-}
-static void aac_prefetch(aac_demuxer_state *state, uint64_t sample) {
- if(!state->io.prefetch_segment || state->loaded_segment >= state->segment_count || state->loaded_segment + 1U >= state->segment_count ||
-    sample >= state->segment_ends[state->loaded_segment])
-  return;
- const size_t next = state->loaded_segment + 1U;
- const uint64_t remaining = state->segment_ends[state->loaded_segment] - sample;
- if(state->hinted_segment != next && remaining <= (uint64_t)state->index.sample_rate * 3U) {
-  state->hinted_segment = next;
-  state->io.prefetch_segment(state->io.context, next, false);
- }
 }
 mediastatus aac_segment_sample(aac_demuxer_state *state, uint64_t frame, const uint8_t **data, size_t *size) {
  const uint64_t sample = frame * aac_frame_samples;
@@ -74,6 +61,10 @@ mediastatus aac_segment_sample(aac_demuxer_state *state, uint64_t frame, const u
  if(entry.offset > state->segment_size || entry.size > state->segment_size - entry.offset) return invalid_media;
  *data = state->segment_data + entry.offset;
  *size = entry.size;
- aac_prefetch(state, sample);
+ const size_t next = low + 1;
+ if(state->io.prefetch_segment && next < state->segment_count && state->hinted_segment != next && state->segment_ends[low] - sample <= (uint64_t)state->index.sample_rate * 3U) {
+  state->hinted_segment = next;
+  state->io.prefetch_segment(state->io.context, next, false);
+ }
  return media_ok;
 }

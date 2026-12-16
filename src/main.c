@@ -34,9 +34,6 @@ static const char *version_string(char out[16]) {
  return out;
 }
 int main(void) {
-#if lavalink
- static const char *const subprotos[] = {"lavalink"};
-#endif
  config *config = nullptr;
  Registry *registry = nullptr;
  StatsCollector *stats = nullptr;
@@ -45,7 +42,6 @@ int main(void) {
  ws_server *server = nullptr;
  uint64_t timer_id = 0;
  runtimer timer_context = {};
- ws_server_config server_config = {};
  ws_callbacks callbacks;
  ws_result server_status;
  const char *error = nullptr;
@@ -83,25 +79,8 @@ int main(void) {
  }
  bind_service(adapter, service);
  const char *host = config->listen_all ? "0.0.0.0" : "127.0.0.1";
- server_config = (ws_server_config){
- .bind_address = host,
- .port = config->port,
-#if lavalink
- .subprotos = subprotos,
- .subproto_count = _Countof(subprotos),
-#endif
- .max_body_size = 64U * 1024U,
- .max_reply_size = 1024U * 1024U,
- .ws_msg_max = (64UL * 1024UL),
- .ws_backlog_max = 1024U * 1024U,
- .cmd_queue_bytes = 4U * 1024U * 1024U,
- .cmd_queue_items = 1024,
- .ws_ping_ms = 30000,
- .pong_timeout_ms = 10000,
- .service_timeout_ms = 5000,
- };
  callbacks = adapter_cbs();
- server_status = ws_server_create(&server_config, &callbacks, adapter, &server, server_error, sizeof(server_error));
+ server_status = ws_server_create(host, config->port, &callbacks, adapter, &server, server_error, sizeof(server_error));
  if(server_status != ws_ok) {
   log_line(log_error, "server", "transport startup failed%s%s · status %d", server_error[0] ? " · " : "", server_error, (int)server_status);
   goto cleanup;

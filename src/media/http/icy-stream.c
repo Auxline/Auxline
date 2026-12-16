@@ -168,12 +168,9 @@ static void icy_input_free(void *opaque) {
  free(context);
 }
 iorc icy_input_open(media_input *source, size_t meta_interval, media_input **out) {
- icy_in_context *context;
- in_ops ops = {};
- iorc status;
  *out = nullptr;
  const bool has_metadata = meta_interval != 0;
- context = calloc(1, sizeof(*context) + (has_metadata ? sizeof(icy_meta) : 0));
+ icy_in_context *context = calloc(1, sizeof(*context) + (has_metadata ? sizeof(icy_meta) : 0));
  if(!context) return io_oom;
  context->source = source;
  input_retain(source);
@@ -182,16 +179,15 @@ iorc icy_input_open(media_input *source, size_t meta_interval, media_input **out
   context->metadata[0].interval = meta_interval;
   context->metadata[0].remaining = meta_interval;
  }
- ops.read = icy_input_read;
- ops.can_seek = icy_incan_seek;
- ops.seek = icy_input_seek;
- ops.tell = icy_input_tell;
- ops.check = icy_input_check;
- ops.begin_operation = icy_input_begin;
- ops.end_operation = icy_input_end;
- ops.destroy = icy_input_free;
- status = input_create(context, &ops, out);
- if(status == io_ok) return status;
- icy_input_free(context);
+ const in_ops ops = {.read = icy_input_read,
+                     .can_seek = icy_incan_seek,
+                     .seek = icy_input_seek,
+                     .tell = icy_input_tell,
+                     .check = icy_input_check,
+                     .begin_operation = icy_input_begin,
+                     .end_operation = icy_input_end,
+                     .destroy = icy_input_free};
+ const iorc status = input_create(context, &ops, out);
+ if(status != io_ok) icy_input_free(context);
  return status;
 }

@@ -14,7 +14,6 @@ typedef struct result_block {
 struct results_builder {
  load_result_view view;
  size_t track_capacity;
- bool partial;
  result_block *blocks;
 };
 static void *arena_alloc(results_builder *result, size_t size, size_t alignment) {
@@ -78,33 +77,20 @@ results_builder *results_create(uint32_t type) {
  return result;
 }
 bool results_set_collection(results_builder *result, strview name, const collection_view *source) {
- if(!result || !arena_copy(result, name, &result->view.playlist_name)) return false;
+ if(!arena_copy(result, name, &result->view.playlist_name)) return false;
  if(!source) return true;
  collection_view collection = *source;
- const struct {
-  uint32_t flag;
-  strview *field;
- } fields[] = {
- {collection_has_id, &collection.identifier}, {collection_has_uri, &collection.uri}, {0, &collection.artwork_url},
- {collection_has_author, &collection.author}, {0, &collection.author_url},           {0, &collection.source_name},
- };
- for(size_t i = 0; i < _Countof(fields); ++i) {
-  const strview value = *fields[i].field;
-  if(!arena_copy(result, !fields[i].flag || (source->flags & fields[i].flag) ? value : (strview){}, fields[i].field)) return false;
- }
- if(!(source->flags & collection_has_kind)) collection.kind = 0;
- if(!(source->flags & collection_total)) collection.total_tracks = 0;
- if(!(source->flags & collection_duration)) collection.known_dur_ms = 0;
- if(!(source->flags & 0x400)) collection.total_duration_ms = 0;
+ strview *fields[] = {&collection.identifier, &collection.uri, &collection.artwork_url, &collection.author, &collection.author_url, &collection.source_name};
+ for(size_t i = 0; i < _Countof(fields); ++i)
+  if(!arena_copy(result, *fields[i], fields[i])) return false;
  result->view.collection = collection;
- result->view.flags = 1;
+ result->view.has_collection = true;
  return true;
 }
 bool results_add_track(results_builder *result, const trackref *track) {
- if(!result || result->view.track_count >= 1000) return false;
  trackref *tracks = (trackref *)result->view.tracks;
  if(result->view.track_count == result->track_capacity) {
-  tracks = grow_array(tracks, &result->track_capacity, result->view.track_count + 1, 8, 1000, sizeof(*tracks));
+  tracks = grow_array(tracks, &result->track_capacity, result->view.track_count + 1, 8, SIZE_MAX, sizeof(*tracks));
   if(!tracks) return false;
   result->view.tracks = tracks;
  }
@@ -119,7 +105,7 @@ bool results_has_id(const results_builder *result, strview id) {
  return false;
 }
 void results_set_partial(results_builder *result, bool partial) {
- if(result) result->partial = partial;
+ if(result) result->view.partial = partial;
 }
 void results_select(results_builder *result, int32_t selected) { result->view.selected_track = selected; }
 void results_view(const results_builder *result, load_result_view *view) {
@@ -129,12 +115,6 @@ void results_view(const results_builder *result, load_result_view *view) {
  }
  *view = result->view;
  if(view->type == load_track) view->playlist_name = (strview){};
- if(view->flags & 1U) {
-  view->collection.loaded_tracks = view->track_count;
-  view->collection.flags |= 0x80;
-  if(result->partial) view->collection.flags |= 0x00000100;
-  else view->collection.flags &= ~0x00000100U;
- }
 }
 void results_free(results_builder *result) {
  if(!result) return;

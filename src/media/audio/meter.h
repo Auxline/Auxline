@@ -3,12 +3,14 @@
 #include "audio.h"
 #include "../media.h"
 typedef struct meter {
- size_t sample_count;
- double sum_squares[2];
- double sample_peak[2];
- double envelope[2][envelope_bins];
- double goertzel_first[2][meter_bands];
- double goertzel_second[2][meter_bands];
+ struct meter_window {
+  size_t sample_count;
+  double sum_squares[2];
+  double sample_peak[2];
+  double envelope[2][envelope_bins];
+  double goertzel_first[2][meter_bands];
+  double goertzel_second[2][meter_bands];
+ } window;
  metersnap done_snapshot;
  bool completed;
  bool enabled;

@@ -9,33 +9,23 @@
 static bool starts_with_ci(const char *value, size_t length, const char *prefix, size_t prefix_length) {
  return value != nullptr && prefix && length >= prefix_length && ascii_eq(value, prefix, prefix_length);
 }
-static void http_trim(const char **value, size_t *length) {
- while(*length && ((*value)[0] == ' ' || (*value)[0] == '\t')) {
-  ++*value;
-  --*length;
- }
- while(*length) {
-  const char last = (*value)[*length - 1U];
-  if(last != '\r' && last != '\n' && last != ' ' && last != '\t') break;
-  --*length;
- }
-}
 static bool http_parse_range(const char *value, size_t length, httprange *output) {
- const char *text = value;
- size_t text_length = length;
- http_trim(&text, &text_length);
- if(!starts_with_ci(text, text_length, "bytes ", 6)) return false;
- text += 6;
- text_length -= 6;
- const char *dash = memchr(text, '-', text_length), *slash = memchr(text, '/', text_length);
- if(!dash || !slash || dash >= slash) return false;
- const size_t first_length = (size_t)(dash - text);
- const size_t last_length = (size_t)(slash - dash - 1);
- const size_t total_length = text_length - (size_t)(slash - text) - 1U;
- if(!ascii_uint(text, first_length, 10, UINT64_MAX, &output->first) || !ascii_uint(dash + 1, last_length, 10, UINT64_MAX, &output->last) ||
-    !ascii_uint(slash + 1, total_length, 10, UINT64_MAX, &output->total) || output->first > output->last || output->last >= output->total)
-  return false;
- return true;
+ strview range = {value, length};
+ while(range.size && (*range.data == ' ' || *range.data == '\t')) {
+  ++range.data;
+  --range.size;
+ }
+ while(range.size) {
+  const char last = range.data[range.size - 1];
+  if(last != '\r' && last != '\n' && last != ' ' && last != '\t') break;
+  --range.size;
+ }
+ if(!text_take_ci(&range, "bytes ")) return false;
+ strview total = range;
+ strview partial = text_split(&total, '/');
+ strview first = text_split(&partial, '-');
+ return total.data && partial.data && ascii_uint(first.data, first.size, 10, UINT64_MAX, &output->first) && ascii_uint(partial.data, partial.size, 10, UINT64_MAX, &output->last) &&
+        ascii_uint(total.data, total.size, 10, UINT64_MAX, &output->total) && output->first <= output->last && output->last < output->total;
 }
 void clear_location(httpresp *response) {
  free(response->location);

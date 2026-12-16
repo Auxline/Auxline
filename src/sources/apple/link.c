@@ -36,11 +36,11 @@ bool apple_parse_resource(strview identifier, apple_resource *resource) {
   if(selected.data || !field.data || !valid_id(field)) return false;
   selected = field;
  }
- if(selected.data && kind == apple_album) {
-  kind = apple_song;
-  resource_id = selected;
- } else if(selected.data && (kind == apple_playlist || !text_equal(selected, resource_id))) {
-  return false;
+ if(selected.data) {
+  if(kind == apple_album) {
+   kind = apple_song;
+   resource_id = selected;
+  } else if(kind == apple_playlist || !text_equal(selected, resource_id)) return false;
  }
  *resource = (apple_resource){.kind = kind, .storefront = storefront, .identifier = resource_id};
  return true;

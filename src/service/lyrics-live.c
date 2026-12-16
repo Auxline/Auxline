@@ -27,9 +27,8 @@ static void reset(livelyrics *live) {
 static bool send_event(Service *service, livelyrics *live, size_t index, bool found, bool skipped) {
  jsonreply out = {};
  const lyrics_data *data = &live->data;
- bool ok = lit(&out, "{\"op\":\"event\",\"type\":") &&
-           (found ? (data->count ? lit(&out, "\"LyricsFoundEvent\"") : lit(&out, "\"LyricsNotFoundEvent\"")) : lit(&out, "\"LyricsLineEvent\"")) && lit(&out, ",\"guildId\":") &&
-           string(&out, guild(live));
+ const char *type = !found ? "LyricsLineEvent" : data->count ? "LyricsFoundEvent" : "LyricsNotFoundEvent";
+ bool ok = event_prefix(&out, type, guild(live));
  if(ok && found && data->count) {
   ok = lit(&out, ",\"lyrics\":") && append(&out, data->body.data, data->body.size);
  } else if(ok && !found) {

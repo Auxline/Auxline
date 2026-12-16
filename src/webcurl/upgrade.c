@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "internal.h"
 #include "http-syntax.h"
-#include <openssl/crypto.h>
 #include <string.h>
 webcurl_result ws_client_request(webcurl_bytes host, webcurl_bytes target, char key[25], uint8_t *out, size_t cap, size_t *written) {
  *written = 0;

@@ -2,7 +2,6 @@
 #include "sources.h"
 #include <stddefer.h>
 #include "ascii.h"
-#include "catalog-limits.h"
 #include "youtube/artist.h"
 #include "youtube/formats.h"
 #include "youtube/music.h"
@@ -91,10 +90,7 @@ static media_result related(sources_host *host, strview seed, media_error_view *
   yyjson_doc_free(doc);
  }
  if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- if(!player_doc || !doc || !text_equal(json_field(yyjson_obj_get(player_root, "videoDetails"), "videoId"), seed) ||
-    !yt_endpoint_matches(yyjson_obj_get(root, "currentVideoEndpoint"), seed)) {
-  return error_set(error, media_rejected, bad_media_err, "invalid recommendation response");
- }
+ if(!player_doc || !doc) return error_set(error, media_rejected, bad_media_err, "invalid recommendation response");
  if(!text_is(json_field(yyjson_obj_get(player_root, "playabilityStatus"), "status"), "OK"))
   return error_set(error, media_rejected, access_err, "youtube recommendation seed denied");
  yyjson_val *watch = yyjson_obj_get(yyjson_obj_get(root, "contents"), "twoColumnWatchNextResults");
@@ -128,15 +124,31 @@ bool yt_capture_token(strview candidate, strview *token) {
  *token = candidate;
  return true;
 }
-bool yt_legacy_token(yyjson_val *list, strview *token) {
- yyjson_val *items = yyjson_obj_get(list, "continuations");
- if(!items) return true;
- if(!yyjson_is_arr(items)) return false;
+static bool continuation_entries(yyjson_val *items, strview *token, const char *key, bool nested, bool radio) {
  for(size_t i = 0; i < yyjson_arr_size(items); ++i) {
-  yyjson_val *next = yyjson_obj_get(yyjson_arr_get(items, i), "nextContinuationData");
+  yyjson_val *entry = yyjson_arr_get(items, i);
+  if(radio && !yyjson_is_obj(entry)) return false;
+  if(nested) entry = yyjson_obj_get(entry, "continuation");
+  yyjson_val *next = yyjson_obj_get(entry, key);
   if(next && !yt_capture_token(json_field(next, "continuation"), token)) return false;
  }
  return true;
+}
+bool yt_list_token(yyjson_val *list, strview *token, yt_token_kind kind) {
+ const bool radio = kind == token_radio;
+ if(radio) *token = (strview){};
+ yyjson_val *items = yyjson_obj_get(list, "continuations");
+ return !items || (yyjson_is_arr(items) && continuation_entries(items, token, radio ? "nextRadioContinuationData" : "nextContinuationData", false, radio) &&
+                   (kind != token_album || continuation_entries(items, token, "reloadContinuationData", true, false)));
+}
+strview yt_bullet(strview *rest) {
+ strview part = *rest;
+ const char *mark = part.size >= 3 ? memmem(part.data, part.size, "\xe2\x80\xa2", 3) : nullptr;
+ if(mark) {
+  part.size = (size_t)(mark - part.data);
+  *rest = (strview){mark + 3, rest->size - part.size - 3};
+ } else *rest = (strview){};
+ return yt_trim(part);
 }
 bool yt_browse_client(yyjson_doc *config, const char *name, char version[65], char country[3]) {
  yyjson_val *client = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(config), "INNERTUBE_CONTEXT"), "client");

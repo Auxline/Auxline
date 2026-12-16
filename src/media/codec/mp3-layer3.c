@@ -751,6 +751,23 @@ static void l3_decode_granule(mp3_layer3 *h, mp3_scratch *s, granule *gr_info, i
   l3_flip_sign(s->grbuf[ch]);
  }
 }
+[[gnu::always_inline]] static inline void dct_store(float *p, f4 v, bool narrow) {
+ if(narrow) vstore2(p, v);
+ else vstore(p, v);
+}
+[[gnu::always_inline]] static inline void dct_output(float *y, const f4 t[4][8], bool narrow) {
+ for(int i = 0; i < 7; ++i, y += 72) {
+  const f4 s = vadd(t[3][i], t[3][i + 1]);
+  dct_store(y, t[0][i], narrow);
+  dct_store(y + 18, vadd(t[2][i], s), narrow);
+  dct_store(y + 36, vadd(t[1][i], t[1][i + 1]), narrow);
+  dct_store(y + 54, vadd(t[2][i + 1], s), narrow);
+ }
+ dct_store(y, t[0][7], narrow);
+ dct_store(y + 18, vadd(t[2][7], t[3][7]), narrow);
+ dct_store(y + 36, t[1][7], narrow);
+ dct_store(y + 54, t[3][7], narrow);
+}
 static void mp3_dct2(float *grbuf, int n) {
  static const float sec_table[24] = {10.19000816f, 0.50060302f, 0.50241929f, 3.40760851f, 0.50547093f, 0.52249861f, 2.05778098f, 0.51544732f,
                                      0.56694406f,  1.48416460f, 0.53104258f, 0.64682180f, 1.16943991f, 0.55310392f, 0.78815460f, 0.97256821f,
@@ -805,33 +822,8 @@ static void mp3_dct2(float *grbuf, int n) {
    x[6] = vmul_s(vsub(x4, x3), 1.30656302f);
    x[7] = vmul_s(vsub(xt, x7), 2.56291556f);
   }
-  if(k > n - 3) {
-#define vsave2(i, v) vstore2(&y[i * 18], v)
-   for(i = 0; i < 7; i++, y += 4 * 18) {
-    f4 s = vadd(t[3][i], t[3][i + 1]);
-    vsave2(0, t[0][i]);
-    vsave2(1, vadd(t[2][i], s));
-    vsave2(2, vadd(t[1][i], t[1][i + 1]));
-    vsave2(3, vadd(t[2][1 + i], s));
-   }
-   vsave2(0, t[0][7]);
-   vsave2(1, vadd(t[2][7], t[3][7]));
-   vsave2(2, t[1][7]);
-   vsave2(3, t[3][7]);
-  } else {
-#define vsave4(i, v) vstore(&y[i * 18], v)
-   for(i = 0; i < 7; i++, y += 4 * 18) {
-    f4 s = vadd(t[3][i], t[3][i + 1]);
-    vsave4(0, t[0][i]);
-    vsave4(1, vadd(t[2][i], s));
-    vsave4(2, vadd(t[1][i], t[1][i + 1]));
-    vsave4(3, vadd(t[2][1 + i], s));
-   }
-   vsave4(0, t[0][7]);
-   vsave4(1, vadd(t[2][7], t[3][7]));
-   vsave4(2, t[1][7]);
-   vsave4(3, t[3][7]);
-  }
+  if(k > n - 3) dct_output(y, t, true);
+  else dct_output(y, t, false);
  }
 }
 static float mp3_scale_pcm(float sample) { return sample * (1.f / 32768.f); }

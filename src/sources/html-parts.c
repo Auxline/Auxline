@@ -26,9 +26,8 @@ static webcurl_result capture_bytes(html_capture *capture, const void *data, siz
  size_t total;
  if(ckd_add(&total, capture->used, size) || total > limit) return wc_limit;
  if(total > capture->capacity) {
-  const size_t initial = capture->capacity ? capture->capacity : 256;
-  const size_t capacity = grow_count(initial, total, initial, limit);
-  char *buffer = realloc(capture->data, capacity);
+  size_t capacity = capture->capacity ? capture->capacity : 256;
+  char *buffer = grow_array(capture->data, &capacity, total, 256, limit, 1);
   if(!buffer) return wc_nomem;
   capture->data = buffer;
   capture->capacity = capacity;

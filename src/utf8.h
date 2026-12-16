@@ -26,29 +26,18 @@ static inline size_t utf8_size(const uint8_t *data, size_t size) {
   if((data[i] & 0xc0U) != 0x80) return 0;
  return width;
 }
-static inline bool utf8_valid(const void *value, size_t size) {
- const uint8_t *data = value;
- if(!data) return size == 0;
- while(size) {
-  const size_t width = utf8_size(data, size);
-  if(!width) return false;
-  data += width;
-  size -= width;
- }
- return true;
-}
 static inline bool utf8_control(uint32_t cp) {
  return (cp >= 0x80 && cp <= 0x9f) || cp == 0x061c || (cp >= 0x200e && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069);
 }
-static inline bool utf8_text(const char *value, size_t size, unsigned int flags) {
- const uint8_t *data = (const uint8_t *)value;
+static inline bool utf8_scan(const void *value, size_t size, bool text, unsigned flags) {
+ const uint8_t *data = value;
  if(!data) return size == 0;
  while(size) {
   const size_t width = utf8_size(data, size);
   if(!width) return false;
   if(width == 1) {
    const uint8_t c = data[0];
-   if(c < 32 || c == 127 || ((flags & 1) && c == ' ')) return false;
+   if(text && (c < 32 || c == 127 || ((flags & 1) && c == ' '))) return false;
   } else if((flags & 2)) {
    uint32_t cp = data[0] & (0x7fU >> width);
    for(size_t i = 1; i < width; ++i) cp = (cp << 6) | (data[i] & 0x3fU);
@@ -59,3 +48,5 @@ static inline bool utf8_text(const char *value, size_t size, unsigned int flags)
  }
  return true;
 }
+static inline bool utf8_valid(const void *value, size_t size) { return utf8_scan(value, size, false, 0); }
+static inline bool utf8_text(const char *value, size_t size, unsigned flags) { return utf8_scan(value, size, true, flags); }

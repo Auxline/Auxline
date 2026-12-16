@@ -8,6 +8,6 @@ static inline bool pass_dry(const media_pipeline *p) {
         mix_identity(&p->effects.channel_mix) && !p->has_play_end && !p->fade_frames && !p->seek_ramp && p->pause_ramp == 0;
 }
 static inline bool can_pass(const media_pipeline *p) {
- return p->seekable && !p->has_source_end && p->info->codec == codec_opus && p->info->channels == pcm_channels && !p->info->opus_gain_q8 && p->info->mapping_family == 0;
+ return p->seekable && !p->src_end_sample && p->info->codec == codec_opus && p->info->channels == pcm_channels && !p->info->opus_gain_q8 && p->info->mapping_family == 0;
 }
 media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handled, media_error_view *error);

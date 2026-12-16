@@ -39,34 +39,28 @@ static bool query_part_matches(strview input, const char *key, bool *matches) {
  *matches = key_equal && decoded_size == key_size;
  return true;
 }
-static bool query_value(strview query, const char *key, strview *raw_value, bool *found) {
- *found = false;
+static bool query_value(strview query, const char *key, strview *raw_value) {
+ *raw_value = (strview){};
  while(query.size) {
   strview value = text_split(&query, '&');
   const strview name = text_split(&value, '=');
   bool matches;
   if(!query_part_matches(name, key, &matches)) return false;
   if(!matches) continue;
-  if(*found) return false;
-  *found = true;
-  *raw_value = value;
+  if(raw_value->data) return false;
+  *raw_value = value.data ? value : (strview){name.data + name.size, 0};
  }
  return true;
 }
 bool route_track(strview query, const char *key, char *output, size_t capacity, size_t *size) {
  strview raw;
- bool found;
- return query_value(query, key, &raw, &found) && found && url_decode(raw, output, capacity, size, true, true) && *size != 0;
-}
-bool route_load_id(strview query, char *output, size_t capacity, size_t *size) {
- return query.size <= 8192 && route_track(query, "identifier", output, capacity, size) && *size <= 2048;
+ return query_value(query, key, &raw) && raw.data && url_decode(raw, output, capacity, size, true, true) && *size != 0;
 }
 bool route_no_replace(strview query, bool *no_replace) {
  strview raw_value;
- bool found;
- if(!query_value(query, "noReplace", &raw_value, &found)) return false;
+ if(!query_value(query, "noReplace", &raw_value)) return false;
  *no_replace = false;
- if(!found) return true;
+ if(!raw_value.data) return true;
  char decoded_value[6];
  size_t decoded_len = 0;
  if(!url_decode(raw_value, decoded_value, sizeof(decoded_value), &decoded_len, true, true)) return false;

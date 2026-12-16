@@ -4,7 +4,6 @@
 #include "webm-packets.h"
 #include <math.h>
 #include <stdlib.h>
-#include <string.h>
 mediastatus webm_ns_to_samples(uint64_t nanoseconds, uint64_t *samples) {
  *samples = 0;
  if(nanoseconds > UINT64_C(1'000'000'000)) return no_source;
@@ -23,15 +22,14 @@ static mediastatus webm_seek(void *state, uint64_t sample) {
  const bool past_seen = sample > demuxer->seen_through;
  demuxer->start_pos = 0;
  webm_clear_pending(demuxer);
- demuxer->has_anchor = 0;
- demuxer->has_last_pts = 0;
+ demuxer->pending_anchor = UINT64_MAX;
+ demuxer->last_pts_ns = INT64_MIN;
  demuxer->cluster_end = 0;
  demuxer->has_cluster_ts = 0;
  demuxer->cluster_unknown = 0;
  if(!sample) return webm_cursor_seek(demuxer, demuxer->first_cluster);
  const uint64_t before = sample > demuxer->preroll ? sample - demuxer->preroll : 0;
- const long double origin = demuxer->has_origin ? (long double)demuxer->origin_sample : 0.0L;
- const long double out_target_samples = (long double)before + origin;
+ const long double out_target_samples = (long double)before + (long double)demuxer->origin_sample;
  const long double seen_target_samples = out_target_samples + (demuxer->codec_delay_ns != 0 ? 0.0L : (long double)demuxer->delay);
  const long double seen_target_ns = seen_target_samples * 1000000000.0L / 48000.0L;
  const uint64_t target_ns = webm_clamp_u64(seen_target_ns);
@@ -58,8 +56,7 @@ static mediastatus webm_seek(void *state, uint64_t sample) {
   if(status != media_ok) return status;
  }
  if(has_known && (!has_selected || known.time_ns > selected.time_ns || (known.time_ns == selected.time_ns && known.position < selected.position))) {
-  selected.time_ns = known.time_ns;
-  selected.position = known.position;
+  selected = known;
   has_selected = 1;
  }
  return webm_cursor_seek(demuxer, has_selected ? selected.position : demuxer->first_cluster);
@@ -72,7 +69,7 @@ static mediastatus webm_open(const ioref *io, int64_t, void *state, mediainfo *i
  demuxer->scale_ns = webm_tick_ns;
  demuxer->preroll = 3840;
  demuxer->max_size_len = 8;
- demuxer->lacing = 1;
+ demuxer->last_pts_ns = INT64_MIN;
  status = webm_read_header(demuxer, &demuxer->max_size_len);
  if(status != media_ok) return status;
  for(unsigned index = 0; index < 32 && demuxer->position < demuxer->size; ++index) {
@@ -103,10 +100,7 @@ static mediastatus webm_open(const ioref *io, int64_t, void *state, mediainfo *i
   case UINT32_C(0x1549a966): status = webm_parse_info(demuxer, &entry); break;
   case UINT32_C(0x1654ae6b): status = webm_parse_tracks(demuxer, &entry, info); break;
   case UINT32_C(0x114d9b74): status = webm_parse_seekhead(demuxer, &entry); break;
-  case webm_cues_id:
-   demuxer->cues_offset = entry.header;
-   demuxer->has_cues_offset = 1;
-   break;
+  case webm_cues_id: demuxer->cues_offset = entry.header; break;
   }
   if(status != media_ok) return status;
   status = webm_cursor_seek(demuxer, entry.end);
@@ -118,7 +112,7 @@ static mediastatus webm_open(const ioref *io, int64_t, void *state, mediainfo *i
  if(!demuxer->pending_head || !demuxer->has_origin) return invalid_media;
  {
   const long double milliseconds = (long double)demuxer->duration_ticks * (long double)demuxer->scale_ns / 1000000.0L - (long double)demuxer->origin_sample / 48.0L;
-  if(demuxer->duration_ticks > 0.0 && isfinite(milliseconds) && milliseconds > 0.0L && milliseconds <= 8640000000.0L) info->duration_ms = (int64_t)llroundl(milliseconds);
+  if(demuxer->duration_ticks > 0.0 && milliseconds > 0.0L && milliseconds <= 8640000000.0L) info->duration_ms = (int64_t)llroundl(milliseconds);
  }
  demuxer->start_pos = 1;
  return media_ok;
@@ -138,8 +132,6 @@ static mediastatus webm_probe(const ioref *io, bool *matches) {
  if(span != media_ok) return span;
  probe.io = *io;
  probe.max_size_len = 8;
- probe.scale_ns = webm_tick_ns;
- probe.lacing = 1;
  const mediastatus status = webm_read_header(&probe, nullptr);
  if(probe.is_webm && (status == media_ok || status == invalid_media || status == no_source)) {
   *matches = true;

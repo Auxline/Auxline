@@ -10,7 +10,7 @@ static constexpr size_t max_players = 4096;
 static constexpr size_t session_players = 256;
 static inline int64_t clamp_ms(int64_t value, int64_t minimum, int64_t maximum) { return value < minimum ? minimum : value > maximum ? maximum : value; }
 typedef struct Registry Registry;
-typedef enum registry_rc { registry_ok = 0, reg_not_found, reg_rejected, registry_nomem, reg_invalid } registry_rc;
+typedef enum registry_rc { registry_ok = 0, reg_not_found, reg_rejected, registry_nomem } registry_rc;
 typedef struct sess_settings {
  bool resuming;
  int64_t timeout_seconds;
@@ -67,12 +67,9 @@ typedef struct plr {
  strview wanted_rendition;
  strview user_data_json;
  strview next_encoded;
- uint64_t first_track_gen;
  uint64_t track_gen;
  uint64_t src_rev;
  uint64_t started_gen;
- uint64_t done_gen;
- bool done_error_sent;
  bool has_voice;
  voicestate voice;
  uint64_t voice_gen;
@@ -140,7 +137,6 @@ int64_t registry_drop(Registry *registry, strview id, uint64_t now_ms);
 registry_rc registry_setup(Registry *registry, strview id, sesspatch patch, uint64_t now_ms, sess_settings *out);
 strview registry_user_id(Registry *registry, strview id, uint64_t now_ms);
 bool registry_exists(Registry *registry, strview id, uint64_t now_ms);
-uint64_t reg_session_hash(strview id);
 bool registry_has_hashed(Registry *registry, strview id, uint64_t hash, uint64_t now_ms);
 size_t registry_size(Registry *registry);
 void registry_counts(Registry *registry, size_t *players, size_t *playing);
@@ -150,7 +146,7 @@ void player_free(plr *player);
 void end_snapshot_free(track_end *snapshot);
 bool registry_can_accept(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms);
 registry_rc registry_set_player(Registry *registry, strview session_id, strview guild_id, const plrpatch *patch, uint64_t now_ms, plr **out);
-bool registry_set_voice(Registry *registry, strview session_id, strview guild_id, uint64_t generation, const voicestatus *status, uint64_t now_ms);
+void registry_set_voice(Registry *registry, strview session_id, strview guild_id, uint64_t generation, const voicestatus *status, uint64_t now_ms);
 void registry_set_position(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, int64_t position_ms, uint64_t now_ms);
 void registry_started(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, trackrange range, uint64_t now_ms);
 void registry_stuck(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, trackrange range, int64_t position_ms, uint64_t now_ms);
@@ -165,6 +161,5 @@ typedef struct regupdate {
 } regupdate;
 [[nodiscard]] const plr *registry_apply(Registry *registry, strview session_id, strview guild_id, const regupdate *update, uint64_t now_ms);
 bool registry_newer_seek(Registry *registry, strview session_id, strview guild_id, uint64_t src_rev, uint64_t seek_generation, uint64_t now_ms);
-bool clear_finished(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, uint64_t now_ms);
-bool registry_claim_end_error(Registry *registry, strview session_id, strview guild_id, uint64_t generation, uint64_t now_ms);
+void clear_finished(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, uint64_t now_ms);
 registry_rc registry_del_player(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms);

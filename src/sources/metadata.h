@@ -4,10 +4,7 @@
 #include "../text.h"
 static inline bool artwork_ok(strview url) {
  if(url.size <= 8 || url.size > 8192 || !text_starts(url, "https://") || !url_escapes_valid(url.data, url.size)) return false;
- for(size_t i = 8; i < url.size; ++i) {
-  const unsigned char c = (unsigned char)url.data[i];
-  if(c <= 32 || c == 127 || c == '#' || c == '\\') return false;
- }
+ if(!url_text_ok((strview){url.data + 8, url.size - 8}, false)) return false;
  bool https;
  uint16_t port;
  return url_http_authority(url.data, url.size, &https, &port) && https && port == 443;

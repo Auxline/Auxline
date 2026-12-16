@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#pragma once
-#include "audio.h"
+#include "effects.h"
 #include <math.h>
-static inline void lfo_gain(float *pcm, double phase, double half_depth, bool rotate) {
+static void lfo_gain(float *pcm, double phase, double half_depth, bool rotate) {
  const double sine = sin(phase);
  if(rotate) {
   pcm[0] *= (float)((sine + 1.0) * 0.5);
@@ -13,7 +12,7 @@ static inline void lfo_gain(float *pcm, double phase, double half_depth, bool ro
   pcm[1] *= multiplier;
  }
 }
-static inline double lfo_frame(float *pcm, double phase, float frequency, double half_depth, bool rotate) {
+static double lfo_frame(float *pcm, double phase, float frequency, double half_depth, bool rotate) {
  const double pi = 3.1415926535897932384626433832795;
  const double two_pi = 2.0 * pi;
  const double step = two_pi * (double)frequency / (double)pcm_rate;
@@ -35,4 +34,12 @@ static inline double lfo_frame(float *pcm, double phase, float frequency, double
   }
  }
  return phase;
+}
+void apply_rotation(float *pcm, rotation_state *state) {
+ if(state->rotation_hz == 0.0f) return;
+ state->phase = lfo_frame(pcm, state->phase, state->rotation_hz, 0.0, true);
+}
+void apply_tremolo(float *pcm, tremolo_state *state) {
+ if(state->depth == 0.0f) return;
+ state->phase = lfo_frame(pcm, state->phase, state->frequency, (double)state->depth * 0.5, false);
 }

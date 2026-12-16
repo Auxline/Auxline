@@ -65,9 +65,9 @@ static media_result playlist_entry(playlist_progress *progress, yyjson_val *entr
  if(key.size > 256) key = (strview){};
  for(size_t j = 0; j < progress->count; ++j) {
   if(key.size != progress->entry_sizes[j]) continue;
-  if(key.size && memcmp(progress->entry_ids[j], key.data, key.size)) continue;
-  if(!key.size && memcmp(progress->ids[j], track.identifier.data, 11)) continue;
-  if(memcmp(progress->ids[j], track.identifier.data, 11)) return error_bad_media(error, "conflicting playlist entry identity");
+  const bool same_video = !memcmp(progress->ids[j], track.identifier.data, 11);
+  if(key.size ? memcmp(progress->entry_ids[j], key.data, key.size) != 0 : !same_video) continue;
+  if(!same_video) return error_bad_media(error, "conflicting playlist entry identity");
   return result_ok;
  }
  if(progress->selected < 0 && text_equal(progress->seed, track.identifier)) {
@@ -95,11 +95,7 @@ static media_result playlist_entries(playlist_progress *progress, yyjson_val *en
 }
 static bool continue_target(strview target, strview id) {
  if(!target.data || text_equal(target, id) || text_is(target, "playlist-video-list")) return true;
- static const char *const prefixes[] = {"VL", "browse-feedVL"};
- for(size_t i = 0; i < _Countof(prefixes); ++i) {
-  size_t n = strlen(prefixes[i]);
-  if(target.size == n + id.size && !memcmp(target.data, prefixes[i], n) && !memcmp(target.data + n, id.data, id.size)) return true;
- }
+ if(text_take(&target, "VL") || text_take(&target, "browse-feedVL")) return text_equal(target, id);
  return false;
 }
 static media_result continue_entries(playlist_progress *progress, yyjson_val *root, strview id, strview *token, media_error_view *error) {
@@ -131,7 +127,7 @@ static media_result continue_entries(playlist_progress *progress, yyjson_val *ro
   if(matched) return result_ok;
  }
  yyjson_val *legacy = yyjson_obj_get(yyjson_obj_get(root, "continuationContents"), "playlistVideoListContinuation");
- if(legacy && yt_identity_matches(legacy, "playlistId", id) && yt_legacy_token(legacy, token)) return playlist_entries(progress, yyjson_obj_get(legacy, "contents"), token, error);
+ if(legacy && yt_list_token(legacy, token, token_playlist)) return playlist_entries(progress, yyjson_obj_get(legacy, "contents"), token, error);
 invalid:
  return error_bad_media(error, "invalid youtube response");
 }
@@ -202,33 +198,21 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
   free(progress);
   yyjson_doc_free(doc);
  }
- if(!yt_identity_matches(metadata, "playlistId", id) || !yt_identity_matches(header, "playlistId", id)) goto invalid;
  if(mix) {
-  if(!yt_endpoint_matches(yyjson_obj_get(root, "currentVideoEndpoint"), seed)) goto invalid;
   yyjson_val *watch = yyjson_obj_get(contents, "twoColumnWatchNextResults");
   yyjson_val *panel = yyjson_obj_get(yyjson_obj_get(watch, "playlist"), "playlist");
-  if(!text_equal(json_field(panel, "playlistId"), id)) goto invalid;
   entries = yyjson_obj_get(panel, "contents");
   mix_name = json_field(panel, "title");
   if(!label_valid(mix_name, 1024)) mix_name = yt_render_text(yyjson_obj_get(panel, "title"), name_buffer);
  } else {
   yyjson_val *tabs = yyjson_obj_get(yyjson_obj_get(contents, "twoColumnBrowseResultsRenderer"), "tabs");
-  yyjson_val *selected = nullptr;
-  if(!yyjson_is_arr(tabs)) goto invalid;
-  for(size_t i = 0; i < yyjson_arr_size(tabs); ++i) {
-   yyjson_val *tab = yyjson_obj_get(yyjson_arr_get(tabs, i), "tabRenderer");
-   if(yyjson_is_true(yyjson_obj_get(tab, "selected"))) {
-    if(selected) goto invalid;
-    selected = yyjson_obj_get(tab, "content");
-   }
-  }
+  yyjson_val *selected = yt_selected_content(tabs, true);
   if(!yyjson_is_obj(selected)) goto invalid;
   yyjson_val *list = nullptr;
   if(!yt_find_renderer(selected, "playlistVideoListRenderer", SIZE_MAX, &list)) goto invalid;
   if(list) {
-   if(!yt_identity_matches(list, "playlistId", id)) goto invalid;
    entries = yyjson_obj_get(list, "contents");
-   if(!yt_legacy_token(list, &token)) goto invalid;
+   if(!yt_list_token(list, &token, token_playlist)) goto invalid;
   } else {
    yyjson_val *sections = yyjson_obj_get(yyjson_obj_get(selected, "sectionListRenderer"), "contents");
    if(!yyjson_is_arr(sections)) goto invalid;
@@ -267,14 +251,8 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
  if(!label_valid(author, 1024)) author = (strview){};
  const bool will_continue = token.size && progress->count < collection_max && have_client;
  if(will_continue) {
-  if(name.data != name_buffer) {
-   memcpy(name_buffer, name.data, name.size);
-   name.data = name_buffer;
-  }
-  if(author.size && author.data != author_buffer) {
-   memcpy(author_buffer, author.data, author.size);
-   author.data = author_buffer;
-  }
+  yt_save_label(&name, name_buffer);
+  yt_save_label(&author, author_buffer);
  }
  for(size_t page = 0; token.size && progress->count < collection_max && page < continue_limit && have_client; ++page) {
   if(!yt_save_token(&seen[page], token)) return error_oom(error);
@@ -292,16 +270,12 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
  if(has_position && progress->selected < 0) return error_set(error, media_unsupported, error_no_matches, "timestamped video is not in the loaded playlist");
  progress->partial |= token.size != 0;
  collection_view collection = {.kind = mix ? collection_mix : collection_playlist,
-                               .flags = collection_has_kind | collection_has_id | collection_has_uri | collection_duration,
+                               .has_duration = true,
                                .identifier = id,
                                .uri = text_from(uri),
                                .source_name = text_from("youtube"),
-                               .known_dur_ms = progress->duration,
-                               .loaded_tracks = progress->count};
- if(author.size) {
-  collection.author = author;
-  collection.flags |= collection_has_author;
- }
+                               .known_dur_ms = progress->duration};
+ if(author.size) collection.author = author;
  if(will_continue || ((name.data == name_buffer || name.data == fallback_name.data) && (!author.size || author.data == author_buffer))) {
   yyjson_doc_free(doc);
   doc = nullptr;

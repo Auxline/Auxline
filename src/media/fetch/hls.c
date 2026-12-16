@@ -25,7 +25,6 @@ typedef struct hlssource {
  size_t capacity;
  thrd_t prefetch_thread;
  bool prefetch_running;
- bool prefetch_pending;
  size_t prefetch_index;
  atomic_bool prefetch_abort;
  atomic_bool prefetch_awaited;
@@ -65,9 +64,8 @@ static iorc fetch(hlssource *source, outbound_url *target, size_t limit, bool sp
   const webcurl_request request = {.method = http_text("GET"), .target = http_text(url.target), .fields = fields, .field_count = _Countof(fields)};
   hls_xfer_check check_context = {source, speculative};
   const media_web_check check = {transfer_check, &check_context};
-  const int64_t now = webcurl_now_ms();
   int64_t connect_by, deadline;
-  if(now < 0 || ckd_add(&connect_by, now, 3000) || ckd_add(&deadline, now, 8000)) return io_failure;
+  if(!http_media_deadlines(&connect_by, &deadline)) return io_failure;
   bool reused = web_reusable(source->connection) && source->connection_port == target->port && !strcmp(source->connection_host, target->host);
   if(!reused) http_close(&source->connection);
   iorc status = io_failure;
@@ -137,8 +135,7 @@ static iorc fetch(hlssource *source, outbound_url *target, size_t limit, bool sp
     }
    }
    reply_free(response);
-   if(status == io_ok && result == wc_done && web_reusable(source->connection)) web_transfer_finish(source->connection);
-   else http_close(&source->connection);
+   http_complete(&source->connection, status, result);
    if(!headers && reused && status == io_failure) {
     reused = false;
     continue;
@@ -150,25 +147,16 @@ static iorc fetch(hlssource *source, outbound_url *target, size_t limit, bool sp
  return io_no_source;
 }
 static bool duration_us(strview text, uint64_t *out) {
- uint64_t seconds = 0, fraction = 0;
- size_t pos = 0, digits = 0;
- while(pos < text.size && ascii_digit((unsigned char)text.data[pos])) {
-  if(seconds > hlsdur_limit_us / UINT64_C(1'000'000)) return false;
-  seconds = seconds * 10U + (unsigned)(text.data[pos++] - '0');
+ strview duration = text_split(&text, ',');
+ if(!text.data) return false;
+ const strview whole = text_split(&duration, '.');
+ uint64_t seconds, fraction = 0;
+ if(!ascii_uint(whole.data, whole.size, 10, hlsdur_limit_us / 1'000'000, &seconds)) return false;
+ if(duration.data) {
+  if(duration.size > 6 || !ascii_uint(duration.data, duration.size, 10, 999'999, &fraction)) return false;
+  for(size_t digits = duration.size; digits < 6; ++digits) fraction *= 10;
  }
- if(!pos) return false;
- if(pos < text.size && text.data[pos] == '.') {
-  ++pos;
-  while(pos < text.size && ascii_digit((unsigned char)text.data[pos])) {
-   if(digits == 6) return false;
-   fraction = fraction * 10U + (unsigned)(text.data[pos++] - '0');
-   ++digits;
-  }
-  if(!digits) return false;
- }
- if(pos >= text.size || text.data[pos] != ',') return false;
- while(digits++ < 6) fraction *= 10;
- if(seconds > hlsdur_limit_us / UINT64_C(1'000'000) || ckd_mul(out, seconds, UINT64_C(1'000'000)) || ckd_add(out, *out, fraction)) return false;
+ *out = seconds * 1'000'000 + fraction;
  return *out > 0 && *out <= hlsdur_limit_us;
 }
 static iorc append_segment(hlssource *source, strview uri, uint64_t duration) {
@@ -192,33 +180,26 @@ static iorc append_segment(hlssource *source, strview uri, uint64_t duration) {
  source->end_us[source->count++] = end;
  return io_ok;
 }
+static strview hls_line(strview *rest) {
+ strview line = text_split(rest, '\n');
+ if(line.size && line.data[line.size - 1U] == '\r') --line.size;
+ return line;
+}
 static iorc parse_manifest(hlssource *source) {
- const char *data = (const char *)source->manifest->data;
- const size_t size = source->manifest->size;
+ strview rest = reply_text(source->manifest);
+ if(!rest.data || !rest.size || memchr(rest.data, '\0', rest.size)) return io_failure;
+ if(!text_is(hls_line(&rest), "#EXTM3U")) return io_no_source;
  uint64_t duration = 0;
- bool end = false, first = true;
- if(!data || !size || memchr(data, '\0', size)) return io_failure;
- for(size_t pos = 0; pos < size;) {
-  const char *newline = memchr(data + pos, '\n', size - pos);
-  size_t len = newline ? (size_t)(newline - (data + pos)) : size - pos;
-  strview line = {data + pos, len};
-  pos += len + (newline != nullptr);
-  if(len && line.data[len - 1U] == '\r') --line.size;
-  if(first) {
-   first = false;
-   if(!text_is(line, "#EXTM3U")) return io_no_source;
-   continue;
-  }
+ bool end = false;
+ while(rest.size) {
+  strview line = hls_line(&rest);
   if(!line.size) continue;
   if(end) return io_no_source;
-  if(text_starts(line, "#EXT-X-MAP:URI=\"")) {
-   const size_t prefix = sizeof("#EXT-X-MAP:URI=\"") - 1U;
-   if(source->init.data || source->count || line.size <= prefix + 1U || line.data[line.size - 1U] != '"' || memchr(line.data + prefix, '"', line.size - prefix - 1U))
-    return io_no_source;
-   source->init = (strview){line.data + prefix, line.size - prefix - 1U};
-  } else if(text_starts(line, "#EXTINF:")) {
-   const size_t prefix = sizeof("#EXTINF:") - 1U;
-   if(duration || !duration_us((strview){line.data + prefix, line.size - prefix}, &duration)) return io_no_source;
+  if(text_take(&line, "#EXT-X-MAP:URI=\"")) {
+   if(source->init.data || source->count || line.size <= 1U || line.data[line.size - 1U] != '"' || memchr(line.data, '"', line.size - 1U)) return io_no_source;
+   source->init = (strview){line.data, line.size - 1U};
+  } else if(text_take(&line, "#EXTINF:")) {
+   if(duration || !duration_us(line, &duration)) return io_no_source;
   } else if(text_is(line, "#EXT-X-ENDLIST")) {
    end = true;
   } else if(line.data[0] != '#') {
@@ -275,24 +256,23 @@ static void join_prefetch(hlssource *source) {
  source->prefetch_running = false;
 }
 static void drop_prefetch(hlssource *source) {
- if(!source->prefetch_pending) return;
+ if(source->prefetch_index == SIZE_MAX) return;
  atomic_store_explicit(&source->prefetch_abort, true, memory_order_release);
  join_prefetch(source);
  reply_free(source->prefetched);
  source->prefetched = nullptr;
- source->prefetch_pending = false;
+ source->prefetch_index = SIZE_MAX;
 }
 static void hls_prefetch(void *opaque, size_t index, bool retain_only) {
  hlssource *source = opaque;
- if(source->prefetch_pending && source->prefetch_index != index) drop_prefetch(source);
- if(retain_only || source->prefetch_pending || index >= source->count || hls_op_check(source) != io_ok) return;
+ if(source->prefetch_index != SIZE_MAX && source->prefetch_index != index) drop_prefetch(source);
+ if(retain_only || source->prefetch_index != SIZE_MAX || index >= source->count || hls_op_check(source) != io_ok) return;
  source->prefetch_index = index;
  source->prefetch_status = io_failure;
  atomic_store_explicit(&source->prefetch_abort, false, memory_order_release);
  atomic_store_explicit(&source->prefetch_done, false, memory_order_relaxed);
- if(thrd_create(&source->prefetch_thread, prefetch_main, source) != thrd_success) return;
- source->prefetch_running = true;
- source->prefetch_pending = true;
+ source->prefetch_running = thrd_create(&source->prefetch_thread, prefetch_main, source) == thrd_success;
+ if(!source->prefetch_running) source->prefetch_index = SIZE_MAX;
 }
 static iorc take_prefetch(hlssource *source) {
  atomic_store_explicit(&source->prefetch_awaited, true, memory_order_release);
@@ -301,7 +281,7 @@ static iorc take_prefetch(hlssource *source) {
  const iorc status = source->prefetch_status;
  source->body = source->prefetched;
  source->prefetched = nullptr;
- source->prefetch_pending = false;
+ source->prefetch_index = SIZE_MAX;
  return status;
 }
 static iorc hls_segment(void *opaque, size_t index, const uint8_t **data, size_t *size) {
@@ -309,19 +289,18 @@ static iorc hls_segment(void *opaque, size_t index, const uint8_t **data, size_t
  *data = nullptr;
  *size = 0;
  if(!source->manifest || (index != SIZE_MAX && index >= source->count)) return io_bad_arg;
- if(source->prefetch_pending && source->prefetch_index != index) drop_prefetch(source);
+ if(source->prefetch_index != SIZE_MAX && source->prefetch_index != index) drop_prefetch(source);
  reply_free(source->body);
  source->body = nullptr;
  iorc status;
- if(source->prefetch_pending) {
+ if(source->prefetch_index != SIZE_MAX) {
   status = take_prefetch(source);
-  if(status == io_busy || status == io_cancelled) {
-   status = hls_op_check(source);
-   if(status == io_ok) status = fetch_segment(source, index, false, &source->body);
-  }
- } else {
-  status = fetch_segment(source, index, false, &source->body);
+  if(status != io_busy && status != io_cancelled) goto done;
+  status = hls_op_check(source);
+  if(status != io_ok) return status;
  }
+ status = fetch_segment(source, index, false, &source->body);
+done:
  if(status == io_ok) {
   *data = source->body->data;
   *size = source->body->size;
@@ -346,6 +325,7 @@ static void hls_free(void *opaque) {
 iorc hls_source_open(const char *url, size_t length, media_input **out) {
  hlssource *source = calloc(1, sizeof(*source));
  if(!source) return io_oom;
+ source->prefetch_index = SIZE_MAX;
  atomic_init(&source->prefetch_abort, false);
  atomic_init(&source->prefetch_awaited, false);
  atomic_init(&source->prefetch_done, false);

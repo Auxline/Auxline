@@ -28,9 +28,8 @@ static mediastatus aac_tell_io(aac_demuxer_state *state, uint64_t *position) {
  return status == media_ok ? aac_mark_end(state, packet_status(io_view_tell(&state->io, position))) : status;
 }
 static mediastatus aac_grow_samples(aac_demuxer_state *state, size_t needed) {
- if(needed > aac_max_adts) return no_source;
  if(needed <= state->index.sample_capacity) return media_ok;
- mp4_sample *samples = grow_array(state->index.samples, &state->index.sample_capacity, needed, 256, aac_max_adts, sizeof(*samples));
+ mp4_sample *samples = grow_array(state->index.samples, &state->index.sample_capacity, needed, 256, 262'144, sizeof(*samples));
  if(!samples) return media_oom;
  state->index.samples = samples;
  return media_ok;
@@ -45,7 +44,7 @@ static mediastatus aac_build_adts(aac_demuxer_state *state) {
  while(position < state->logical_size) {
   uint8_t header[7] = {};
   uint64_t offset = 0;
-  if(state->index.sample_count >= aac_max_adts) return no_source;
+  if(state->index.sample_count >= 262'144) return no_source;
   status = aac_tell_io(state, &offset);
   if(status != media_ok) return status;
   if(offset != position || offset > state->logical_size || state->logical_size - offset < sizeof(header)) return invalid_media;
@@ -111,7 +110,6 @@ static void aac_reset_decoder(aac_demuxer_state *state, uint64_t frame) {
  free(state->decoder);
  state->decoder = nullptr;
  state->next_frame = frame;
- state->decode_pos = frame * aac_frame_samples;
 }
 static mediastatus aac_decode_frame(aac_demuxer_state *state) {
  if(state->next_frame >= state->index.sample_count) return invalid_media;
@@ -145,12 +143,11 @@ static mediastatus aac_decode_frame(aac_demuxer_state *state) {
   if(!wave_layout(state->index.channels, frame_info->channel_mask, &state->layout)) return no_source;
  }
  state->channel_mask = frame_info->channel_mask;
- if(state->decode_pos > (uint64_t)INT64_MAX - aac_frame_samples) return invalid_media;
- const int64_t start = (int64_t)state->decode_pos;
+ if(state->next_frame > ((uint64_t)INT64_MAX - aac_frame_samples) / aac_frame_samples) return invalid_media;
+ const int64_t start = (int64_t)state->next_frame * aac_frame_samples;
  const int64_t first = start > (int64_t)state->index.start ? start : (int64_t)state->index.start;
  const int64_t index_end = (int64_t)(state->index.start + state->index.length);
  const int64_t decoded_end = start + (int64_t)aac_frame_samples;
- state->decode_pos += aac_frame_samples;
  ++state->next_frame;
  const int64_t end = decoded_end < index_end ? decoded_end : index_end;
  if(first >= end) return media_ok;
@@ -247,38 +244,26 @@ static void aac_free(aac_demuxer_state *state) {
  mp4_idx_clear(&state->fragment);
  free(state->segment_ends);
 }
-static mediastatus aac_open(const ioref *io, int64_t, void *opaque, mediainfo *info) {
- aac_demuxer_state *state = opaque;
- uint64_t input_size = 0;
+static mediastatus aac_index(aac_demuxer_state *state) {
+ if(state->io.segment) return aac_open_segments(state);
  bool size_known = false;
- uint8_t header[8] = {};
- iorc io_status;
- mediastatus status;
- state->io = *io;
- state->io_status = media_ok;
- if(state->io.segment) {
-  status = aac_open_segments(state);
-  if(status != media_ok) return status;
-  goto configure;
- }
- io_status = io_view_size(&state->io, &input_size, &size_known);
+ const iorc io_status = io_view_size(&state->io, &state->logical_size, &size_known);
  if(io_status != io_ok) return packet_status(io_status);
  if(!size_known) return no_source;
- state->logical_size = input_size;
- status = aac_seek_io(state, 0);
+ mediastatus status = aac_seek_io(state, 0);
  if(status != media_ok) return status;
+ uint8_t header[8];
  status = aac_read_exact(state, header, sizeof(header));
  if(status != media_ok) return status;
- if(aacis_mp4_box(header)) {
-  status = mp4_idx_read(&state->io, &state->index);
-  if(status != media_ok) return status;
- } else if(adts_sync(header)) {
-  status = aac_build_adts(state);
-  if(status != media_ok) return status;
- } else {
-  return no_source;
- }
-configure:
+ if(aacis_mp4_box(header)) return mp4_idx_read(&state->io, &state->index);
+ return adts_sync(header) ? aac_build_adts(state) : no_source;
+}
+static mediastatus aac_open(const ioref *io, int64_t, void *opaque, mediainfo *info) {
+ aac_demuxer_state *state = opaque;
+ state->io = *io;
+ state->io_status = media_ok;
+ mediastatus status = aac_index(state);
+ if(status != media_ok) return status;
  if((state->segment_count == 0 && (!state->index.samples || state->index.sample_capacity < state->index.sample_count)) || !state->index.sample_count || !state->index.sample_rate ||
     !state->index.channels || !state->index.config_size || state->index.config_size > sizeof(state->index.config) || !state->index.length ||
     state->index.start > UINT64_MAX - state->index.length || state->index.start + state->index.length > INT64_MAX ||

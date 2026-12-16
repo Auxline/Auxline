@@ -61,31 +61,24 @@ int mp4_edits_decode(const uint8_t *bytes, size_t length, uint32_t movie_rate, u
                      uint64_t *sample_length) {
  *sample_start = 0;
  *sample_length = 0;
+ const mp4_bytes edits = {bytes, length};
  if(!movie_rate || !audio_rate) return mp4_edits_invalid;
  uint64_t version = 0;
  uint64_t entries = 0;
- if(!mp4_uint((mp4_bytes){bytes, length}, 0, 1, &version) || !mp4_uint((mp4_bytes){bytes, length}, 4, 4, &entries)) return mp4_edits_invalid;
+ if(!mp4_uint(edits, 0, 1, &version) || !mp4_uint(edits, 4, 4, &entries)) return mp4_edits_invalid;
  if(version > 1) return mp4_edits_unsupported;
  const unsigned width = version == 0 ? 4 : 8;
  if(!entries) {
   if(length != 8) return mp4_edits_invalid;
-  *sample_start = 0;
   *sample_length = current_length;
   return 0;
  }
  const size_t edit_size = width * 2U + 4U;
  if(entries > 2 || length != 8U + entries * edit_size) return mp4_edits_unsupported;
- if(entries == 2) {
-  uint64_t dwell_start = 0;
-  if(!mp4_uint((mp4_bytes){bytes, length}, 8 + width, width, &dwell_start) || dwell_start != (width == 4 ? UINT64_C(0xFFFFFFFF) : UINT64_MAX)) return mp4_edits_unsupported;
- }
- const size_t entry_offset = 8U + (size_t)(entries - 1U) * edit_size;
- uint64_t media_rate = 0;
- uint64_t media_duration = 0;
- uint64_t media_start = 0;
- if(!mp4_uint((mp4_bytes){bytes, length}, entry_offset + width * 2, 4, &media_rate) || !mp4_uint((mp4_bytes){bytes, length}, entry_offset, width, &media_duration) ||
-    !mp4_uint((mp4_bytes){bytes, length}, entry_offset + width, width, &media_start))
-  return mp4_edits_invalid;
+ if(entries == 2 && read_be(bytes + 8 + width, width) != (width == 4 ? UINT32_MAX : UINT64_MAX)) return mp4_edits_unsupported;
+ const uint8_t *entry = bytes + 8U + (size_t)(entries - 1U) * edit_size;
+ const uint64_t media_duration = read_be(entry, width), media_start = read_be(entry + width, width);
+ const uint32_t media_rate = read_be32(entry + width * 2);
  if(media_rate != UINT32_C(0x00010000)) return mp4_edits_unsupported;
  if(media_start >= current_length || !media_duration || media_duration > timeline_limit || media_duration > (UINT64_MAX - movie_rate / 2) / audio_rate) return mp4_edits_invalid;
  const uint64_t samples = (media_duration * audio_rate + movie_rate / 2) / movie_rate;

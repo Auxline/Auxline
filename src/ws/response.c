@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "response.h"
-#include "request.h"
 #include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>

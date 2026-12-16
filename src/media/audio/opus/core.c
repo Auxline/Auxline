@@ -71,10 +71,7 @@ static int decode(OpusDecoder *s, const unsigned char *data, opus_int32 len, con
   for(int i = 0; i < n * s->channels; i++) out[i] *= s->gain;
  return n;
 }
-int opus_decode_float(OpusDecoder *s, const unsigned char *data, opus_int32 len, float *out, int cap) {
- if(cap <= 0 || len < 0 || (!data && len > 0)) return opus_bad_arg;
- return decode(s, data, len, nullptr, out, cap);
-}
+int opus_decode_float(OpusDecoder *s, const unsigned char *data, opus_int32 len, float *out, int cap) { return decode(s, data, len, nullptr, out, cap); }
 void opus_ms_free(OpusMSDecoder *s) {
  if(s) {
   for(int j = 0; j < s->streams; j++) free(s->state[j].wb);
@@ -144,7 +141,6 @@ int opus_ms_packet_samples(const unsigned char *data, opus_int32 len, int stream
  return frames;
 }
 int opus_ms_decode(OpusMSDecoder *s, const unsigned char *data, opus_int32 len, float *out, int cap) {
- if(!s || !out || cap <= 0 || len < 0 || (!data && len)) return opus_bad_arg;
  const int frames = len ? opus_ms_packet_samples(data, len, s->streams) : cap;
  if(frames < 0) return frames;
  if(frames > cap) return opus_buf_small;

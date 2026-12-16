@@ -34,12 +34,11 @@ static inline iorc mp3_fill(mp3_input *input, const ioref *io, const uint64_t *e
   }
   size_t amount = 0;
   const iorc status = room ? io_view_read(io, input->bytes + input->start + input->size, room, &amount) : io_eof;
-  if(status == io_eof || (status == io_ok && !amount)) {
+  if(status == io_eof) {
    input->eof = true;
    break;
   }
   if(status != io_ok) return status;
-  if(amount > room) return topup ? io_invalid_state : io_failure;
   input->size += amount;
   input->offset += amount;
  }

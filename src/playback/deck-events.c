@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "deck-events.h"
+#include "clock.h"
 #include "deck-frames.h"
 #include <string.h>
 #include <time.h>
@@ -44,7 +45,7 @@ static void push_terminal(Deck *deck, const deckevent *events, size_t count) {
     queue_unreserve(&deck->event_queue);
    }
   }
-  if(queue_room_end(&deck->event_queue, count, use_reservation)) break;
+  if(deck->event_queue.event_count + count + (deck->event_queue.terminal_active && !use_reservation) <= event_cap) break;
   if(!notice_sent) {
    mtx_unlock(&deck->event_mutex);
    deck_schedule_ready(deck);
@@ -57,11 +58,7 @@ static void push_terminal(Deck *deck, const deckevent *events, size_t count) {
    if(deadline_passed) goto overflow;
    if(!deadline_ready) {
     timespec_get(&stop_deadline, TIME_UTC);
-    stop_deadline.tv_nsec += 250'000'000L;
-    if(stop_deadline.tv_nsec >= 1'000'000'000) {
-     ++stop_deadline.tv_sec;
-     stop_deadline.tv_nsec -= 1'000'000'000L;
-    }
+    timespec_add_ms(&stop_deadline, 250);
     deadline_ready = true;
    }
    const int wait_status = cnd_timedwait(&deck->event_space_condition, &deck->event_mutex, &stop_deadline);
@@ -126,24 +123,18 @@ bool deck_event_push(Deck *deck, const deckevent *event) {
 }
 bool deck_take_event(Deck *deck, deckevent *event) {
  if(!consumer_lock(deck)) return false;
- if(!queue_take(&deck->event_queue, event)) {
-  if(queue_take_overflow(&deck->event_queue, event)) {
-   mtx_unlock(&deck->event_mutex);
-   return true;
-  }
-  if(atomic_load_explicit(&deck->stopped_available, memory_order_acquire)) {
-   atomic_store_explicit(&deck->stopped_available, false, memory_order_relaxed);
-   *event = (deckevent){.kind = deck_stopped};
-   mtx_unlock(&deck->event_mutex);
-   return true;
-  }
-  mtx_unlock(&deck->event_mutex);
-  return false;
+ const bool queued = queue_take(&deck->event_queue, event);
+ bool available = queued;
+ if(queued) cnd_signal(&deck->event_space_condition);
+ else if(queue_take_overflow(&deck->event_queue, event)) available = true;
+ else if(atomic_load_explicit(&deck->stopped_available, memory_order_acquire)) {
+  atomic_store_explicit(&deck->stopped_available, false, memory_order_relaxed);
+  *event = (deckevent){.kind = deck_stopped};
+  available = true;
  }
- cnd_signal(&deck->event_space_condition);
  mtx_unlock(&deck->event_mutex);
- if(event->kind != player_update) deck_notify(deck);
- return true;
+ if(queued && event->kind != player_update) deck_notify(deck);
+ return available;
 }
 void deck_lyrics_next(Deck *deck, uint64_t position_ms) {
  if(deck) atomic_store_explicit(&deck->lyrics_next_ms, position_ms, memory_order_release);
@@ -161,9 +152,8 @@ void deck_lyrics_step(Deck *deck) {
  if((uint64_t)deck->last_sent_ms >= next && atomic_compare_exchange_strong_explicit(&deck->lyrics_next_ms, &next, UINT64_MAX, memory_order_acq_rel, memory_order_relaxed))
   deck_schedule_ready(deck);
 }
-bool deck_has_levels(const Deck *deck) { return atomic_load_explicit(&deck->levels_ready, memory_order_acquire); }
 bool deck_take_levels(Deck *deck, decklevels *audio_levels) {
- if(!consumer_lock(deck)) return false;
+ if(!atomic_load_explicit(&deck->levels_ready, memory_order_acquire) || !consumer_lock(deck)) return false;
  if(!atomic_load_explicit(&deck->levels_ready, memory_order_relaxed)) {
   mtx_unlock(&deck->event_mutex);
   return false;
@@ -184,10 +174,6 @@ static errorseverity deck_severity(media_error_code code) {
  default: return error_common;
  }
 }
-static trackrange source_range(const Deck *deck) {
- if(deck->active_range.present) return deck->active_range;
- return deck->current_snapshot != nullptr ? deck->current_snapshot->source_range : (trackrange){};
-}
 static deckevent event_at(const Deck *deck, eventkind kind, int64_t position_ms, uint64_t transport) {
  return (deckevent){
  .kind = kind,
@@ -202,7 +188,7 @@ static void save_error(Deck *deck, deckevent *event, strview detail) {
  const size_t count = detail.size < limit ? detail.size : limit;
  if(count) memcpy(event->error_detail, detail.data, count);
  event->error_detail[count] = '\0';
- event->source_range = source_range(deck);
+ event->source_range = deck_source_range(deck);
  if(deck->terminal_pending) deck_flush_error(deck);
  deck->terminal_error = *event;
  deck->terminal_pending = true;
@@ -257,7 +243,7 @@ void deck_emit_start(Deck *deck, int64_t sent_at_ms, uint64_t start_ms) {
  deckevent event = event_at(deck, track_start, deck->last_sent_ms, deck->link_gen);
  event.start_ms = start_ms;
  event.sent_at_ms = sent_at_ms;
- event.source_range = source_range(deck);
+ event.source_range = deck_source_range(deck);
  if(deck_event_push(deck, &event)) dog_start_track(deck, true);
 }
 bool deck_emit_update(Deck *deck, bool playing, int64_t sent_at_ms) {
@@ -265,7 +251,7 @@ bool deck_emit_update(Deck *deck, bool playing, int64_t sent_at_ms) {
  event.sent_at_ms = sent_at_ms;
  event.playing = playing;
  if(deck->current_snapshot) {
-  event.source_range = source_range(deck);
+  event.source_range = deck_source_range(deck);
   event.voice_status = deck->last_voice_status;
  }
  return deck_event_push(deck, &event);
@@ -273,13 +259,13 @@ bool deck_emit_update(Deck *deck, bool playing, int64_t sent_at_ms) {
 void deck_emit_seek(Deck *deck, int64_t position_ms, bool accepted) {
  deckevent event = event_at(deck, seek_event, position_ms, deck->link_gen);
  event.seek_accepted = accepted;
- event.source_range = source_range(deck);
+ event.source_range = deck_source_range(deck);
  deck_event_push(deck, &event);
 }
 bool deck_emit_voice(Deck *deck, voicestatus status) {
  deckevent event = event_at(deck, voice_event, deck->last_sent_ms, deck->link_gen);
  event.voice_status = status;
  event.voice_ms = deck_now_ms();
- event.source_range = source_range(deck);
+ event.source_range = deck_source_range(deck);
  return deck_event_push(deck, &event);
 }

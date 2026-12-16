@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "ascii.h"
-#include "utf8.h"
+#include "text.h"
 #include "payload.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -32,26 +31,14 @@ static void write_json_string(payload_writer *writer, const char *value, size_t 
 }
 static bool payload_ipv4_ok(const char *address, size_t length) {
  if(length < 7 || length > 15) return false;
- unsigned segments = 0;
- unsigned digits = 0;
- unsigned value = 0;
- for(size_t index = 0; index < length; ++index) {
-  const unsigned char character = (unsigned char)address[index];
-  if(ascii_digit(character)) {
-   if(++digits > 3) return false;
-   value = value * 10 + (unsigned)(character - '0');
-   if(value > 255) return false;
-  } else if(character == '.') {
-   if(!digits || ++segments > 3) return false;
-   digits = 0;
-   value = 0;
-  } else {
-   return false;
-  }
+ strview rest = {address, length};
+ for(unsigned i = 0; i < 4; ++i) {
+  const strview part = text_split(&rest, '.');
+  uint64_t value;
+  if((rest.data != nullptr) != (i < 3) || part.size > 3 || !ascii_uint(part.data, part.size, 10, 255, &value)) return false;
  }
- return segments == 3 && digits != 0;
+ return true;
 }
-static bool payload_valid_text(const char *value, size_t length) { return length == 0 || (!memchr(value, '\0', length) && utf8_valid(value, length)); }
 static payload_status copy_payload(uint8_t *output, size_t capacity, size_t *length, const char *text, size_t size, int written) {
  if(written <= 0 || (size_t)written >= size) return payload_invalid_in;
  *length = (size_t)written;
@@ -79,8 +66,6 @@ payload_status payload_select_udp(const char *address, size_t address_length, ui
 }
 payload_status payload_identify(const char *guild, size_t guild_length, const char *user, size_t user_length, const char *session, size_t session_length, const char *token,
                                 size_t token_length, uint16_t version, uint8_t *output, size_t output_capacity, size_t *output_length) {
- if(!payload_valid_text(guild, guild_length) || !payload_valid_text(user, user_length) || !payload_valid_text(session, session_length) || !payload_valid_text(token, token_length))
-  return payload_invalid_in;
  payload_writer writer = {output, output_capacity, 0};
  char version_text[8];
  const char *const labels[] = {",\"server_id\":", ",\"session_id\":", ",\"token\":", ",\"user_id\":"};

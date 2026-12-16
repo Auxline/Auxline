@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
+#include <stddefer.h>
 #include "http-stream.h"
 #include "redirect.h"
 #include "http-fetch.h"
@@ -95,9 +96,8 @@ static iorc stream_start(streamctx *context) {
  {http_text("Accept-Encoding"), http_text("identity")},       {http_text("Icy-MetaData"), http_text("1")},     {http_text("Connection"), http_text("close")}};
  const webcurl_request request = {.method = http_text("GET"), .target = http_text(url.target), .fields = fields, .field_count = _Countof(fields)};
  const media_web_check check = {stream_xfer_check, context};
- const int64_t now = webcurl_now_ms();
  int64_t deadline;
- if(now < 0 || ckd_add(&deadline, now, 3000)) return io_failure;
+ if(!http_deadline(3000, &deadline)) return io_failure;
  bool busy;
  const webcurl_result result = web_transfer_open(&url, &request, true, UINT64_MAX, &check, deadline, &busy, &context->transfer);
  return result == wc_ok ? io_ok : busy ? io_busy : stream_xfer_status(context, result);
@@ -126,9 +126,8 @@ static void stream_set_terminal(streamctx *context, iorc status) {
 }
 static bool stream_step(streamctx *context, webcurl_result *result, webcurl_bytes *body) {
  const media_web_check check = {stream_xfer_check, context};
- const int64_t now = webcurl_now_ms();
  int64_t deadline;
- if(now < 0 || ckd_add(&deadline, now, 30000)) return false;
+ if(!http_deadline(30000, &deadline)) return false;
  *result = web_transfer_step(context->transfer, &check, deadline, body);
  return true;
 }
@@ -195,39 +194,31 @@ static void http_stream_cancel(void *opaque) {
  atomic_store_explicit(&context->cancelled, true, memory_order_release);
 }
 iorc stream_src_open(const char *url, size_t url_length, cancel_token *cancel, uint64_t deadline_mono_ns, size_t *meta_interval, media_input **out) {
- streamctx *context = nullptr;
- media_input *input = nullptr;
- in_ops operations = {};
- redirects history = {};
- iorc status;
  *out = nullptr;
  *meta_interval = 0;
  outbound_url parsed = {};
  if(!out_parse_url(url, url_length, &parsed) || stream_m3u_url(&parsed)) return io_no_source;
- context = calloc(1, sizeof(*context));
+ streamctx *context = calloc(1, sizeof(*context));
  if(!context) return io_oom;
  atomic_init(&context->cancelled, false);
  context->url = parsed;
+ redirects history = {};
  if(!save_url(&history, &context->url)) {
   stream_cleanup(context);
   return io_oom;
  }
- operations.read = http_stream_read;
- operations.tell = http_stream_tell;
- operations.check = http_stream_check;
- operations.cancel = http_stream_cancel;
- operations.destroy = stream_cleanup;
- status = input_create(context, &operations, &input);
+ defer free_urls(&history);
+ const in_ops operations = {.read = http_stream_read, .tell = http_stream_tell, .check = http_stream_check, .cancel = http_stream_cancel, .destroy = stream_cleanup};
+ media_input *input;
+ iorc status = input_create(context, &operations, &input);
  if(status != io_ok) {
   stream_cleanup(context);
-  free_urls(&history);
   return status;
  }
  context->input = input;
  status = in_begin_op(input, cancel, deadline_mono_ns);
  if(status != io_ok) {
   input_release(input);
-  free_urls(&history);
   return status;
  }
  for(;;) {
@@ -254,7 +245,6 @@ iorc stream_src_open(const char *url, size_t url_length, cancel_token *cancel, u
   break;
  }
  in_end_op(input);
- free_urls(&history);
  if(status != io_ok) {
   input_release(input);
   return status;

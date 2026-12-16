@@ -6,7 +6,7 @@ static inline void webm_enter_cluster(WebmDemuxer *demuxer, const ebml_element *
  demuxer->cluster_end = cluster->end;
  demuxer->cluster_unknown = cluster->unknown;
  demuxer->has_cluster_ts = false;
- demuxer->has_anchor = false;
+ demuxer->pending_anchor = UINT64_MAX;
 }
 [[gnu::visibility("hidden")]] void webm_clear_pending(WebmDemuxer *demuxer);
 [[nodiscard, gnu::visibility("hidden")]] mediastatus webm_fill_pending(WebmDemuxer *demuxer);

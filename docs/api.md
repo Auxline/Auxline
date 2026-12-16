@@ -20,7 +20,7 @@ auxline speaks lavalink v4 under `/v4` and its own api under `/v1`. this page on
 
 - `encoded` is base64 of a json object, not lavalink's binary format. send it back unchanged
 - clients that decode tracks locally won't work. use `GET /decodetrack?encodedTrack=…` or `POST /decodetracks` with up to 64 encoded strings
-- the deprecated `encodedTrack` player field is rejected
+- the deprecated `encodedTrack` player field is ignored
 - the player doesn't resolve `track.identifier`. load the url or search with `/loadtracks`, then send `track.encoded` in the player update
 
 ## /v1

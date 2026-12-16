@@ -9,18 +9,10 @@
 void deck_fail_pipe(Deck *deck) {
  deck_emit_end(deck, end_failed, deck->current_snapshot);
  deck_drop_pipe(deck);
- deck_drop_cancel(deck, &deck->media_cancel);
-}
-bool reset_levels(Deck *deck) {
- if(!deck->pipeline) {
-  deck_emit_error(deck, nullptr, "unable to reset the audio levels window");
-  return false;
- }
- pipeline_reset_levels(deck->pipeline);
- return true;
+ deck_drop_cancel(deck);
 }
 bool deck_in_range(const Deck *deck, int64_t position_ms) {
- const trackrange range = deck->active_range.present ? deck->active_range : (deck->current_snapshot != nullptr ? deck->current_snapshot->source_range : (trackrange){});
+ const trackrange range = deck_source_range(deck);
  return !range.present || (position_ms >= range.start_ms && position_ms < range.end_ms);
 }
 bool deck_apply_end(Deck *deck, const plr *snapshot) {
@@ -29,9 +21,7 @@ bool deck_apply_end(Deck *deck, const plr *snapshot) {
  const bool has_eff_end = resolve_end_time(snapshot->end_time_ms, deck->active_range.present, deck->active_range.end_ms, &eff_end_time);
  const int64_t resume_position = resume_pos(deck);
  pending_frame_set(deck, false);
- deck_drop_levels(deck);
- levels_reset(deck);
- if(!reset_levels(deck)) return false;
+ levels_restart(deck);
  bool continues = false;
  media_error_view error = {};
  const media_result status = pipeline_set_end(deck->pipeline, has_eff_end, eff_end_time, resume_position, &continues, &error);
@@ -45,12 +35,13 @@ bool deck_apply_end(Deck *deck, const plr *snapshot) {
   deck_emit_error(deck, nullptr, "unable to restore playback filters after updating the end time");
   return false;
  }
- return reset_levels(deck);
+ pipeline_reset_levels(deck->pipeline);
+ return true;
 }
 static void deck_restore_seek(Deck *deck, int64_t position_ms) {
  deck->cur_pos_ms = position_ms;
  if(deck->current_snapshot) deck->current_snapshot->position_ms = position_ms;
- if(deck->recovery_active) deck->recover_pos_ms = position_ms;
+ if(deck->recover_pos_ms >= 0) deck->recover_pos_ms = position_ms;
  watchdog_set_position(deck, position_ms);
 }
 static void deck_drop_queued(Deck *deck) {
@@ -93,6 +84,7 @@ static bool restore_after_seek(Deck *deck, const char *message) {
   deck_fail_pipe(deck);
   return false;
  }
+ pipeline_reset_levels(deck->pipeline);
  return true;
 }
 bool deck_apply_seek(Deck *deck, int64_t position_ms) {
@@ -112,17 +104,15 @@ bool deck_apply_seek(Deck *deck, int64_t position_ms) {
  }
  if(!deck->pipeline_loaded || !deck->pipeline) {
   deck_drop_queued(deck);
-  deck_drop_cancel(deck, &deck->media_cancel);
-  watchdog_set_position(deck, position_ms);
-  deck->cur_pos_ms = position_ms;
-  deck->current_snapshot->position_ms = position_ms;
+  deck_drop_cancel(deck);
+  deck_record_position(deck, position_ms);
   deck->pipeline_eof = false;
   deck->track_completed = false;
   dog_note_frame(deck, deck_now_ms());
   deck_emit_seek(deck, position_ms, true);
   return true;
  }
- if(!deck_renew_cancel(deck, &deck->media_cancel)) {
+ if(!deck_renew_cancel(deck)) {
   deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token for seek");
   deck_emit_seek(deck, deck->last_sent_ms, false);
   deck_fail_pipe(deck);
@@ -133,9 +123,8 @@ bool deck_apply_seek(Deck *deck, int64_t position_ms) {
  if(seek_result == seek_reset && (deck_is_stopping(deck) || deck_has_pending(deck))) {
   deck_drop_queued(deck);
   deck->recover_pos_ms = position_ms;
-  deck->recovery_active = true;
   deck_close_audio(deck);
-  deck_drop_cancel(deck, &deck->media_cancel);
+  deck_drop_cancel(deck);
   return false;
  }
  if(seek_result != seek_completed) {
@@ -150,24 +139,14 @@ bool deck_apply_seek(Deck *deck, int64_t position_ms) {
  deck_drop_queued(deck);
  deck_restore_seek(deck, position_ms);
  if(!restore_after_seek(deck, "unable to restore playback filters after seeking")) return false;
- if(!reset_levels(deck)) {
-  deck_emit_seek(deck, position_ms, false);
-  deck_fail_pipe(deck);
-  return false;
- }
  deck_emit_seek(deck, position_ms, true);
  return true;
 }
 bool deck_rewind_pipe(Deck *deck, int64_t position_ms) {
  reset_link_queue(deck);
  if(!deck->pipeline_loaded || !deck->pipeline) {
-  watchdog_set_position(deck, position_ms);
-  deck->cur_pos_ms = position_ms;
-  if(deck->current_snapshot) deck->current_snapshot->position_ms = position_ms;
-  if(deck->recovery_active || deck->track_started) {
-   deck->recovery_active = true;
-   deck->recover_pos_ms = position_ms;
-  }
+  deck_record_position(deck, position_ms);
+  if(deck->recover_pos_ms >= 0 || deck->track_started) deck->recover_pos_ms = position_ms;
   deck->pipeline_eof = false;
   deck->track_completed = false;
   dog_note_frame(deck, deck_now_ms());
@@ -178,7 +157,7 @@ bool deck_rewind_pipe(Deck *deck, int64_t position_ms) {
   deck_fail_pipe(deck);
   return false;
  }
- if(!deck_renew_cancel(deck, &deck->media_cancel)) {
+ if(!deck_renew_cancel(deck)) {
   deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
   deck_fail_pipe(deck);
   return false;
@@ -190,21 +169,15 @@ bool deck_rewind_pipe(Deck *deck, int64_t position_ms) {
   deck_fail_pipe(deck);
   return false;
  }
- watchdog_set_position(deck, position_ms);
- deck->cur_pos_ms = position_ms;
- deck->current_snapshot->position_ms = position_ms;
+ deck_record_position(deck, position_ms);
  deck_drop_levels(deck);
- if(!restore_after_seek(deck, "unable to restore playback filters after resuming")) return false;
- if(reset_levels(deck)) return true;
- deck_fail_pipe(deck);
- return false;
+ return restore_after_seek(deck, "unable to restore playback filters after resuming");
 }
 bool deck_recover(Deck *deck) {
  if(!deck->pipeline_loaded || !deck->pipeline || !deck->current_snapshot || (deck->current_snapshot->track.seekable && !deck->current_snapshot->track.stream))
   return deck_rewind_pipe(deck, deck->last_sent_ms);
  reset_link_queue(deck);
  deck_drop_levels(deck);
- if(reset_levels(deck)) return true;
- deck_fail_pipe(deck);
- return false;
+ pipeline_reset_levels(deck->pipeline);
+ return true;
 }

@@ -110,6 +110,12 @@ struct voice_transport {
  stutter_state stutter;
  int refill_streak;
 };
+static inline void reset_udp_timing(VoiceTransport *transport) {
+ discovery_reset(&transport->discovery_schedule);
+ keepalive_reset(&transport->udp_keepalive);
+ send_budget_reset(&transport->keepalive_budget);
+ send_budget_reset(&transport->udp_send_budget);
+}
 static inline int64_t monotonic_ns(void) {
  uint64_t now;
  if(!mono_now_ns(&now)) return 0;

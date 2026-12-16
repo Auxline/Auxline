@@ -56,7 +56,7 @@ void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queue
  mtx_lock(&transport->send_mutex);
  mtx_lock(&transport->queue_mutex);
  if(transport->paused || !atomic_load_explicit(&transport->ready, memory_order_acquire)) goto done;
- const size_t queued = frameq_count(&transport->frames);
+ const size_t queued = transport->frames.count;
  if(awaiting) {
   if(queued && now_ns >= transport->next_frame_ns && frameq_drop(&transport->frames)) {
    ++transport->counts.clocked_no_key;
@@ -109,7 +109,7 @@ void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queue
  reconnect = send_budget_retry(&transport->udp_send_budget, result);
  mtx_lock(&transport->queue_mutex);
  transport->sending_frame = false;
- const size_t remaining = frameq_count(&transport->frames);
+ const size_t remaining = transport->frames.count;
  if(!has_media || result != udp_send_sent || !remaining || now_ns - scheduled_ns >= frame_spacing_ns) {
   if(transport->refill_streak > 0) transport->refill_streak = 0;
  } else if(transport->refill_streak < 16) {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "sender.h"
 #include <openssl/aead.h>
 #include <openssl/crypto.h>

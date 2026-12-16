@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "resolver-state.h"
 #include "../internal/cancel.h"
-#include "../internal/error.h"
 #include "ws/server.h"
 static void dispatch_free(void *context) {
  resolver_task *task = context;

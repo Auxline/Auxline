@@ -2,9 +2,6 @@
 #include <stddefer.h>
 #include "lyrics.h"
 #include "../media/internal/source-url.h"
-#include "../protocol/response-writer.h"
-#include "../sources/fetch-body.h"
-#include "../sources/json.h"
 #include "../sources/search-internal.h"
 #include "route.h"
 #include "webcurl.h"
@@ -22,7 +19,6 @@ typedef struct lyricsjob {
  char url[ref_max_bytes + 1U];
  size_t url_size;
  uint64_t id;
- unsigned int status;
  lyrics_data data;
 } lyricsjob;
 struct LyricsRuntime {
@@ -38,8 +34,12 @@ struct LyricsRuntime {
  size_t pending;
  uint64_t next_id;
 };
-static void send_json(ws_reply *response, unsigned int status, const char *body, size_t size) { (void)reply_send(response, status, "application/json", body, size); }
-static void send_text(ws_reply *response, unsigned int status, const char *body) { send_json(response, status, body, strlen(body)); }
+static void send_result(ws_reply *response, unsigned status, const jsonreply *body) {
+ const char *message = status == 400   ? "{\"error\":\"invalid encoded track\"}"
+                       : status == 429 ? "{\"error\":\"lyrics lookup busy\"}"
+                                       : "{\"error\":\"lyrics provider unavailable\"}";
+ reply_send(response, status, "application/json", status == 200 ? body->data : status == 204 ? nullptr : message, status == 200 ? body->size : status == 204 ? 0 : strlen(message));
+}
 static bool cancelled(void *context) {
  const LyricsRuntime *runtime = context;
  return atomic_load_explicit(&runtime->stopping, memory_order_acquire);
@@ -61,7 +61,6 @@ static bool build_url(const trackref *track, char *url, size_t capacity, size_t 
 }
 static unsigned int parse_lyrics(const trackref *track, const char *data, size_t size, lyricsjob *job) {
  yyjson_doc *doc = yyjson_read(data, size, 0);
- if(!doc) return 502;
  yyjson_val *root = yyjson_doc_get_root(doc);
  const unsigned int status = yyjson_is_obj(root) ? lyrics_format(root, track->length_ms, &job->data, job->id != 0) : 502;
  yyjson_doc_free(doc);
@@ -77,7 +76,7 @@ static int64_t retry_delay(const char *header) {
  }
  return 60000;
 }
-static void load(LyricsRuntime *runtime, lyricsjob *job) {
+static unsigned load(LyricsRuntime *runtime, lyricsjob *job) {
  const int64_t started_ms = webcurl_now_ms();
  const trackref *track = decoded_view(job->track);
  char retry_after[64] = "";
@@ -107,23 +106,24 @@ static void load(LyricsRuntime *runtime, lyricsjob *job) {
   if(until > runtime->next_request_ms) runtime->next_request_ms = until;
   mtx_unlock(&runtime->mutex);
  }
- job->status = 502;
+ unsigned status = 502;
  if(!cancelled(runtime) && result == result_ok) {
-  if(code == 200) job->status = parse_lyrics(track, (const char *)reply_data(body), reply_size(body), job);
-  else if(code == 404) job->status = 204;
-  else if(code == 429 || code == 503) job->status = 503;
+  if(code == 200) status = parse_lyrics(track, (const char *)reply_data(body), reply_size(body), job);
+  else if(code == 404) status = 204;
+  else if(code == 429 || code == 503) status = 503;
  }
  const int64_t ms = webcurl_now_ms() - started_ms;
- const bool slow = job->status == 200 && ms >= 1000;
+ const bool slow = status == 200 && ms >= 1000;
  if(slow || log_enabled(log_debug)) {
   log_line(slow ? log_warn : log_debug, "lyrics", "%slrclib · %.*s · %.*s · %s · %s", slow ? "slow · " : "", (int)track->author.size, track->author.data, (int)track->title.size,
            track->title.data,
-           job->status == 200   ? "matched"
-           : job->status == 204 ? "no match"
-                                : "failed",
+           status == 200   ? "matched"
+           : status == 204 ? "no match"
+                           : "failed",
            log_ms(ms).text);
  }
  reply_free(body);
+ return status;
 }
 static lyricsjob *pop(lyricsjob **head) {
  lyricsjob *job = *head;
@@ -135,11 +135,6 @@ static void job_free(lyricsjob *job) {
  if(job->response) reply_release(job->response);
  lyrics_data_free(&job->data);
  free(job);
-}
-static void send_job(lyricsjob *job) {
- if(job->status == 200) send_json(job->response, 200, job->data.body.data, job->data.body.size);
- else if(job->status == 204) send_json(job->response, 204, nullptr, 0);
- else send_text(job->response, job->status, "{\"error\":\"lyrics provider unavailable\"}");
 }
 static int worker(void *context) {
  LyricsRuntime *runtime = context;
@@ -153,9 +148,8 @@ static int worker(void *context) {
   if(!runtime->head) runtime->tail = &runtime->head;
   const bool cooling_down = webcurl_now_ms() < runtime->next_request_ms;
   mtx_unlock(&runtime->mutex);
-  if(cooling_down) job->status = 503;
-  else load(runtime, job);
-  if(job->response && !cancelled(runtime)) send_job(job);
+  const unsigned status = cooling_down ? 503 : load(runtime, job);
+  if(job->response && !cancelled(runtime)) send_result(job->response, status, &job->data.body);
   mtx_lock(&runtime->mutex);
   if(job->id && !cancelled(runtime)) {
    job->next = runtime->completed;
@@ -215,7 +209,7 @@ static unsigned int submit(LyricsRuntime *runtime, strview encoded, ws_reply *re
  if(response && !reply_retain(response)) return 503;
  job->response = response;
  job->id = !response ? ++runtime->next_id : 0;
- *id = job->id;
+ if(id) *id = job->id;
  *runtime->tail = job;
  runtime->tail = &job->next;
  ++runtime->pending;
@@ -245,13 +239,6 @@ uint64_t lyrics_take(LyricsRuntime *runtime, lyrics_data *out) {
 void lyrics_load(LyricsRuntime *runtime, strview query, ws_reply *response) {
  char encoded[encoded_limit];
  size_t size;
- uint64_t id;
- const unsigned int status = route_track(query, "track", encoded, sizeof(encoded), &size) ? submit(runtime, (strview){encoded, size}, response, &id) : 400;
- switch(status) {
- case 200: break;
- case 204: send_json(response, 204, nullptr, 0); break;
- case 400: send_text(response, 400, "{\"error\":\"invalid encoded track\"}"); break;
- case 429: send_text(response, 429, "{\"error\":\"lyrics lookup busy\"}"); break;
- default: send_text(response, 503, "{\"error\":\"lyrics provider unavailable\"}"); break;
- }
+ const unsigned status = route_track(query, "track", encoded, sizeof(encoded), &size) ? submit(runtime, (strview){encoded, size}, response, nullptr) : 400;
+ if(status != 200) send_result(response, status, nullptr);
 }

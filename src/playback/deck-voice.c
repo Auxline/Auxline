@@ -4,7 +4,6 @@
 #include "deck-events.h"
 #include "deck-frames.h"
 #include "deck-timeline.h"
-#include <string.h>
 bool deck_drop_link(Deck *deck, uint64_t voice_gen) {
  mtx_lock(&deck->transport_mutex);
  if(deck->transport) {
@@ -84,17 +83,14 @@ void deck_new_link(Deck *deck, const plr *snapshot) {
   else deck->ws_fail_gen = snapshot->voice_gen;
   return;
  }
- deck->ws_fail_gen = 0;
- deck->link_gen = 0;
  voice_set_paused(transport, snapshot->paused);
- deck->has_last_voice = false;
  deck->voice_wait_start = deck_now_ms();
  deck_reset_frames(deck);
  deck_notify(deck);
 }
 bool deck_update_voice(Deck *deck) {
  if(!deck->transport || !deck->current_snapshot || !deck->current_snapshot->has_voice) return false;
- voice_status_snapshot snapshot = {.ping_ms = -1};
+ voice_status_snapshot snapshot;
  uint64_t revision = deck->has_last_voice ? deck->voice_revision : 0;
  if(!voice_snapshot(deck->transport, &snapshot, &revision)) return deck->has_last_voice && deck->last_voice_status.ready;
  if(!snapshot.generation) return false;

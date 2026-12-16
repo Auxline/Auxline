@@ -5,7 +5,7 @@
 #include "mp4-audio-index.h"
 #include "pcm-packet.h"
 #include "speaker-layout.h"
-enum { aac_max_unit = 65536, aac_max_adts = 262'144 };
+enum { aac_max_unit = 65536 };
 typedef struct adtshdr { unsigned profile, frequency, channels, header, length; } adtshdr;
 static inline bool adts_sync(const uint8_t *bytes) { return bytes[0] == 0xff && (bytes[1] & 0xf6U) == 0xf0; }
 static inline adtshdr adts_fields(const uint8_t *bytes) {
@@ -35,7 +35,6 @@ typedef struct aac_demuxer_state {
  speaker_layout layout;
  uint32_t channel_mask;
  uint64_t next_frame;
- uint64_t decode_pos;
  bool has_cache_start;
  uint64_t cache_start;
  float *cache;

@@ -5,31 +5,16 @@
 #include <stdlib.h>
 #include <string.h>
 static bool store_text_copy(strview source, strview *out) {
- *out = (strview){};
- if(!source.size) return true;
- char *data = malloc(source.size + 1U);
- if(!data) return false;
- *out = text_copyz(data, source);
+ char *data = source.size ? malloc(source.size + 1U) : nullptr;
+ if(source.size && !data) return false;
+ *out = data ? text_copyz(data, source) : (strview){};
  return true;
-}
-static void text_free_reg(strview *text) {
- free((void *)text->data);
- *text = (strview){};
 }
 bool store_set_text(strview *target, strview source) {
  strview copy;
  if(!store_text_copy(source, &copy)) return false;
- text_free_reg(target);
+ free((void *)target->data);
  *target = copy;
- return true;
-}
-bool store_track_ok(const trackref *track) {
- if(track->audio_track_count > 32 || (track->audio_track_count && !track->audio_tracks)) return false;
- const strview fields[] = {track->title, track->author, track->identifier, track->source_name, track->uri, track->artwork_url, track->isrc};
- for(size_t i = 0; i < _Countof(fields); ++i)
-  if(!text_fits(fields[i], encoded_limit)) return false;
- for(size_t i = 0; i < track->audio_track_count; ++i)
-  if(!text_fits(track->audio_tracks[i].id, 256) || !text_fits(track->audio_tracks[i].name, 128)) return false;
  return true;
 }
 static size_t text_bytes(strview text) { return text.size == 0 ? 0 : text.size + 1; }
@@ -67,10 +52,6 @@ bool store_track_copy(plr *player, const plrpatch *patch) {
  player->wanted_rendition = rendition;
  return true;
 }
-void store_voice_clear(voicestate *voice) {
- free(voice->storage);
- *voice = (voicestate){};
-}
 bool store_voice_copy(const voicestate *source, voicestate *out) {
  voicestate copy = *source;
  strview *fields[] = {&copy.token, &copy.session_id, &copy.endpoint, &copy.channel_id};
@@ -80,23 +61,26 @@ bool store_voice_copy(const voicestate *source, voicestate *out) {
  *out = copy;
  return true;
 }
-void store_clear_track(plr *player) {
+static void release_player_track(plr *player) {
  if(player->track_data && atomic_fetch_sub_explicit(&player->track_data->refs, 1, memory_order_acq_rel) == 1) free(player->track_data);
+ free((void *)player->user_data_json.data);
+}
+void store_clear_track(plr *player) {
+ release_player_track(player);
  player->track_data = nullptr;
  player->track = (trackref){};
  player->has_track = false;
- player->encoded_track = player->wanted_rendition = (strview){};
- text_free_reg(&player->user_data_json);
+ player->encoded_track = player->wanted_rendition = player->user_data_json = (strview){};
  player->position_ms = 0;
  player->source_range = (trackrange){};
  player->end_time_ms = 0;
 }
 void player_free(plr *player) {
  if(!player) return;
- text_free_reg(&player->guild_id);
- text_free_reg(&player->next_encoded);
- store_clear_track(player);
- store_voice_clear(&player->voice);
+ free((void *)player->guild_id.data);
+ free((void *)player->next_encoded.data);
+ release_player_track(player);
+ free(player->voice.storage);
  free(player);
 }
 [[nodiscard]] plr *store_clone_except(const plr *source, bool skip_track, bool skip_voice) {
@@ -105,9 +89,8 @@ void player_free(plr *player) {
  *player = *source;
  player->guild_id = player->user_data_json = player->next_encoded = (strview){};
  if(skip_track) {
-  player->track = (trackref){};
   player->track_data = nullptr;
-  player->encoded_track = player->wanted_rendition = (strview){};
+  store_clear_track(player);
  } else if(player->track_data) {
   atomic_fetch_add_explicit(&player->track_data->refs, 1, memory_order_relaxed);
  }

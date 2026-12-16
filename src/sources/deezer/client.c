@@ -15,23 +15,18 @@ typedef struct deezer_resource {
  strview identifier;
 } deezer_resource;
 static void strip_locale_prefix(strview *path) {
- if(path->size > 6 && ascii_alpha((unsigned char)path->data[0]) && ascii_alpha((unsigned char)path->data[1]) && path->data[2] == '-' && ascii_alpha((unsigned char)path->data[3]) &&
-    ascii_alpha((unsigned char)path->data[4]) && path->data[5] == '/') {
-  path->data += 6;
-  path->size -= 6;
-  return;
- }
- if(path->size > 3 && ascii_alpha((unsigned char)path->data[0]) && ascii_alpha((unsigned char)path->data[1]) && path->data[2] == '/') {
-  path->data += 3;
-  path->size -= 3;
- }
+ const char *text = path->data;
+ if(path->size <= 3 || !ascii_alpha((unsigned char)text[0]) || !ascii_alpha((unsigned char)text[1])) return;
+ const size_t length = text[2] == '/'                                                                                                                     ? 3
+                       : path->size > 6 && text[2] == '-' && ascii_alpha((unsigned char)text[3]) && ascii_alpha((unsigned char)text[4]) && text[5] == '/' ? 6
+                                                                                                                                                          : 0;
+ *path = (strview){text + length, path->size - length};
 }
 static bool deezer_url_path(strview identifier, strview *path) {
  static const char *const hosts[] = {"www.deezer.com", "deezer.com"};
- static const size_t host_lengths[] = {sizeof("www.deezer.com") - 1u, sizeof("deezer.com") - 1u};
  if(srcurl_check_ref(identifier.data, identifier.size) != source_url_ok) return false;
  for(size_t index = 0; index < _Countof(hosts); ++index) {
-  if(url_catalog_path(identifier.data, identifier.size, hosts[index], host_lengths[index], path)) return true;
+  if(url_catalog_path(identifier.data, identifier.size, hosts[index], strlen(hosts[index]), path)) return true;
  }
  return false;
 }
@@ -182,14 +177,10 @@ media_result deezer_client_load(strview identifier, cancel_check is_cancelled, v
  reply_free(body);
  if(status == result_ok) status = append_pages(is_cancelled, cancel_context, session_ptr, base_url, &result, error);
  free(result.artwork);
- if(status != result_ok) {
-  results_free(result.builder);
-  return status;
- }
+ if(status != result_ok) return results_finish(out, result.builder, status);
  const size_t count = results_count(result.builder);
  results_set_partial(result.builder, result.more || count < result.offset || result.total_tracks > count);
- *out = result.builder;
- return result_ok;
+ return results_finish(out, result.builder, result_ok);
 }
 media_result deezer_client_search(strview query, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
  char url[1024];

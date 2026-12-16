@@ -18,7 +18,7 @@ bool spotify_id_valid(strview identifier) {
   if(!ascii_alnum((unsigned char)identifier.data[index])) return false;
  return true;
 }
-static bool set_collection(results_builder *result, uint32_t kind, strview title, strview identifier, strview artwork, strview author) {
+static bool set_collection(results_builder *result, collection_kind kind, strview title, strview identifier, strview artwork, strview author) {
  char uri[96];
  const char *resource = kind == collection_album ? "album" : "playlist";
  const int length = snprintf(uri, sizeof(uri), "https://open.spotify.com/%s/%.*s", resource, (int)identifier.size, identifier.data);
@@ -26,13 +26,11 @@ static bool set_collection(results_builder *result, uint32_t kind, strview title
  collection_view collection = {
  .source_name = text_from("spotify"),
  .kind = kind,
- .flags = collection_has_kind | collection_has_id | collection_has_uri,
  .identifier = identifier,
  .uri = {uri, (size_t)length},
  .artwork_url = artwork,
  .author = author,
  };
- if(author.size) collection.flags |= collection_has_author;
  return results_set_collection(result, title, &collection);
 }
 static strview embed_artwork(yyjson_val *entity) {
@@ -115,10 +113,5 @@ media_result embed_results(strview response, strview identifier, const char *kin
   }
   results_set_partial(result, !album || results_count(result) < count);
  }
- if(!ok) {
-  results_free(result);
-  return error_oom(error);
- }
- *out = result;
- return result_ok;
+ return results_finish(out, result, ok ? result_ok : error_oom(error));
 }

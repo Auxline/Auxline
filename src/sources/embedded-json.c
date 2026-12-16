@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
 #include "embedded-json.h"
-#include "json-check.h"
 #include <string.h>
 static bool id_byte(unsigned char c) { return ascii_alnum(c) || c == '_' || c == '$' || c >= 128 || c == '\\'; }
 static bool script_skip(strview *s) {
@@ -71,17 +70,21 @@ static bool script_obj_size(strview input, size_t *length) {
  }
  return false;
 }
+static yyjson_doc *parse_object(const char *data, size_t length) {
+ yyjson_doc *doc = yyjson_read(data, length, 0);
+ if(doc) {
+  const yyjson_val *root = yyjson_doc_get_root(doc);
+  if(yyjson_is_obj(root)) return doc;
+  yyjson_doc_free(doc);
+ }
+ return nullptr;
+}
 yyjson_doc *read_object(strview input) {
  size_t length;
  if(!script_skip(&input) || !script_obj_size(input, &length)) return nullptr;
  for(size_t i = length; i < input.size; ++i)
   if(!script_space((unsigned char)input.data[i])) return nullptr;
- yyjson_doc *doc = yyjson_read(input.data, length, 0);
- if(doc && !json_unique(yyjson_doc_get_root(doc), 64)) {
-  yyjson_doc_free(doc);
-  return nullptr;
- }
- return doc;
+ return parse_object(input.data, length);
 }
 yyjson_doc *embedded(strview script, const char *marker) {
  strview v = script;
@@ -118,13 +121,5 @@ yyjson_doc *embedded(strview script, const char *marker) {
  strview tail = {v.data + n, v.size - n};
  if(!script_skip(&tail)) return nullptr;
  if(call ? (!tail.size || tail.data[0] != ')') : (tail.size && tail.data[0] != ';')) return nullptr;
- yyjson_doc *doc = yyjson_read(v.data, n, 0);
- if(!doc) return nullptr;
- const yyjson_val *root = yyjson_doc_get_root(doc);
- const bool strict = call || !strcmp(marker, "ytInitialPlayerResponse");
- if(!yyjson_is_obj(root) || (strict && !json_unique(root, 64))) {
-  yyjson_doc_free(doc);
-  return nullptr;
- }
- return doc;
+ return parse_object(v.data, n);
 }

@@ -41,7 +41,7 @@ int mp4_tables_parse(const uint8_t *bytes, size_t size, mp4_tables *tables) {
  return 0;
 }
 static int read_run(mp4_bytes table, uint64_t index, mp4_chunk_run *run) {
- if(index > (SIZE_MAX - 8) / 12) return 0;
+ static_assert(mp4_sample_cap < (SIZE_MAX - 8) / 12);
  const size_t offset = 8 + (size_t)index * 12;
  uint64_t description = 0;
  if(!mp4_uint(table, offset, 4, &run->first_chunk) || !mp4_uint(table, offset + 4, 4, &run->samples_per_chunk) || !mp4_uint(table, offset + 8, 4, &description) || description != 1)
@@ -50,6 +50,7 @@ static int read_run(mp4_bytes table, uint64_t index, mp4_chunk_run *run) {
 }
 mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *media, size_t regions, mp4_sample *samples, size_t sample_count, uint64_t *length) {
  uint64_t version = 0, fixed = 0;
+ if(sample_count > mp4_sample_cap) return invalid_media;
  if(!mp4_uint(tables->sample_sizes, 0, 1, &version) || version || !mp4_uint(tables->sample_sizes, 4, 4, &fixed) || fixed > 65536) return invalid_media;
  if(tables->sample_sizes.size != (fixed ? 12 : 12 + sample_count * 4)) return invalid_media;
  uint64_t run_count = 0;
@@ -62,8 +63,9 @@ mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *me
      (i == 0 ? run.first_chunk != 1 : run.first_chunk <= previous.first_chunk))
    return invalid_media;
   if(i) {
-   if(mapped > sample_count || run.first_chunk - previous.first_chunk > (sample_count - mapped) / previous.samples_per_chunk) return invalid_media;
-   mapped += (run.first_chunk - previous.first_chunk) * previous.samples_per_chunk;
+   const uint64_t chunks = run.first_chunk - previous.first_chunk;
+   if(chunks > (sample_count - mapped) / previous.samples_per_chunk) return invalid_media;
+   mapped += chunks * previous.samples_per_chunk;
   }
   previous = run;
  }
@@ -75,7 +77,7 @@ mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *me
  uint64_t chunk_count = 0;
  if(!table_count(offsets, offset_width, mp4_sample_cap, &chunk_count) || !chunk_count || previous.first_chunk > chunk_count) return invalid_media;
  const uint64_t last_chunk_count = chunk_count + 1 - previous.first_chunk;
- if(mapped > sample_count || last_chunk_count > (sample_count - mapped) / previous.samples_per_chunk) return invalid_media;
+ if(last_chunk_count > (sample_count - mapped) / previous.samples_per_chunk) return invalid_media;
  mapped += last_chunk_count * previous.samples_per_chunk;
  if(mapped != sample_count) return invalid_media;
  uint64_t timing_entries = 0;
@@ -87,9 +89,7 @@ mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *me
   uint64_t delta = 0;
   const size_t offset = 8 + (size_t)i * 8;
   if(!mp4_uint(tables->sample_timing, offset, 4, &count) || !mp4_uint(tables->sample_timing, offset + 4, 4, &delta)) return invalid_media;
-  if(!count || frames > sample_count || count > sample_count - frames || !delta || delta > 1024 || (delta != 1024 && (count != 1 || frames + count != sample_count)))
-   return no_source;
-  if(count > (UINT64_MAX - duration) / delta) return invalid_media;
+  if(!count || count > sample_count - frames || !delta || delta > 1024 || (delta != 1024 && (count != 1 || frames + count != sample_count))) return no_source;
   frames += count;
   duration += count * delta;
  }
@@ -107,8 +107,7 @@ mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *me
    uint64_t count = 0;
    uint64_t offset = 0;
    const size_t position = 8 + (size_t)i * 8;
-   if(!mp4_uint(tables->comp_offsets, position, 4, &count) || !mp4_uint(tables->comp_offsets, position + 4, 4, &offset) || !count || comp_samples > sample_count ||
-      count > sample_count - comp_samples)
+   if(!mp4_uint(tables->comp_offsets, position, 4, &count) || !mp4_uint(tables->comp_offsets, position + 4, 4, &offset) || !count || count > sample_count - comp_samples)
     return invalid_media;
    comp_samples += count;
    shifted |= offset != 0;
@@ -120,10 +119,9 @@ mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *me
   if(media[i].data > media[i].end) return invalid_media;
  }
  mp4_chunk_run current = {};
- mp4_chunk_run next = {};
+ mp4_chunk_run next = {.first_chunk = chunk_count + 1};
  if(!read_run(tables->sample_to_chunk, 0, &current)) return invalid_media;
  uint64_t run_index = 0;
- next = run_count > 1 ? (mp4_chunk_run){} : (mp4_chunk_run){chunk_count + 1, 0};
  if(run_count > 1 && !read_run(tables->sample_to_chunk, 1, &next)) return invalid_media;
  uint64_t sample_index = 0;
  uint64_t prior_end = 0;
@@ -134,10 +132,7 @@ mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *me
    ++run_index;
    if(run_index + 1 < run_count) {
     if(!read_run(tables->sample_to_chunk, run_index + 1, &next)) return invalid_media;
-   } else {
-    next.first_chunk = chunk_count + 1;
-    next.samples_per_chunk = 0;
-   }
+   } else next.first_chunk = chunk_count + 1;
   }
   uint64_t offset = 0;
   const size_t offset_pos = 8 + (size_t)(chunk - 1) * offset_width;
@@ -151,10 +146,8 @@ mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *me
    uint64_t size = fixed;
    if(!fixed && !mp4_uint(tables->sample_sizes, 12 + (size_t)sample_index * 4, 4, &size)) return invalid_media;
    if(!size || size > 65536 || offset > range.end || size > range.end - offset) return invalid_media;
-   samples[sample_index].offset = offset;
-   samples[sample_index].size = (uint32_t)size;
+   samples[sample_index++] = (mp4_sample){offset, (uint32_t)size};
    offset += size;
-   ++sample_index;
   }
   prior_end = offset;
  }

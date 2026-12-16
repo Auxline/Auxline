@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include <openssl/bytestring.h>
 #include <openssl/digest.h>
 #include <openssl/ec_key.h>

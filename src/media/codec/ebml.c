@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ebml.h"
-bool ebml_vint_decode(const uint8_t *bytes, size_t available, int id, ebml_vint *result, size_t *consumed) {
+bool ebml_vint_decode(const uint8_t *bytes, size_t available, int id, ebml_vint *result) {
  *result = (ebml_vint){};
- *consumed = 0;
  if(!available) return false;
  const unsigned width = ebml_vint_width(bytes[0], id);
  if(!width || available < width) return false;
@@ -17,7 +16,6 @@ bool ebml_vint_decode(const uint8_t *bytes, size_t available, int id, ebml_vint 
  result->value = value;
  result->width = width;
  result->unknown = !id && value == marker_value - 1;
- *consumed = width;
  return true;
 }
 bool ebml_element_decode(const uint8_t *bytes, size_t available, uint64_t absolute, uint64_t limit, ebml_element *result) {
@@ -25,10 +23,8 @@ bool ebml_element_decode(const uint8_t *bytes, size_t available, uint64_t absolu
  if(absolute > limit || available > limit - absolute) return false;
  ebml_vint id = {};
  ebml_vint size = {};
- size_t id_size = 0;
- size_t size_size = 0;
- if(!ebml_vint_decode(bytes, available, 1, &id, &id_size) || !ebml_vint_decode(bytes + id_size, available - id_size, 0, &size, &size_size)) return false;
- const size_t header_size = id_size + size_size;
+ if(!ebml_vint_decode(bytes, available, 1, &id) || !ebml_vint_decode(bytes + id.width, available - id.width, 0, &size)) return false;
+ const size_t header_size = id.width + size.width;
  const uint64_t data = absolute + header_size;
  if(!size.unknown && size.value > limit - data) return false;
  result->id = (uint32_t)id.value;

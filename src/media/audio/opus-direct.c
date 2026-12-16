@@ -36,11 +36,9 @@ media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handle
   if(media_status == media_eof) {
    p->eof = true;
    *handled = true;
-   if(p->duration_ms > 2000 && p->out_pos / (pcm_rate / 1000U) < (uint64_t)(p->duration_ms - 2000))
-    return error_set(error, op_failed, error_network, "media input ended before the declared duration");
-   return result_ok;
+   return premature_end(p, error);
   }
-  if(media_status != media_ok) return pipe_media_error(error, media_status, "media demuxing failed");
+  if(media_status != media_ok) return demux_error(error, media_status, "media demuxing failed", false);
   const int64_t start = packet.timestamp_samples;
   const int64_t target = (int64_t)p->target_sample;
   const int64_t sample = p->pass_started ? p->pass_next : start;

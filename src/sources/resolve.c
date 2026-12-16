@@ -89,9 +89,7 @@ media_result sources_resolve(const sources_entry *entry, strview id, bool search
  } else status = provider_load(&r, entry, id, search, error);
  fetch_close(&r.session);
  if(webcurl_now_ms() >= deadline && !cancel_wanted(cancel)) status = error_set(error, result_timeout, error_timeout, "resolution deadline expired");
- if(status == result_ok) *result = r.builder;
- else results_free(r.builder);
- return status;
+ return results_finish(result, r.builder, status);
 }
 media_result resolve_media(const sources_entry *entry, strview id, uint32_t attempt, strview rendition, cancel_token *cancel, int64_t deadline, media_sink sink, void *context,
                            media_error_view *error) {
@@ -144,6 +142,11 @@ const sources_entry sources_entries[sources_len] = {
 {{"audius", 6}, (const char *const[]){"audius.co", nullptr}, {"audius:", "ausearch:"}, true, nullptr, nullptr},
 {{"bandcamp", 8}, (const char *const[]){"bandcamp.com", nullptr}, {"bandcamp:", "bcsearch:"}, true, nullptr, nullptr},
 };
+size_t source_index(strview name) {
+ for(size_t i = 0; i < sources_len; ++i)
+  if(text_equal(sources_entries[i].name, name)) return i;
+ return sources_len;
+}
 bool source_domain(const sources_entry *source, strview host) {
  for(const char *const *domain = source->domains; *domain; ++domain)
   if(srcurl_matches_domain(host.data, host.size, *domain, strlen(*domain))) return true;

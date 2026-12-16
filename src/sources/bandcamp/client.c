@@ -210,9 +210,7 @@ media_result bc_load(strview id, bool search, cancel_check cancelled, void *cont
   status = builder ? result_ok : result_oom;
   if(builder && bc_search_parse(&item, doc)) status = bc_search_append(builder, &item);
   yyjson_doc_free(doc);
-  if(status == result_ok) *out = builder;
-  else results_free(builder);
-  return status;
+  return results_finish(out, builder, status);
  }
  status = search ? bc_search_page(id, cancelled, context, &doc, error) : bc_page(id, cancelled, context, &doc, &canonical, &album, &band, error);
  if(status != result_ok) return status;
@@ -234,9 +232,7 @@ media_result bc_load(strview id, bool search, cancel_check cancelled, void *cont
   if(album && yyjson_arr_size(yyjson_obj_get(root, "trackinfo")) > results_count(builder)) results_set_partial(builder, true);
  }
  yyjson_doc_free(doc);
- if(status == result_ok) *out = builder;
- else results_free(builder);
- return status;
+ return results_finish(out, builder, status);
 }
 media_result bc_media(strview id, cancel_check cancelled, void *context, media_sink sink, void *sink_context, media_error_view *error) {
  yyjson_doc *doc = nullptr;
@@ -245,7 +241,7 @@ media_result bc_media(strview id, cancel_check cancelled, void *context, media_s
  media_result status = bc_details(band, track, nullptr, cancelled, context, &doc, error);
  if(status != result_ok) return status;
  const strview url = bc_details_stream(bc_details_track(yyjson_doc_get_root(doc), band, track));
- status = publish_mp3(text_from("bandcamp"), url, sink, sink_context, error);
+ status = publish_mp3(url, sink, sink_context, error);
  yyjson_doc_free(doc);
  return status;
 }

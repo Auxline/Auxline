@@ -19,6 +19,11 @@ static inline bool mono_ms(uint64_t *out) {
  if(ckd_add(out, ms, (uint64_t)ts.tv_nsec / 1'000'000U)) *out = UINT64_MAX;
  return true;
 }
+static inline void timespec_add_ms(struct timespec *time, uint64_t ms) {
+ const long ns = time->tv_nsec + (long)(ms % 1000U) * 1'000'000L;
+ time->tv_sec += (time_t)(ms / 1000U) + ns / 1'000'000'000L;
+ time->tv_nsec = ns % 1'000'000'000L;
+}
 static inline int64_t wall_ms(void) {
  struct timespec now;
  if(timespec_get(&now, TIME_UTC) != TIME_UTC || now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1'000'000'000) return 0;

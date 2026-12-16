@@ -2,20 +2,22 @@
 #include "cue-index.h"
 #include "grow.h"
 #include <stdlib.h>
-static bool reserve_entries(cue_index *index, size_t needed) {
- if(needed <= index->capacity) return true;
- observed_cue *entries = grow_array(index->entries, &index->capacity, needed, 8, webm_max_cues, sizeof(*entries));
- if(!entries) return false;
- index->entries = entries;
- return true;
+mediastatus cue_append(observed_cue **entries, size_t *count, size_t *capacity, size_t initial, observed_cue cue) {
+ if(*count == *capacity) {
+  observed_cue *grown = grow_array(*entries, capacity, *count + 1, initial, webm_max_cues, sizeof(*grown));
+  if(!grown) return media_oom;
+  *entries = grown;
+ }
+ (*entries)[(*count)++] = cue;
+ return media_ok;
 }
-static size_t lower_time(const cue_index *index, uint64_t time_ns) {
+size_t cue_bound(const observed_cue *entries, size_t count, uint64_t time_ns, bool upper) {
  size_t first = 0;
- size_t count = index->size;
  while(count) {
   const size_t step = count / 2;
   const size_t middle = first + step;
-  if(index->entries[middle].time_ns < time_ns) {
+  const uint64_t time = entries[middle].time_ns;
+  if(time < time_ns || (upper && time == time_ns)) {
    first = middle + 1;
    count -= step + 1;
   } else {
@@ -32,13 +34,11 @@ mediastatus cue_insert(cue_index *index, uint64_t time_ns, uint64_t position) {
   index->last = cue;
   index->has_last = true;
   if(duplicate || index->size >= webm_max_cues) return media_ok;
-  if(!reserve_entries(index, index->size + 1)) return media_oom;
-  index->entries[index->size++] = cue;
-  return media_ok;
+  return cue_append(&index->entries, &index->size, &index->capacity, 8, cue);
  }
  if(position == index->last.position) return time_ns == index->last.time_ns ? media_ok : invalid_media;
  if(time_ns > index->last.time_ns) return invalid_media;
- const size_t offset = lower_time(index, time_ns);
+ const size_t offset = cue_bound(index->entries, index->size, time_ns, false);
  if(offset < index->size && index->entries[offset].time_ns == time_ns && position < index->entries[offset].position) {
   if(offset && position <= index->entries[offset - 1].position) return invalid_media;
   if(offset + 1 < index->size && position >= index->entries[offset + 1].position) return invalid_media;
@@ -47,11 +47,7 @@ mediastatus cue_insert(cue_index *index, uint64_t time_ns, uint64_t position) {
  return media_ok;
 }
 bool cue_anchor(const cue_index *index, uint64_t time_ns, observed_cue *cue) {
- cue->time_ns = 0;
- cue->position = 0;
- size_t first = lower_time(index, time_ns);
- if(first < index->size && index->entries[first].time_ns == time_ns) ++first;
- if(!first) return false;
- *cue = index->entries[first - 1];
- return true;
+ const size_t first = cue_bound(index->entries, index->size, time_ns, true);
+ *cue = first ? index->entries[first - 1] : (observed_cue){};
+ return first != 0;
 }
