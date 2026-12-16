@@ -60,7 +60,7 @@ static bool route_base(strview raw, sources_route *out) {
  if(text_take(&raw, "ytsearch:") || (out->music = text_take(&raw, "ytmsearch:"))) {
   out->type = load_search;
   out->query = raw;
-  out->valid = raw.size > 0 && raw.size <= 512;
+  out->valid = raw.size > 0;
   return true;
  }
  if(yt_video_id_ok(raw)) {
@@ -86,7 +86,7 @@ static bool route_base(strview raw, sources_route *out) {
   if(!split_parameter(params, "search_query", &query) || !split_parameter(params, "q", &alternate) || (query.data && alternate.data)) return true;
   out->query = query.data ? query : alternate;
   out->encoded_query = true;
-  out->valid = out->query.size > 0 && out->query.size <= 1536;
+  out->valid = out->query.size > 0;
   return true;
  }
  strview start = {}, time = {}, video = {};
