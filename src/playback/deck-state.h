@@ -17,7 +17,6 @@ struct Deck {
  mtx_t transport_mutex;
  mtx_t event_mutex;
  cnd_t event_space_condition;
- bool slot_counted;
  atomic_bool stop_requested;
  atomic_bool finished;
  atomic_bool ready_pending;

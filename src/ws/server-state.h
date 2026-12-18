@@ -26,7 +26,6 @@ struct ws_server {
  struct ws_command *command_head;
  struct ws_command *command_tail;
  size_t command_count;
- size_t command_bytes;
  struct ws_conn *websocket_buckets[257];
  struct ws_conn *connections;
  size_t connection_count;

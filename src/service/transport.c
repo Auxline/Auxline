@@ -25,7 +25,7 @@ struct ServiceAdapter {
  CatalogRuntime *catalog;
  LyricsRuntime *lyrics;
  migration *migration;
- ServiceConn connections[max_players];
+ ServiceConn connections[registry_cap];
 };
 static strview request_header(const ws_req *request, const char *name) {
  size_t value_length = 0;

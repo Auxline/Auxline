@@ -122,22 +122,10 @@ void ws_ws_read(ws_conn *connection) {
  }
  ws_mark_ready(connection);
 }
-static void ws_release_send_bytes(ws_conn *connection, size_t bytes) {
- ws_lock(connection->server);
- connection->send_bytes = connection->send_bytes >= bytes ? connection->send_bytes - bytes : 0;
- ws_unlock(connection->server);
-}
 static void ws_drop_sendq(ws_conn *connection) {
- ws_message *message = connection->send_head;
- size_t discarded_bytes = 0;
- for(ws_message *item = message; item != nullptr; item = item->next) {
-  size_t total;
-  discarded_bytes = ckd_add(&total, discarded_bytes, item->accounted_bytes) ? SIZE_MAX : total;
- }
+ msg_list_free(connection->send_head);
  connection->send_head = nullptr;
  connection->send_tail = nullptr;
- msg_list_free(message);
- if(discarded_bytes) ws_release_send_bytes(connection, discarded_bytes);
 }
 void ws_ws_pump(ws_conn *connection) {
  struct ws_server *server = connection->server;
@@ -146,7 +134,6 @@ void ws_ws_pump(ws_conn *connection) {
   webcurl_result result;
   while(connection->send_head && !connection->close_enqueued) {
    ws_message *message = connection->send_head;
-   const size_t accounted = message->accounted_bytes;
    result = ws_conn_send(connection->ws, (uint8_t)message->opcode, ws_bytes(message->data, message->length));
    if(result == wc_want_write) break;
    if(result != wc_ok) {
@@ -156,7 +143,6 @@ void ws_ws_pump(ws_conn *connection) {
    connection->send_head = message->next;
    if(!connection->send_head) connection->send_tail = nullptr;
    free(message);
-   ws_release_send_bytes(connection, accounted);
   }
   ws_lock(server);
   const bool close_requested = connection->close_requested;
@@ -204,10 +190,8 @@ ws_conn *ws_ws_take(struct ws_server *server, uint64_t id) {
  return connection;
 }
 void ws_process_send(struct ws_server *server, uint64_t id, ws_message *message) {
- const size_t accounted = message->accounted_bytes;
  ws_conn *connection = ws_ws_take(server, id);
  if(!connection || connection->close_enqueued || connection->peer_closed) {
-  if(connection) ws_release_send_bytes(connection, accounted);
   free(message);
   return;
  }

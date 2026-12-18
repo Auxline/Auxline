@@ -3,7 +3,7 @@
 #include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
-ws_payload *ws_payload_create(unsigned int status, const char *content_type, const void *body, size_t body_length, bool close_connection, size_t *allocated) {
+ws_payload *ws_payload_create(unsigned int status, const char *content_type, const void *body, size_t body_length, bool close_connection) {
  const size_t mime_len = strlen(content_type);
  size_t size = sizeof(ws_payload);
  if(ckd_add(&size, size, mime_len) || ckd_add(&size, size, body_length)) return nullptr;
@@ -16,6 +16,5 @@ ws_payload *ws_payload_create(unsigned int status, const char *content_type, con
  uint8_t *cursor = payload->storage + mime_len;
  if(body_length) memcpy(cursor, body, body_length);
  payload->body = (webcurl_bytes){body_length == 0 ? nullptr : cursor, body_length};
- if(allocated) *allocated = size;
  return payload;
 }

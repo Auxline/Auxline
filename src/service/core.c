@@ -143,11 +143,11 @@ static bool reply_health(Service *service, route_reply *response, strview path) 
  snprintf(buffer, sizeof(buffer),
           "{\"status\":\"ok\",\"sessions\":%zu,\"players\":%zu,\"playingPlayers\":%zu,"
           "\"voiceEnabled\":true,\"opusBitrate\":%u,"
-          "\"playbackWorkers\":{\"active\":%zu,\"retiring\":%zu,\"capacity\":%zu},"
+          "\"playbackWorkers\":{\"active\":%zu,\"retiring\":%zu},"
           "\"sourceResolver\":{\"workers\":%zu,\"active\":%zu,\"queued\":%zu,\"queueCapacity\":%zu,"
           "\"accepted\":%" PRIu64 ",\"rejected\":%" PRIu64 ",\"processed\":%" PRIu64 ",\"cancelledBeforeStart\":%" PRIu64 ",\"pendingDispatch\":%zu}}",
-          registry_size(service->registry), players, playing, service->config->opus_bitrate, decks_active, decks_retiring, max_players, snapshot.workers, snapshot.active,
-          snapshot.queued, snapshot.queue_capacity, snapshot.accepted, snapshot.rejected, snapshot.processed, snapshot.cancelled_early, snapshot.pending_dispatch);
+          registry_size(service->registry), players, playing, service->config->opus_bitrate, decks_active, decks_retiring, snapshot.workers, snapshot.active, snapshot.queued,
+          snapshot.queue_capacity, snapshot.accepted, snapshot.rejected, snapshot.processed, snapshot.cancelled_early, snapshot.pending_dispatch);
  if(length <= 0 || (size_t)length >= sizeof(buffer)) return false;
  return reply_literal(response, "application/json", buffer, (size_t)length);
 }
@@ -289,7 +289,6 @@ static bool on_player_patch(Service *service, const routerequest *request, route
  if(no_replace && track_request && current && current->has_track) keep_track(owned_patch);
  if(id_requested(owned_patch)) return response_error(response, 501, "identifier track resolution is not implemented", request->path);
  if(!check_position(patch, current)) return response_error(response, 400, "position is outside the seekable track range", request->path);
- if(!registry_can_accept(service->registry, session_id, guild_id, now_ms)) return response_error(response, 503, "player capacity is unavailable", request->path);
  const deckstatus deck_check = check_update(service, session_id, guild_id, patch, now_ms);
  if(deck_check != deck_ok) {
   if(deck_check == deck_full || deck_check == deck_stopping) return response_error(response, 503, "playback worker capacity is unavailable", request->path);

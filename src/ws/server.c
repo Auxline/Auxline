@@ -13,7 +13,6 @@ typedef enum cmd_kind { cmd_task = 0, cmd_http_reply, cmd_ws_send, cmd_ws_close 
 typedef struct ws_command {
  struct ws_command *next;
  cmd_kind kind;
- size_t accounted_bytes;
  union {
   struct {
    ws_task_fn callback;
@@ -53,16 +52,13 @@ void ws_server_signal(struct ws_server *server) {
  signal_locked(server);
  ws_unlock(server);
 }
-static ws_result queue_locked(ws_server *server, ws_command *command, size_t allocated) {
- command->accounted_bytes = allocated;
+static ws_result queue_locked(ws_server *server, ws_command *command) {
  if(server->stopping || !server->loop) return ws_closed;
- if(server->command_count >= 1024 || server->command_bytes > (4U << 20) || command->accounted_bytes > (4U << 20) - server->command_bytes) return ws_queue_full;
  command->next = nullptr;
  if(!server->command_tail) server->command_head = command;
  else server->command_tail->next = command;
  server->command_tail = command;
  server->command_count++;
- server->command_bytes += command->accounted_bytes;
  signal_locked(server);
  return ws_ok;
 }
@@ -228,7 +224,6 @@ static void ws_run_commands(struct ws_server *server) {
    if(!server->command_head) server->command_tail = nullptr;
    command->next = nullptr;
    server->command_count--;
-   server->command_bytes = server->command_bytes >= command->accounted_bytes ? server->command_bytes - command->accounted_bytes : 0;
   }
   const bool stopping = server->stopping;
   ws_unlock(server);
@@ -320,7 +315,6 @@ static void ws_drop_commands(struct ws_server *server) {
  server->command_head = nullptr;
  server->command_tail = nullptr;
  server->command_count = 0;
- server->command_bytes = 0;
  ws_unlock(server);
  while(commands) {
   ws_command *next = commands->next;
@@ -438,30 +432,27 @@ ws_result ws_server_post(ws_server *server, ws_task_fn callback, void *user_data
  if(!command) return ws_oom;
  *command = (ws_command){.kind = cmd_task, .data.task = {.callback = callback, .user_data = user_data, .destroy = destroy}};
  ws_lock(server);
- const ws_result result = queue_locked(server, command, sizeof(*command));
+ const ws_result result = queue_locked(server, command);
  ws_unlock(server);
  if(result != ws_ok) free(command);
  return result;
 }
 ws_result reply_send(ws_reply *response, unsigned int status, const char *content_type, const void *body, size_t body_length) {
  struct ws_server *server = response->server;
- size_t allocated = 0;
  ws_result result;
- if(body_length > 1024U * 1024U) return ws_too_large;
- ws_payload *payload = ws_payload_create(status, content_type, body, body_length, false, &allocated);
+ ws_payload *payload = ws_payload_create(status, content_type, body, body_length, false);
  ws_command *command = calloc(1, sizeof(*command));
  if(!payload || !command) {
   free(payload);
   free(command);
   return ws_oom;
  }
- const size_t command_bytes = sizeof(*command) + allocated;
  *command = (ws_command){.kind = cmd_http_reply, .data.http_reply = {.response = response, .payload = payload}};
  ws_lock(server);
  if(response->state != ws_reply_open) result = response->state == ws_reply_aborted ? ws_closed : ws_responded;
  else if(server->stopping || !server->loop) result = ws_closed;
  else if(response->references == UINT_MAX) result = ws_queue_full;
- else if((result = queue_locked(server, command, command_bytes)) == ws_ok) {
+ else if((result = queue_locked(server, command)) == ws_ok) {
   response->references++;
   response->state = ws_reply_queued;
  }
@@ -483,7 +474,6 @@ ws_result ws_ws_send(ws_server *server, uint64_t connection_id, const void *payl
  ws_result result;
  if(payload_length > ws_message_max) return ws_too_large;
  const size_t message_bytes = sizeof(*message) + payload_length;
- const size_t command_bytes = sizeof(*command) + message_bytes;
  if(opcode == ws_text && !utf8_valid(payload, payload_length)) return ws_bad_arg;
  command = calloc(1, sizeof(*command));
  message = malloc(message_bytes);
@@ -492,14 +482,13 @@ ws_result ws_ws_send(ws_server *server, uint64_t connection_id, const void *payl
   free(message);
   return ws_oom;
  }
- *message = (ws_message){.length = payload_length, .accounted_bytes = message_bytes, .opcode = opcode};
+ *message = (ws_message){.length = payload_length, .opcode = opcode};
  if(payload_length) memcpy(message->data, payload, payload_length);
  *command = (ws_command){.kind = cmd_ws_send, .data.ws_send = {.connection_id = connection_id, .message = message}};
  ws_lock(server);
  ws_conn *connection = open_ws_locked(server, connection_id);
  if(!connection) result = ws_closed;
- else if(connection->send_bytes > (1U << 20) || message_bytes > (1U << 20) - connection->send_bytes) result = ws_queue_full;
- else if((result = queue_locked(server, command, command_bytes)) == ws_ok) connection->send_bytes += message_bytes;
+ else result = queue_locked(server, command);
  ws_unlock(server);
  if(result != ws_ok) cmd_free(command);
  return result;
@@ -512,7 +501,7 @@ ws_result ws_ws_close(ws_server *server, uint64_t connection_id, uint16_t close_
  *command = (ws_command){.kind = cmd_ws_close, .data.ws_close = {.connection_id = connection_id, .close_code = close_code, .reason_length = reason_length}};
  if(reason_length) memcpy(command->reason, reason, reason_length);
  ws_lock(server);
- const ws_result result = open_ws_locked(server, connection_id) ? queue_locked(server, command, bytes) : ws_closed;
+ const ws_result result = open_ws_locked(server, connection_id) ? queue_locked(server, command) : ws_closed;
  ws_unlock(server);
  if(result != ws_ok) free(command);
  return result;

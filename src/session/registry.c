@@ -33,7 +33,7 @@ static size_t find_player_slot(const sess *session, strview guild_id) {
 }
 static bool reserve_slots(sess *session, size_t required) {
  if(required <= session->player_capacity) return true;
- plr **players = grow_array(session->players, &session->player_capacity, required, 4, session_players, sizeof(*players));
+ plr **players = grow_array(session->players, &session->player_capacity, required, 4, SIZE_MAX, sizeof(*players));
  if(!players) return false;
  session->players = players;
  return true;
@@ -170,10 +170,6 @@ registry_rc registry_peek_all(Registry *registry, strview session_id, uint64_t n
  *count = session->player_count;
  return registry_ok;
 }
-bool registry_can_accept(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms) {
- sess *session = find_session(registry, session_id, now_ms);
- return session != nullptr && (find_player(session, guild_id) || (registry->player_count < max_players && session->player_count < session_players));
-}
 static uint64_t advance_gen(uint64_t generation) { return generation == UINT64_MAX ? 1 : generation + 1; }
 static bool apply_patch(plr *player, const plrpatch *patch, uint64_t *next_track, uint64_t *next_source, uint64_t *next_voice) {
  bool track_started = player->started_gen != 0 && player->started_gen == player->track_gen;
@@ -233,7 +229,6 @@ registry_rc registry_set_player(Registry *registry, strview session_id, strview 
  if(!session) return reg_not_found;
  size_t slot = find_player_slot(session, guild_id);
  bool create = slot == session->player_count || !text_equal(session->players[slot]->guild_id, guild_id);
- if(create && (registry->player_count >= max_players || session->player_count >= session_players)) return reg_rejected;
  plr *previous = create ? nullptr : session->players[slot];
  if(previous && !patch->set_track && patch->set_position && previous->source_range.present &&
     (previous->source_range.end_ms <= previous->source_range.start_ms || patch->position_ms < previous->source_range.start_ms ||

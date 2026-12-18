@@ -6,8 +6,6 @@
 #include <stddef.h>
 #include <stdint.h>
 static constexpr size_t registry_cap = 4096;
-static constexpr size_t max_players = 4096;
-static constexpr size_t session_players = 256;
 static inline int64_t clamp_ms(int64_t value, int64_t minimum, int64_t maximum) { return value < minimum ? minimum : value > maximum ? maximum : value; }
 typedef struct Registry Registry;
 typedef enum registry_rc { registry_ok = 0, reg_not_found, reg_rejected, registry_nomem } registry_rc;
@@ -144,7 +142,6 @@ void registry_counts(Registry *registry, size_t *players, size_t *playing);
 registry_rc registry_peek_all(Registry *registry, strview session_id, uint64_t now_ms, plr *const **out, size_t *count);
 void player_free(plr *player);
 void end_snapshot_free(track_end *snapshot);
-bool registry_can_accept(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms);
 registry_rc registry_set_player(Registry *registry, strview session_id, strview guild_id, const plrpatch *patch, uint64_t now_ms, plr **out);
 void registry_set_voice(Registry *registry, strview session_id, strview guild_id, uint64_t generation, const voicestatus *status, uint64_t now_ms);
 void registry_set_position(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, int64_t position_ms, uint64_t now_ms);

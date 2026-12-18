@@ -146,7 +146,7 @@ bool reply_player(const plr *player, int64_t time_ms, jsonreply *out) {
 }
 bool reply_players(plr *const *players, size_t count, int64_t time_ms, jsonreply *out) {
  jsonreply b = {};
- bool ok = count <= session_players && (players || !count) && byte(&b, '[');
+ bool ok = (players || !count) && byte(&b, '[');
  for(size_t i = 0; ok && i < count; ++i) ok = (!i || byte(&b, ',')) && append_player(&b, players[i], time_ms);
  ok = ok && byte(&b, ']');
  return finish(out, &b, ok);

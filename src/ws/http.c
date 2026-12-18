@@ -30,7 +30,7 @@ static bool ws_respond(ws_conn *connection, ws_payload *payload) {
  return true;
 }
 static void send_local(ws_conn *connection, unsigned int status, const char *content_type, const char *body) {
- ws_payload *payload = ws_payload_create(status, content_type, body, strlen(body), true, nullptr);
+ ws_payload *payload = ws_payload_create(status, content_type, body, strlen(body), true);
  if(!payload || !ws_respond(connection, payload)) ws_conn_free(connection);
 }
 void ws_http_write(ws_conn *connection) {

@@ -52,7 +52,7 @@ static bool resize_decks(Service *service, size_t capacity) {
  return true;
 }
 static bool deck_reserve(Service *service) {
- return service->deck_count < service->deck_capacity || resize_decks(service, grow_count(service->deck_capacity, service->deck_count + 1U, 4, max_players));
+ return service->deck_count < service->deck_capacity || resize_decks(service, grow_count(service->deck_capacity, service->deck_count + 1U, 4, SIZE_MAX));
 }
 static void deck_shrink(Service *service) {
  size_t capacity = service->deck_capacity;
@@ -121,7 +121,6 @@ deckstatus check_update(Service *service, strview session_id, strview guild_id, 
  }
  const bool will_have_voice = patch->set_voice ? patch->voice != nullptr : current != nullptr && current->has_voice;
  if(!will_have_track && !will_have_voice) return deck_ok;
- if(service->deck_count >= max_players) return deck_full;
  return deck_reserve(service) ? deck_ok : deck_nomem;
 }
 void history_remove(struct ServiceDeck *entry, uint64_t generation) {
@@ -169,7 +168,6 @@ deckstatus deck_apply_snap(Service *service, strview session_id, plr *snapshot, 
  }
  if((added || !entry->deck) && !snapshot->has_track && !snapshot->has_voice) return deck_ok;
  if(added) {
-  if(service->deck_count == max_players) return deck_full;
   if(!deck_reserve(service)) return deck_nomem;
   entry = &service->decks[service->deck_count++];
   *entry = (struct ServiceDeck){.guild_id_size = snapshot->guild_id.size, .session_hash = text_hash(session_id)};

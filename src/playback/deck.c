@@ -20,20 +20,7 @@
 static_assert(pcm_rate == 48000 && framesamples == 960, "playback requires 48 kHz, 20 ms opus frames");
 static_assert(pcm_channels == 2, "playback requires stereo opus frames");
 static_assert(frame_ms == 20, "playback requires 20 ms opus frames");
-static atomic_uint deck_retained;
 static bool deck_step(Deck *deck);
-static bool reserve_held_slot(void) {
- unsigned int current = atomic_load_explicit(&deck_retained, memory_order_relaxed);
- for(;;) {
-  if(current >= max_players) return false;
-  if(atomic_compare_exchange_weak_explicit(&deck_retained, &current, current + 1U, memory_order_acq_rel, memory_order_relaxed)) return true;
- }
-}
-static void free_held_slot(Deck *deck) {
- if(!deck->slot_counted) return;
- deck->slot_counted = false;
- atomic_fetch_sub_explicit(&deck_retained, 1, memory_order_release);
-}
 void deck_dog_publish(Deck *deck, bool force, bool resume) {
  const plr *snapshot = deck->current_snapshot;
  const bool active = snapshot != nullptr && snapshot->has_track && snapshot->has_voice && !snapshot->paused && !deck->track_completed && !deck->pipeline_eof &&
@@ -245,7 +232,6 @@ static void deck_destroy(Deck *deck) {
  mtx_destroy(&deck->event_mutex);
  mtx_destroy(&deck->transport_mutex);
  mtx_destroy(&deck->state_mutex);
- free_held_slot(deck);
  free(deck);
 }
 deckstatus deck_create(const deckcfg *config, plr *initial_snapshot, Deck **out) {
@@ -292,11 +278,6 @@ deckstatus deck_create(const deckcfg *config, plr *initial_snapshot, Deck **out)
  atomic_init(&deck->event_track, false);
  atomic_init(&deck->active_voice_gen, 0);
  deck_watchdog_init(&deck->watchdog);
- if(!reserve_held_slot()) {
-  deck_destroy(deck);
-  return deck_full;
- }
- deck->slot_counted = true;
  mtx_lock(&deck_work_mutex);
  deck_queue_locked(deck);
  mtx_unlock(&deck_work_mutex);
