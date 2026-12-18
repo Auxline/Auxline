@@ -84,6 +84,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
  case track_replaced: history_remove(entry, event->track_gen); return true;
  case track_start:
   if(!history) return true;
+  const int64_t start_pos = history->snapshot.position_ms;
   registry_started(service->registry, session_id, guild_id, history->snapshot.encoded_track, event->track_gen, event->source_range, now_ms);
   history->snapshot.position_ms = event->position_ms;
   entry->sent_at_ms = event->sent_at_ms;
@@ -94,7 +95,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   }
   const bool slow = event->start_ms >= 2000;
   deck_log_track(slow ? log_warn : log_info, slow ? "slow start" : "started", guild_id, history->snapshot.encoded_track, (strview){}, slow ? (int64_t)event->start_ms : 0);
-  if(deliver_events && track_start_event(guild_id, history->snapshot.track_gen, history->snapshot.encoded_track, event->position_ms, history->snapshot.user_data_json, &response))
+  if(deliver_events && track_start_event(guild_id, history->snapshot.track_gen, history->snapshot.encoded_track, start_pos, history->snapshot.user_data_json, &response))
    deck_send_reply(service, session_id, &response);
   return true;
  case trackend:
