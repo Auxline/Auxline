@@ -17,7 +17,6 @@
 #include "../media/fetch/results.h"
 #include "webcurl.h"
 #include "sources.h"
-#include <stdlib.h>
 #include <string.h>
 bool sources_cancelled(void *opaque) {
  sources_host *r = opaque;
@@ -37,7 +36,6 @@ media_result sources_get(sources_host *r, const sources_http *input, strview *bo
                                 .header_count = input->header_count,
                                 .response_limit = 4U * 1024U * 1024U,
                                 .timeout_ms = remaining < 9000 ? (uint32_t)remaining : 9000,
-                                .connect_timeout_ms = 5000,
                                 .method = input->body.size ? fetch_post : fetch_get,
                                 .is_cancelled = sources_cancelled,
                                 .cancel_context = r,

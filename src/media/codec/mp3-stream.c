@@ -127,7 +127,7 @@ static mediastatus mp3_stream_open(const ioref *io, int64_t, void *opaque, media
  pcm_info_set(info, state->channels, 0);
  return media_ok;
 }
-static mediastatus mp3_stream_seek(void *opaque, uint64_t) { return !opaque ? invalid_argument : no_source; }
+static mediastatus mp3_stream_seek(void *, uint64_t) { return no_source; }
 static mediastatus mp3_stream_next(void *opaque, packet_view *packet) {
  mp3_stream_state *state = opaque;
  for(;;) {

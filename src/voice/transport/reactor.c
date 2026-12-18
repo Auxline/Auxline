@@ -27,6 +27,10 @@ static void reactor_close(VoiceTransport *transport) {
  transport->reactor_poll_fd = -1;
  voice_poll_close(transport);
 }
+static void reactor_abort(VoiceTransport *transport) {
+ transport->last_failure = retry_service_error;
+ reactor_close(transport);
+}
 typedef struct {
  VoiceTransport *transport;
  int64_t due_ns;
@@ -50,8 +54,7 @@ static int reactor_main(void *) {
    if(count == capacity) {
     reactorslot *slots = grow_array(active, &capacity, count + 1U, 16, SIZE_MAX, sizeof(*active));
     if(!slots) {
-     transport->last_failure = retry_service_error;
-     reactor_close(transport);
+     reactor_abort(transport);
      continue;
     }
     active = slots;
@@ -99,16 +102,11 @@ static int reactor_main(void *) {
    reactor_pending = nullptr;
    close(reactor_wake);
    mtx_unlock(&reactor_mutex);
-   while(count) {
-    VoiceTransport *transport = active[--count].transport;
-    transport->last_failure = retry_service_error;
-    reactor_close(transport);
-   }
+   while(count) reactor_abort(active[--count].transport);
    while(pending) {
     VoiceTransport *transport = pending;
     pending = transport->reactor_next;
-    transport->last_failure = retry_service_error;
-    reactor_close(transport);
+    reactor_abort(transport);
    }
    free(active);
    close(reactor_epoll);

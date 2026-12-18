@@ -21,13 +21,8 @@ mediastatus mp3_probe(const ioref *io, bool *matches, bool stream) {
  uint64_t remaining = UINT64_MAX;
  if(!stream) {
   uint64_t position = 0, size = 0;
-  bool known = false;
-  iorc status = io_view_tell(io, &position);
-  if(status != io_ok) return io_media_status(status);
-  status = io_view_size(io, &size, &known);
-  if(status != io_ok) return io_media_status(status);
-  if(!known) return no_source;
-  if(position > size) return invalid_media;
+  const mediastatus span = io_known_span(io, &position, &size, false);
+  if(span != media_ok) return span;
   remaining = size - position;
  }
  if(remaining < 4) return media_ok;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "rtp-cipher.h"
 #include "byte-order.h"
-voice_cipher pick_cipher(bool aes_advertised, bool xchacha_offered, bool aes_available) {
- if(aes_advertised && aes_available) return aes256gcm;
+voice_cipher pick_cipher(bool aes_advertised, bool xchacha_offered) {
+ if(aes_advertised) return aes256gcm;
  if(xchacha_offered) return xchacha20poly1305;
  return voice_cipher_none;
 }

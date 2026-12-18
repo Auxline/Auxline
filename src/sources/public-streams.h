@@ -5,7 +5,6 @@
 #include "fetch.h"
 #include "internal/error.h"
 #include "json.h"
-#include <string.h>
 #include <yyjson.h>
 media_result public_json(strview url, strview host, strview payload, cancel_check cancelled, void *context, fetch_session *session, yyjson_doc **doc, media_error_view *error);
 media_result public_add_valid(results_builder *builder, strview source, strview id, strview uri, strview title, strview author, int64_t duration, strview artwork, strview isrc);

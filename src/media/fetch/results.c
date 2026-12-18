@@ -4,7 +4,6 @@
 #include <stdckdint.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 typedef struct result_block {
  struct result_block *next;
  size_t capacity;

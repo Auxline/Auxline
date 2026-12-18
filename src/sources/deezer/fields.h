@@ -2,7 +2,6 @@
 #pragma once
 #include "ascii.h"
 #include "../json.h"
-#include <string.h>
 strview deezer_artwork(yyjson_val *metadata, bool album);
 bool deezer_kind_matches(yyjson_val *metadata, strview expected);
 bool deezer_valid_id(strview id);

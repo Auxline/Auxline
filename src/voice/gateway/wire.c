@@ -3,7 +3,6 @@
 #include "wire.h"
 #include "crypto.h"
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 bool gateway_read_key(const yyjson_val *data, uint8_t *key) {
  const yyjson_val *array = yyjson_obj_get(data, "secret_key");

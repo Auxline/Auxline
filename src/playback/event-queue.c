@@ -67,14 +67,18 @@ bool queue_prune(deck_queue *queue, event_predicate discard, const void *context
  queue->event_count = kept;
  return kept < original_count;
 }
-queue_push event_queue_put(deck_queue *queue, const deckevent *event, event_predicate stale, const void *context) {
- for(size_t index = 0; index < queue->event_count; ++index) {
-  const size_t slot = (queue->event_head + index) % event_cap;
-  if(deck_event_matches(&queue->events[slot], event)) {
+static bool same_slot(const void *context, const deckevent *queued) { return deck_event_matches(queued, context); }
+static bool transient_event(const void *, const deckevent *queued) { return queued->kind == player_update || queued->kind == voice_event; }
+static bool replace_first(deck_queue *queue, const deckevent *event, event_predicate match, const void *context) {
+ for(size_t index = 0; index < queue->event_count; ++index)
+  if(match(context, &queue->events[(queue->event_head + index) % event_cap])) {
    queue_replace(queue, index, event);
-   return queue_added;
+   return true;
   }
- }
+ return false;
+}
+queue_push event_queue_put(deck_queue *queue, const deckevent *event, event_predicate stale, const void *context) {
+ if(replace_first(queue, event, same_slot, event)) return queue_added;
  const size_t reserved_slots = queue->terminal_active ? 1 : 0;
  const size_t capacity = event_cap - 2U;
  if(queue->event_count + reserved_slots < capacity) {
@@ -82,21 +86,6 @@ queue_push event_queue_put(deck_queue *queue, const deckevent *event, event_pred
   queue_append(queue, event);
   return was_empty ? queue_first : queue_added;
  }
- if(!stale) return queue_full;
- for(size_t index = 0; index < queue->event_count; ++index) {
-  const size_t slot = (queue->event_head + index) % event_cap;
-  const eventkind kind = queue->events[slot].kind;
-  if(kind == player_update || kind == voice_event) {
-   queue_replace(queue, index, event);
-   return queue_added;
-  }
- }
- for(size_t index = 0; index < queue->event_count; ++index) {
-  const size_t slot = (queue->event_head + index) % event_cap;
-  if(stale(context, &queue->events[slot])) {
-   queue_replace(queue, index, event);
-   return queue_added;
-  }
- }
+ if(stale && (replace_first(queue, event, transient_event, nullptr) || replace_first(queue, event, stale, context))) return queue_added;
  return queue_full;
 }

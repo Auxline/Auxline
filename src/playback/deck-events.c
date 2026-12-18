@@ -2,7 +2,6 @@
 #include "deck-events.h"
 #include "clock.h"
 #include "deck-frames.h"
-#include <string.h>
 #include <time.h>
 static bool deck_event_stale(const void *context, const deckevent *event) {
  const Deck *deck = context;
@@ -185,9 +184,7 @@ static deckevent event_at(const Deck *deck, eventkind kind, int64_t position_ms,
 }
 static void save_error(Deck *deck, deckevent *event, strview detail) {
  const size_t limit = sizeof(event->error_detail) - 1U;
- const size_t count = detail.size < limit ? detail.size : limit;
- if(count) memcpy(event->error_detail, detail.data, count);
- event->error_detail[count] = '\0';
+ text_copyz(event->error_detail, (strview){detail.data, detail.size < limit ? detail.size : limit});
  event->source_range = deck_source_range(deck);
  if(deck->terminal_pending) deck_flush_error(deck);
  deck->terminal_error = *event;

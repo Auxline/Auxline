@@ -82,8 +82,6 @@ static media_result fetch_url(const char *url, size_t url_length, cancel_check i
  .url = {url, url_length},
  .allowed_host = share ? (strview){"link.deezer.com", sizeof("link.deezer.com") - 1U} : (strview){"api.deezer.com", sizeof("api.deezer.com") - 1U},
  .response_limit = share ? 64U * 1024U : 1024u * 1024u,
- .timeout_ms = 10000,
- .connect_timeout_ms = 5000,
  .is_cancelled = is_cancelled,
  .cancel_context = cancel_context,
  .session = session,

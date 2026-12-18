@@ -7,10 +7,7 @@
 #include <stdlib.h>
 bool artist_id_valid(strview id) { return id.size == 24 && !memcmp(id.data, "UC", 2) && yt_id_chars(id, false); }
 bool yt_artist_id_norm(strview input, strview *normalized) {
- if(input.size == 28 && !memcmp(input.data, "MPLA", 4)) {
-  input.data += 4;
-  input.size -= 4;
- }
+ if(input.size == 28) text_take(&input, "MPLA");
  if(!artist_id_valid(input)) return false;
  *normalized = input;
  return true;

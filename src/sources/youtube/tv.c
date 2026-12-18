@@ -46,12 +46,9 @@ static bool player_path(strview body, char path[256]) {
  return true;
 }
 static bool parameter(strview form, const char *key, char *buf, size_t max, strview *value) {
- const size_t k = strlen(key);
- for(size_t i = 0; i < form.size;) {
-  size_t end = i;
-  while(end < form.size && form.data[end] != '&') ++end;
-  if(end - i > k && form.data[i + k] == '=' && !memcmp(form.data + i, key, k)) return route_decode_param((strview){form.data + i + k + 1, end - i - k - 1}, buf, max, value);
-  i = end + 1;
+ while(form.size) {
+  strview field = text_split(&form, '&');
+  if(text_take(&field, key) && text_take(&field, "=")) return route_decode_param(field, buf, max, value);
  }
  return false;
 }

@@ -2,6 +2,7 @@
 #include "hls.h"
 #include "redirect.h"
 #include "ascii.h"
+#include "grow.h"
 #include "../http/response.h"
 #include "http-fetch.h"
 #include <stdatomic.h>
@@ -164,17 +165,13 @@ static iorc append_segment(hlssource *source, strview uri, uint64_t duration) {
  uint64_t end;
  if(ckd_add(&end, source->count ? source->end_us[source->count - 1U] : 0, duration) || end > hlsdur_limit_us) return io_no_source;
  if(source->count == source->capacity) {
-  const size_t capacity = source->capacity ? source->capacity * 2U : 16;
-  size_t bytes;
-  if(ckd_mul(&bytes, capacity, sizeof(*source->segments))) return io_oom;
-  strview *segments = realloc(source->segments, bytes);
+  size_t capacity = source->capacity;
+  strview *segments = grow_array(source->segments, &capacity, source->count + 1U, 16, 4096, sizeof(*segments));
   if(!segments) return io_oom;
   source->segments = segments;
-  if(ckd_mul(&bytes, capacity, sizeof(*source->end_us))) return io_oom;
-  uint64_t *ends = realloc(source->end_us, bytes);
+  uint64_t *ends = grow_array(source->end_us, &source->capacity, source->count + 1U, 16, 4096, sizeof(*ends));
   if(!ends) return io_oom;
   source->end_us = ends;
-  source->capacity = capacity;
  }
  source->segments[source->count] = uri;
  source->end_us[source->count++] = end;

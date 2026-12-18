@@ -56,18 +56,12 @@ static bool set_collection(deezer_result *result, yyjson_val *metadata, strview 
  const int uri_length = snprintf(uri, sizeof(uri), "https://www.deezer.com/%.*s/%.*s", (int)resource_kind.size, resource_kind.data, (int)identifier.size, identifier.data);
  if(uri_length <= 0 || (size_t)uri_length >= sizeof(uri)) return false;
  collection_view collection = {.identifier = identifier, .uri = text_view(uri, (size_t)uri_length), .source_name = text_view("deezer", 6), .artwork_url = artwork};
- strview provider_kind = text_view(nullptr, 0);
- if(json_string_view(yyjson_obj_get(metadata, "type"), &provider_kind)) {
-  if(text_is(provider_kind, "album")) collection.kind = collection_album;
-  else if(text_is(provider_kind, "playlist")) collection.kind = collection_playlist;
- }
- yyjson_val *author = nullptr;
- if(provider_kind.data) {
-  author = text_is(provider_kind, "album") ? yyjson_obj_get(metadata, "artist") : yyjson_obj_get(metadata, "creator");
- } else {
-  yyjson_val *artist = yyjson_obj_get(metadata, "artist");
-  author = yyjson_is_obj(artist) ? artist : yyjson_obj_get(metadata, "creator");
- }
+ strview provider_kind = {};
+ const bool typed = json_string_view(yyjson_obj_get(metadata, "type"), &provider_kind);
+ if(text_is(provider_kind, "album")) collection.kind = collection_album;
+ else if(text_is(provider_kind, "playlist")) collection.kind = collection_playlist;
+ yyjson_val *artist = yyjson_obj_get(metadata, "artist");
+ yyjson_val *author = (typed ? text_is(provider_kind, "album") : yyjson_is_obj(artist)) ? artist : yyjson_obj_get(metadata, "creator");
  strview name;
  if(json_string_view(yyjson_obj_get(author, "name"), &name) && label_valid(name, 512)) collection.author = name;
  strview link;

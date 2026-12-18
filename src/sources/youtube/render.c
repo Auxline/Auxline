@@ -13,9 +13,8 @@ strview yt_thumbnail(yyjson_val *node) { return last_artwork(yyjson_obj_get(node
 trackref yt_track(strview id, strview title, strview author, int64_t length, strview artwork, bool music, char uri[64]) {
  const strview prefix = music ? text_from("https://music.youtube.com/watch?v=") : text_from("https://www.youtube.com/watch?v=");
  memcpy(uri, prefix.data, prefix.size);
- memcpy(uri + prefix.size, id.data, id.size);
+ text_copyz(uri + prefix.size, id);
  const size_t size = prefix.size + id.size;
- uri[size] = 0;
  return (trackref){.source_name = text_from("youtube"),
                    .identifier = id,
                    .title = title,

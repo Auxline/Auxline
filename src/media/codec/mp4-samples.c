@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp4-samples.h"
-#include <string.h>
 typedef struct {
  uint64_t first_chunk;
  uint64_t samples_per_chunk;

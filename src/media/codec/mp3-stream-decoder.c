@@ -143,8 +143,7 @@ static iorc decode_frame(mp3_stream_decoder *decoder) {
    decoder->junk_bytes += discarded;
   } else if(discarded > 1024) {
    if(!decoder->input.eof || info.hz) return io_failure;
-   decoder->eof = true;
-   return io_eof;
+   return stream_eof(decoder);
   }
   if(!info.hz) {
    mp3_consume(&decoder->input, discarded);

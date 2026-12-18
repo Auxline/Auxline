@@ -71,6 +71,10 @@ static webcurl_result enqueue(ws_link *c, uint8_t opcode, webcurl_bytes data, bo
  if(opcode == 8) c->closing = true;
  return wc_ok;
 }
+static webcurl_result fail(ws_link *c, webcurl_result r) {
+ c->failed = true;
+ return r;
+}
 webcurl_result ws_conn_send(ws_link *c, uint8_t opcode, webcurl_bytes data) {
  if(c->control_opcode) return wc_want_write;
  return enqueue(c, opcode, data, false);
@@ -86,10 +90,7 @@ webcurl_result ws_conn_flush(ws_link *c) {
  if(c->read_wants_write) return wc_want_write;
  for(unsigned i = 0; i < 8; ++i) {
   webcurl_result control = flush_control(c);
-  if(control != wc_ok && control != wc_want_write) {
-   c->failed = true;
-   return control;
-  }
+  if(control != wc_ok && control != wc_want_write) return fail(c, control);
   if(c->head == c->tail) return c->peer_closed ? wc_done : wc_ok;
   size_t length = c->retry_len ? c->retry_len : c->tail - c->head, n = 0;
   webcurl_result r = webcurl_stream_write(c->stream, web_bytes(c->queue + c->head, length), &n);
@@ -98,10 +99,7 @@ webcurl_result ws_conn_flush(ws_link *c) {
    c->write_interest = r;
    return r;
   }
-  if(r != wc_ok || !n || n > length) {
-   c->failed = true;
-   return r != wc_ok ? r : wc_io_error;
-  }
+  if(r != wc_ok || !n || n > length) return fail(c, r != wc_ok ? r : wc_io_error);
   c->retry_len = 0;
   c->head += n;
   if(c->head == c->tail) c->head = c->tail = 0;
@@ -134,25 +132,15 @@ webcurl_result ws_conn_recv(ws_link *c, webcurl_ws_event *event) {
     if(c->closing) return r;
    }
    webcurl_result a = automatic(c, r == wc_ping ? 10 : 8, event->data);
-   if(a != wc_ok) {
-    c->failed = true;
-    return a;
-   }
-   return r;
+   return a != wc_ok ? fail(c, a) : r;
   }
   if(r == wc_message || r == wc_pong) return r;
-  if(r != wc_more || c->pos != c->len) {
-   c->failed = true;
-   return r != wc_more ? r : wc_invalid;
-  }
+  if(r != wc_more || c->pos != c->len) return fail(c, r != wc_more ? r : wc_invalid);
   c->pos = c->len = 0;
   r = webcurl_stream_read(c->stream, c->storage, c->read_cap, &c->len);
   c->read_wants_write = r == wc_want_write;
   if(r == wc_want_read || r == wc_want_write) return r;
-  if(r != wc_ok) {
-   c->failed = true;
-   return r;
-  }
+  if(r != wc_ok) return fail(c, r);
  }
  return wc_more;
 }

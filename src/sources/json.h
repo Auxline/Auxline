@@ -2,7 +2,6 @@
 #pragma once
 #include "../media/media.h"
 #include <yyjson.h>
-#include <stddef.h>
 #include <stdint.h>
 static inline yyjson_doc *json_parse(strview text) {
  if(!text.size) return nullptr;

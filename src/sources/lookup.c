@@ -12,9 +12,7 @@
 #include <stdckdint.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <time.h>
 size_t search_find(strview text, size_t from, const char *needle) {
  if(from > text.size) return SIZE_MAX;
  const char *match = memmem(text.data + from, text.size - from, needle, strlen(needle));
@@ -71,8 +69,7 @@ results_builder *search_tracks(yyjson_val *items, bool (*parse)(results_builder 
 }
 bool search_label(yyjson_val *value, strview *output) { return json_string_view(value, output) && label_valid(*output, 1024); }
 bool search_https_url(strview value, const char *prefix) {
- const size_t length = strlen(prefix);
- return value.size > length && value.size <= search_url_len && !memcmp(value.data, prefix, length) && url_text_ok(value, true);
+ return value.size > strlen(prefix) && value.size <= search_url_len && text_starts(value, prefix) && url_text_ok(value, true);
 }
 void search_set_isrc(trackref *track, yyjson_val *value, char isrc[13]) {
  strview text;

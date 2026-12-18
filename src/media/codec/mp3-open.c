@@ -10,8 +10,6 @@ static constexpr uint64_t mp3_decoder_delay = 529;
 static mediastatus read_id3(MediaMp3Decoder *decoder, uint8_t **raw, size_t *raw_size) {
  uint8_t header[10];
  size_t received = 0;
- *raw = nullptr;
- *raw_size = 0;
  mediastatus status = mp3_read_at(decoder, 0, header, sizeof(header), &received);
  if(status != media_ok || received < sizeof(header)) return status;
  const size_t tag_size = id3_tag_size(header);
@@ -98,8 +96,6 @@ static mediastatus locate_first_frame(MediaMp3Decoder *decoder, uint64_t search_
  const size_t available = received - offset < header->frame_bytes ? received - offset : header->frame_bytes;
  *tag = parse_info_tag(frame, available, header);
  decoder->walk_offset = search_start + offset + (tag->present ? header->frame_bytes : 0);
- free(window);
- window = nullptr;
  if(tag->present) {
   uint8_t next[4];
   status = mp3_read_at(decoder, decoder->walk_offset, next, sizeof(next), &received);
@@ -112,7 +108,6 @@ mediastatus mp3_open_view(const ioref *view, int64_t want_duration_ms, MediaMp3D
  MediaMp3Decoder *decoder;
  mediastatus status;
  uint64_t file_size = 0;
- bool size_known = false;
  uint8_t *id3 = nullptr;
  size_t id3_size = 0;
  l3_header header;
@@ -127,14 +122,12 @@ mediastatus mp3_open_view(const ioref *view, int64_t want_duration_ms, MediaMp3D
  defer mp3_decoder_close(decoder);
  defer free(id3);
  decoder->io_view = *view;
- iorc io_status = io_view_tell(&decoder->io_view, &decoder->io_origin);
- if(io_status == io_ok) io_status = io_view_size(&decoder->io_view, &file_size, &size_known);
- if(io_status != io_ok) return packet_status(io_status);
- if(!size_known) return no_source;
- if(file_size <= decoder->io_origin) return invalid_media;
+ status = io_known_span(&decoder->io_view, &decoder->io_origin, &file_size, true);
+ if(status != media_ok) return status;
+ if(file_size == decoder->io_origin) return invalid_media;
  decoder->stream_size = file_size - decoder->io_origin;
  if(decoder->stream_size > INT64_MAX) return no_source;
- io_status = id3_audio_end(&decoder->io_view, decoder->io_origin, decoder->stream_size, &decoder->audio_end);
+ const iorc io_status = id3_audio_end(&decoder->io_view, decoder->io_origin, decoder->stream_size, &decoder->audio_end);
  if(io_status != io_ok) return packet_status(io_status);
  status = read_id3(decoder, &id3, &id3_size);
  if(status != media_ok) return status;
@@ -168,8 +161,6 @@ mediastatus mp3_open_view(const ioref *view, int64_t want_duration_ms, MediaMp3D
   decoder->raw_begin = id3_gapless.priming + mp3_decoder_delay;
   decoder->source_samples = id3_gapless.content;
  }
- free(id3);
- id3 = nullptr;
  if(!decoder->source_samples || decoder->source_samples > UINT64_C(414'720'000'000) * decoder->sample_rate / 48000U) return no_source;
  status = mp3_reposition(decoder, 0);
  if(status != media_ok) return status;

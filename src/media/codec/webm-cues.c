@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "webm-state.h"
 #include <stdlib.h>
-#include <string.h>
 static mediastatus webm_append_cue(WebmDemuxer *demuxer, uint64_t time_ns, uint64_t position, int strict_limit) {
  if(demuxer->cue_count >= webm_max_cues) return strict_limit ? invalid_media : media_ok;
  return cue_append(&demuxer->cues, &demuxer->cue_count, &demuxer->cue_capacity, 16, (observed_cue){time_ns, position});
@@ -61,8 +60,6 @@ mediastatus webm_parse_seekhead(WebmDemuxer *demuxer, const ebml_element *parent
 static mediastatus read_block_pts(WebmDemuxer *demuxer, const ebml_element *element, uint64_t cluster_time, int *has_pts, int64_t *pts_ns) {
  ebml_vint number = {};
  uint8_t header[3] = {};
- *has_pts = 0;
- *pts_ns = 0;
  if(element->unknown || element->end - element->data > webm_max_block) return invalid_media;
  mediastatus status = webm_cursor_seek(demuxer, element->data);
  if(status != media_ok) return status;
@@ -83,8 +80,6 @@ static mediastatus block_group_pts(WebmDemuxer *demuxer, const ebml_element *gro
  size_t budget = 64;
  mediastatus status = media_ok;
  *complete = 0;
- *has_pts = 0;
- *pts_ns = 0;
  if(group->unknown) return invalid_media;
  while(demuxer->position < group->end) {
   ebml_element child = {};
@@ -159,8 +154,6 @@ static mediastatus first_pts(WebmDemuxer *demuxer, uint64_t position, int *has_p
  const uint64_t saved_position = demuxer->position;
  ebml_element cluster = {};
  mediastatus status = webm_cursor_seek(demuxer, position);
- *has_pts = 0;
- *pts_ns = 0;
  if(status != media_ok) return status;
  status = webm_element(demuxer, demuxer->segment_end, &cluster);
  if(status == media_ok && cluster.id != webm_cluster_id) status = invalid_media;

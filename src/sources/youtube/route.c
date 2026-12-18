@@ -98,10 +98,9 @@ static bool route_base(strview raw, sources_route *out) {
   out->has_position = true;
  }
  if(music_host && secure && !video.data && !out->list.data && !out->has_position) {
-  const bool channel = path.size > 8 && !memcmp(path.data, "channel/", 8);
-  const bool browse = path.size > 7 && !memcmp(path.data, "browse/", 7);
-  strview candidate = channel ? (strview){path.data + 8, path.size - 8} : browse ? (strview){path.data + 7, path.size - 7} : (strview){};
-  strview normalized = {};
+  strview candidate = path, normalized = {};
+  const bool channel = text_take(&candidate, "channel/");
+  const bool browse = !channel && text_take(&candidate, "browse/");
   const bool valid = channel ? artist_id_valid(candidate) : browse && yt_artist_id_norm(candidate, &normalized);
   if(valid) {
    if(channel) normalized = candidate;

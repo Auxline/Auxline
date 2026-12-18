@@ -13,6 +13,8 @@
 static constexpr size_t visitor_cap = 4001;
 static constexpr char player_agent[] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, "
                                        "like Gecko) Version/26.0 Safari/605.1.15";
+static constexpr char visionos_client[] = "\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.02\",\"hl\":\"en\",\"deviceMake\":\"Apple\","
+                                          "\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26.5.23O471\"";
 static once_flag visitor_once = ONCE_FLAG_INIT;
 static mtx_t visitor_mutex;
 static int64_t visitor_until;
@@ -45,8 +47,7 @@ static void visitor_update(strview value) {
  const int64_t now = webcurl_now_ms();
  visitor_used_gen = 0;
  if(now >= visitor_until || visitor_uses >= 500) {
-  memcpy(visitor_cache, value.data, value.size);
-  visitor_cache[value.size] = 0;
+  text_copyz(visitor_cache, value);
   visitor_size = value.size + 1;
   visitor_until = now + 60000L;
   visitor_uses = 1;
@@ -57,10 +58,7 @@ static void visitor_update(strview value) {
 static media_result visitor(sources_host *host, char value[visitor_cap], media_error_view *error) {
  if(visitor_copy(value)) return result_ok;
  char payload[1024];
- const int n = snprintf(payload, sizeof(payload), "{\"context\":{\"client\":{%s,\"userAgent\":\"%s\"}}}",
-                        "\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.02\",\"hl\":\"en\",\"deviceMake\":\"Apple\","
-                        "\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26.5.23O471\"",
-                        player_agent);
+ const int n = snprintf(payload, sizeof(payload), "{\"context\":{\"client\":{%s,\"userAgent\":\"%s\"}}}", visionos_client, player_agent);
  const strview headers[] = {text_from("Content-Type: application/json"), text_from("X-YouTube-Client-Name: 101"), text_from("X-YouTube-Client-Version: 1.02")};
  const sources_http request = {.url = text_from("https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false"),
                                .user_agent = text_from(player_agent),
@@ -77,8 +75,7 @@ static media_result visitor(sources_host *host, char value[visitor_cap], media_e
  yyjson_val *root = yyjson_doc_get_root(doc);
  const strview v = json_field(yyjson_obj_get(root, "responseContext"), "visitorData");
  if(!doc || yyjson_obj_get(root, "error") || !v.size || v.size >= visitor_cap || !yt_id_chars(v, true)) return error_bad_media(error, "youtube public visitor context unavailable");
- memcpy(value, v.data, v.size);
- value[v.size] = 0;
+ text_copyz(value, v);
  visitor_update(v);
  return result_ok;
 }
@@ -86,10 +83,8 @@ media_result yt_player_request(sources_host *host, strview id, yyjson_doc **out,
  *out = nullptr;
  static constexpr char header_prefix[] = "X-Goog-Visitor-Id: ";
  struct {
-  char payload[sizeof("{\"videoId\":\"%.*s\",\"context\":{\"client\":{%s,\"userAgent\":\"%s\",\"visitorData\":\"%s\"}}}") + 11UL +
-               sizeof("\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.02\",\"hl\":\"en\",\"deviceMake\":\"Apple\","
-                      "\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26.5.23O471\"") +
-               sizeof(player_agent) + visitor_cap];
+  char payload[sizeof("{\"videoId\":\"%.*s\",\"context\":{\"client\":{%s,\"userAgent\":\"%s\",\"visitorData\":\"%s\"}}}") + 11UL + sizeof(visionos_client) + sizeof(player_agent) +
+               visitor_cap];
   char visitor_header[sizeof(header_prefix) - 1 + visitor_cap];
  } *buffers = malloc(sizeof(*buffers));
  if(!buffers) return error_oom(error);
@@ -98,11 +93,8 @@ media_result yt_player_request(sources_host *host, strview id, yyjson_doc **out,
  char *visitor_id = buffers->visitor_header + sizeof(header_prefix) - 1;
  media_result status = visitor(host, visitor_id, error);
  if(status != result_ok) return status;
- const int n =
- snprintf(buffers->payload, sizeof(buffers->payload), "{\"videoId\":\"%.*s\",\"context\":{\"client\":{%s,\"userAgent\":\"%s\",\"visitorData\":\"%s\"}}}", (int)id.size, id.data,
-          "\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.02\",\"hl\":\"en\",\"deviceMake\":\"Apple\","
-          "\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26.5.23O471\"",
-          player_agent, visitor_id);
+ const int n = snprintf(buffers->payload, sizeof(buffers->payload), "{\"videoId\":\"%.*s\",\"context\":{\"client\":{%s,\"userAgent\":\"%s\",\"visitorData\":\"%s\"}}}",
+                        (int)id.size, id.data, visionos_client, player_agent, visitor_id);
  const strview headers[] = {text_from("Content-Type: application/json"), text_from("X-YouTube-Client-Name: 101"), text_from("X-YouTube-Client-Version: 1.02"),
                             text_from(buffers->visitor_header)};
  const sources_http request = {.url = text_from("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"),
@@ -130,9 +122,8 @@ static bool visitor_limited(yyjson_val *root) {
  const strview url = json_field(yyjson_arr_get_first(yyjson_obj_get(yyjson_obj_get(root, "streamingData"), "adaptiveFormats")), "url");
  const char *fexp = url.size ? memmem(url.data, url.size, "fexp=", 5) : nullptr;
  if(!fexp) return false;
- const size_t start = (size_t)(fexp - url.data) + 5U;
- const char *end = memchr(url.data + start, '&', url.size - start);
- const strview value = {url.data + start, end ? (size_t)(end - url.data) - start : url.size - start};
+ strview rest = {fexp + 5, url.size - (size_t)(fexp - url.data) - 5U};
+ const strview value = text_split(&rest, '&');
  for(size_t at = 0; at + 8U <= value.size; ++at)
   if(!memcmp(value.data + at, "52227522", 8) && (!at || !digit_at(value, at - 1)) && !digit_at(value, at + 8U)) return true;
  return false;

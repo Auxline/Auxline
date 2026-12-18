@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nonce.h"
 #include "crypto.h"
+#include "grow.h"
 #include <stdlib.h>
 #include <string.h>
 struct VoiceRtpNonceEntry {
@@ -21,11 +22,9 @@ bool nonces_install(rtp_nonces *history, const uint8_t *key, size_t key_length) 
  }
  if(history->count == 1024) return false;
  if(history->count == history->capacity) {
-  const size_t capacity = history->capacity ? history->capacity * 2U : 4;
-  VoiceRtpNonceEntry *entries = realloc(history->entries, capacity * sizeof(*history->entries));
+  VoiceRtpNonceEntry *entries = grow_array(history->entries, &history->capacity, history->count + 1U, 4, 1024, sizeof(*entries));
   if(!entries) return false;
   history->entries = entries;
-  history->capacity = capacity;
  }
  VoiceRtpNonceEntry *entry = &history->entries[history->count];
  memcpy(entry->fingerprint, fingerprint, sizeof(fingerprint));

@@ -10,14 +10,9 @@
 #include "send.h"
 #include "udp.h"
 #include <stdatomic.h>
-#include <string.h>
 void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t length) {
- if(!bytes) return;
  yyjson_doc *document = json_parse_gw(bytes, length);
- if(!document) {
-  request_retry(transport, retry_protocol_error);
-  return;
- }
+ if(!document) goto invalid;
  const yyjson_val *root = yyjson_doc_get_root(document);
  uint64_t opcode_value = 0;
  if(!uint_field(root, "op", UINT8_MAX, &opcode_value)) goto invalid;
@@ -34,10 +29,8 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   const yyjson_val *version = yyjson_obj_get(data, "v");
   uint64_t gateway_version = 8;
   if(transport->heartbeat_ms || !heartbeat_interval(yyjson_obj_get(data, "heartbeat_interval"), &interval) ||
-     (version && (!gateway_unsigned(version, 8, &gateway_version) || gateway_version != 8))) {
-   request_retry(transport, retry_protocol_error);
-   break;
-  }
+     (version && (!gateway_unsigned(version, 8, &gateway_version) || gateway_version != 8)))
+   goto invalid;
   transport->heartbeat_ms = interval;
   transport->next_heartbeat_ns = monotonic_ns();
   send_heartbeat(transport);
@@ -46,30 +39,22 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
  }
  case 6: {
   uint64_t nonce_value = 0;
-  if(!uint_field(data, "t", INT64_MAX, &nonce_value)) {
-   request_retry(transport, retry_protocol_error);
-   break;
-  }
+  if(!uint_field(data, "t", INT64_MAX, &nonce_value)) goto invalid;
   int64_t rtt_ms = -1;
   if(heartbeat_ack(&transport->heartbeat_watchdog, (int64_t)nonce_value, monotonic_ns(), &rtt_ms)) atomic_store_explicit(&transport->ping_ms, rtt_ms, memory_order_release);
   voice_publish(transport);
   break;
  }
  case 2: {
-  if(!transport->gateway_up || transport->heartbeat_ms <= 0 || !transport->dave || transport->protocol_selected || transport->discovery_pending ||
-     transport->udp != voice_bad_udp) {
-   request_retry(transport, retry_protocol_error);
-   break;
-  }
+  if(!transport->gateway_up || transport->heartbeat_ms <= 0 || !transport->dave || transport->protocol_selected || transport->discovery_pending || transport->udp != voice_bad_udp)
+   goto invalid;
   uint64_t ssrc_value = 0;
   uint64_t port_value = 0;
   const yyjson_val *ip_value = yyjson_obj_get(data, "ip");
   const yyjson_val *modes = yyjson_obj_get(data, "modes");
   if(!uint_field(data, "ssrc", UINT32_MAX, &ssrc_value) || !ssrc_value || !uint_field(data, "port", UINT16_MAX, &port_value) || !port_value || !yyjson_is_str(ip_value) ||
-     !yyjson_is_arr(modes)) {
-   request_retry(transport, retry_protocol_error);
-   break;
-  }
+     !yyjson_is_arr(modes))
+   goto invalid;
   const char *ip = yyjson_get_str(ip_value);
   const size_t ip_length = yyjson_get_len(ip_value);
   bool aes_advertised = false;
@@ -81,7 +66,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
    aes_advertised |= yyjson_equals_str(mode, "aead_aes256_gcm_rtpsize");
    xchacha_offered |= yyjson_equals_str(mode, "aead_xchacha20_poly1305_rtpsize");
   }
-  const voice_cipher selected_cipher = pick_cipher(aes_advertised, xchacha_offered, has_aesgcm());
+  const voice_cipher selected_cipher = pick_cipher(aes_advertised, xchacha_offered);
   if(!transport->dave || selected_cipher == voice_cipher_none || !voice_start_udp(transport, ip, ip_length, (int)port_value)) {
    request_retry(transport, retry_udp_link);
    break;
@@ -125,26 +110,15 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
  case 11: {
   if(sequence_valid && !sequence_fresh) break;
   const yyjson_val *user_ids = yyjson_obj_get(data, "user_ids");
-  if(!transport->dave || !yyjson_is_arr(user_ids)) {
-   request_retry(transport, retry_protocol_error);
-   break;
-  }
-  bool valid_users = true;
+  if(!transport->dave || !yyjson_is_arr(user_ids)) goto invalid;
   size_t user_index = 0;
   size_t user_max = 0;
   const yyjson_val *user = nullptr;
   yyjson_arr_foreach(user_ids, user_index, user_max, user) {
    const char *text = yyjson_get_str(user);
    const size_t user_length = yyjson_get_len(user);
-   if(!yyjson_is_str(user) || !gateway_snowflake(text, user_length, nullptr)) {
-    valid_users = false;
-    break;
-   }
+   if(!yyjson_is_str(user) || !gateway_snowflake(text, user_length, nullptr)) goto invalid;
    dave_user_joined(transport->dave, text, user_length);
-  }
-  if(!valid_users) {
-   request_retry(transport, retry_protocol_error);
-   break;
   }
   voice_sync_ready(transport);
   break;
@@ -164,10 +138,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   const yyjson_val *user = yyjson_obj_get(data, "user_id");
   const char *user_id = yyjson_get_str(user);
   const size_t user_id_length = yyjson_get_len(user);
-  if(!transport->dave || !gateway_snowflake(user_id, user_id_length, nullptr)) {
-   request_retry(transport, retry_protocol_error);
-   break;
-  }
+  if(!transport->dave || !gateway_snowflake(user_id, user_id_length, nullptr)) goto invalid;
   dave_user_left(transport->dave, user_id, user_id_length);
   voice_sync_ready(transport);
   break;
@@ -184,10 +155,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   const uint16_t max_version = dave_max_version(transport->dave);
   const bool version_valid = opcode == 22 || uint_field(data, "protocol_version", max_version, &version);
   const bool epoch_valid = opcode != 24 || (uint_field(data, "epoch", UINT32_MAX, &epoch) && epoch && (has_transition || epoch == 1));
-  if(!transport->dave || !transition_valid || !version_valid || !epoch_valid) {
-   request_retry(transport, retry_protocol_error);
-   break;
-  }
+  if(!transport->dave || !transition_valid || !version_valid || !epoch_valid) goto invalid;
   if(opcode == 21) dave_prepare(transport->dave, (int)transition_id, (uint16_t)version);
   else if(opcode == 22) dave_execute(transport->dave, (int)transition_id);
   else prepare_epoch(transport->dave, (int)transition_id, (uint32_t)epoch, (uint16_t)version);
@@ -202,7 +170,6 @@ invalid:
  request_retry(transport, retry_protocol_error);
 }
 void gateway_on_binary(VoiceTransport *transport, const uint8_t *bytes, size_t length) {
- if(!bytes) return;
  if(length < 3 || !transport->dave) {
   request_retry(transport, retry_protocol_error);
   return;

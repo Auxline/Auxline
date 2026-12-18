@@ -14,7 +14,6 @@
 #include "track.h"
 #include <threads.h>
 #include <stdatomic.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -336,6 +335,10 @@ static bool fail_track(Deck *deck) {
  deck_fail_pipe(deck);
  return true;
 }
+static bool fail_frame(Deck *deck, const media_error_view *error, const char *detail) {
+ deck_emit_error(deck, error, detail);
+ return fail_track(deck);
+}
 static bool deck_step(Deck *deck) {
  if(!deck->current_snapshot || deck_is_stopping(deck)) return false;
  bool ready = false;
@@ -393,23 +396,15 @@ static bool deck_step(Deck *deck) {
   deck_drop_cancel(deck);
   return true;
  }
- if(status != result_ok) {
-  deck_emit_error(deck, &error, "the pipeline failed while producing an audio frame");
-  return fail_track(deck);
- }
+ if(status != result_ok) return fail_frame(deck, &error, "the pipeline failed while producing an audio frame");
  if(!frame.data && !frame.size) {
   deck->pipeline_eof = true;
   return true;
  }
- if(!frame.size) {
-  deck_emit_error(deck, nullptr, "the pipeline returned an invalid opus frame");
-  return fail_track(deck);
- }
+ if(!frame.size) return fail_frame(deck, nullptr, "the pipeline returned an invalid opus frame");
  const int64_t frame_position_ms = (int64_t)(frame.sample_pos / (pcm_rate / 1000U));
- if(frame_position_ms < deck->last_frame_ms || !deck_in_range(deck, frame_position_ms)) {
-  deck_emit_error(deck, nullptr, "the pipeline returned a non-monotonic or out-of-range frame");
-  return fail_track(deck);
- }
+ if(frame_position_ms < deck->last_frame_ms || !deck_in_range(deck, frame_position_ms))
+  return fail_frame(deck, nullptr, "the pipeline returned a non-monotonic or out-of-range frame");
  int64_t eff_end_time = 0;
  const bool has_eff_end = resolve_end_time(deck->current_snapshot->end_time_ms, deck->active_range.present, deck->active_range.end_ms, &eff_end_time);
  deck->last_frame_ms = frame_position_ms;

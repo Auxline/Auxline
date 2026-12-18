@@ -33,7 +33,6 @@ static bool capture_media(void *opaque, const ref_view *media) {
  return pack_text(&reference->media_storage, views, _Countof(views), true, false);
 }
 static media_result copy_source_error(media_error_view *out, const media_error_view *source, media_result status) {
- if(!out) return status;
  if(source->detail.data && source->detail.size) {
   *out = *source;
   return status;
@@ -54,12 +53,7 @@ static media_result copy_source_error(media_error_view *out, const media_error_v
 }
 static media_result load_from_track(const trackref *track, media_load_result **out) {
  results_builder *builder = results_create(load_track);
- if(!results_add_track(builder, track)) {
-  results_free(builder);
-  return result_oom;
- }
- *out = builder;
- return result_ok;
+ return results_finish(out, builder, results_add_track(builder, track) ? result_ok : result_oom);
 }
 static const sources_entry *catalog_match_src(strview identifier) {
  outbound_url url = {};
@@ -230,6 +224,10 @@ media_result catalog_select_play(media_catalog *catalog, const trackref *track, 
  }
  return result_ok;
 }
+static media_result drop_input(media_input *input, media_result status) {
+ input_release(input);
+ return status;
+}
 static iorc probe_size(media_input *input, cancel_token *cancel, uint64_t *size, bool *known, bool *started) {
  iorc status = in_begin_op(input, cancel, 0);
  *started = status == io_ok;
@@ -263,20 +261,13 @@ media_result catalog_resolve_play(const media_play_id *identity, uint32_t attemp
   if(!live) {
    bool started;
    const iorc io = probe_size(input, cancel, &content_length, &length_known, &started);
-   if(io != io_ok) {
-    input_release(input);
-    return http_open_error(error, io, started ? "direct http media failed outbound validation or size discovery" : "direct http media operation could not start");
-   }
+   if(io != io_ok)
+    return drop_input(input,
+                      http_open_error(error, io, started ? "direct http media failed outbound validation or size discovery" : "direct http media operation could not start"));
   }
-  if(cancel_wanted(cancel)) {
-   input_release(input);
-   return error_set(error, result_cancelled, error_cancelled, "playback resolution cancelled");
-  }
+  if(cancel_wanted(cancel)) return drop_input(input, error_set(error, result_cancelled, error_cancelled, "playback resolution cancelled"));
   media_reference *reference = calloc(1, sizeof(*reference));
-  if(!reference) {
-   input_release(input);
-   return error_oom(error);
-  }
+  if(!reference) return drop_input(input, error_oom(error));
   reference->view.content_length = content_length;
   reference->view.length_known = length_known;
   reference->view.input = input;

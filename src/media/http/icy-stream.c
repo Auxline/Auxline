@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "icy-stream.h"
-#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 static constexpr size_t icy_replay_cap = 16U * 1024U;
@@ -26,6 +25,10 @@ typedef struct icy_in_context {
  bool has_metadata;
  icy_meta metadata[];
 } icy_in_context;
+static iorc icy_fail(icy_in_context *context) {
+ context->failed = true;
+ return io_failure;
+}
 static iorc icy_input_check(void *opaque) {
  icy_in_context *context = opaque;
  if(!context->source_op_active) return io_invalid_state;
@@ -93,10 +96,7 @@ static iorc icy_input_read(void *opaque, uint8_t *buffer, size_t capacity, size_
   if(context->replay_offset < context->replay_size) {
    const size_t remaining = context->replay_size - context->replay_offset;
    produced = capacity < remaining ? capacity : remaining;
-   if(context->logical_pos > UINT64_MAX - produced) {
-    context->failed = true;
-    return io_failure;
-   }
+   if(context->logical_pos > UINT64_MAX - produced) return icy_fail(context);
    memcpy(buffer, context->replay_buffer + context->replay_offset, produced);
    context->replay_offset += produced;
    context->logical_pos += produced;
@@ -112,24 +112,15 @@ static iorc icy_input_read(void *opaque, uint8_t *buffer, size_t capacity, size_
  }
  if(context->eof) return io_eof;
  if(context->replay_size < icy_replay_cap) {
-  if(context->logical_pos != context->replay_size) {
-   context->failed = true;
-   return io_failure;
-  }
+  if(context->logical_pos != context->replay_size) return icy_fail(context);
   const size_t replay_left = icy_replay_cap - context->replay_size;
   if(stream_capacity > replay_left) stream_capacity = replay_left;
  }
  status = context->has_metadata ? read_metadata(context, buffer, stream_capacity, &produced) : media_input_read(context->source, buffer, stream_capacity, &produced);
  if(status == io_ok) {
-  if(!produced || produced > stream_capacity || context->logical_pos > UINT64_MAX - produced) {
-   context->failed = true;
-   return io_failure;
-  }
+  if(!produced || produced > stream_capacity || context->logical_pos > UINT64_MAX - produced) return icy_fail(context);
   if(context->replay_size < icy_replay_cap) {
-   if(context->logical_pos != context->replay_size || produced > icy_replay_cap - context->replay_size) {
-    context->failed = true;
-    return io_failure;
-   }
+   if(context->logical_pos != context->replay_size || produced > icy_replay_cap - context->replay_size) return icy_fail(context);
    memcpy(context->replay_buffer + context->replay_size, buffer, produced);
    context->replay_size += produced;
   }
@@ -137,10 +128,7 @@ static iorc icy_input_read(void *opaque, uint8_t *buffer, size_t capacity, size_
   *read = produced;
   return io_ok;
  }
- if(produced) {
-  context->failed = true;
-  return io_failure;
- }
+ if(produced) return icy_fail(context);
  if(status == io_eof) context->eof = true;
  else if(status == io_failure) context->failed = true;
  return status;

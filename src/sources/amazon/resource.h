@@ -3,7 +3,6 @@
 #include "client.h"
 #include "../json.h"
 #include "internal/error.h"
-#include <string.h>
 typedef enum amazon_kind { amazon_track, amazon_album, amazon_playlist, amazon_user_list } amazon_kind;
 typedef struct amazon_resource {
  strview host;

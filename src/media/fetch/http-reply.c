@@ -6,9 +6,6 @@
 #include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
-static bool starts_with_ci(const char *value, size_t length, const char *prefix, size_t prefix_length) {
- return value != nullptr && prefix && length >= prefix_length && ascii_eq(value, prefix, prefix_length);
-}
 static bool http_parse_range(const char *value, size_t length, httprange *output) {
  strview range = {value, length};
  while(range.size && (*range.data == ' ' || *range.data == '\t')) {
@@ -72,10 +69,10 @@ bool media_read_head(httpresp *response, const webcurl_http_head *head) {
    location = true;
   } else if(http_redirect_status(response->status)) {
    continue;
-  } else if(response->initial && (head->status == 200 || head->status == 206) && starts_with_ci((const char *)field.name.data, field.name.len, "icy-", 4)) {
+  } else if(response->initial && (head->status == 200 || head->status == 206) && text_starts_ci((strview){(const char *)field.name.data, field.name.len}, "icy-")) {
    live = true;
   } else if(response->initial && head->status == 200 && http_field_is(field.name, "Content-Type")) {
-   mp3 = starts_with_ci(value, length, "audio/mpeg", 10) || starts_with_ci(value, length, "audio/mp3", 9);
+   mp3 = text_starts_ci((strview){value, length}, "audio/mpeg") || text_starts_ci((strview){value, length}, "audio/mp3");
   } else if(http_field_is(field.name, "Content-Range")) {
    if(response->range_seen || !http_parse_range(value, length, &response->range)) return false;
    response->range_seen = true;

@@ -3,7 +3,6 @@
 #include "store.h"
 #include <stdatomic.h>
 #include <stdlib.h>
-#include <string.h>
 static bool store_text_copy(strview source, strview *out) {
  char *data = source.size ? malloc(source.size + 1U) : nullptr;
  if(source.size && !data) return false;

@@ -11,7 +11,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
 static_assert(ATOMIC_BOOL_LOCK_FREE == 2);
 static atomic_bool quit_requested;

@@ -4,7 +4,6 @@
 #include <stddefer.h>
 #include "shared.h"
 #include "catalog-limits.h"
-#include <stdio.h>
 #include <stdlib.h>
 #include <threads.h>
 typedef struct music_config_probe {

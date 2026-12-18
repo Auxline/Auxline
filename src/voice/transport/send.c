@@ -6,20 +6,18 @@ static atomic_uint_fast64_t packets_sent, packets_lost;
 packettotals voice_packet_totals(void) {
  return (packettotals){atomic_load_explicit(&packets_sent, memory_order_relaxed), atomic_load_explicit(&packets_lost, memory_order_relaxed)};
 }
+static udp_send_result fail_send(VoiceTransport *transport, voice_retry_error failure) {
+ if(failure == retry_bad_nonce) transport->nonce_unusable = true;
+ request_retry(transport, failure);
+ return send_fatal_error;
+}
 static udp_send_result send_encrypted(VoiceTransport *transport, const uint8_t *opus, size_t opus_length, int64_t rtp_ns) {
  if(transport->udp == voice_bad_udp || !transport->udp_key_ready || !transport->dave || !dave_send_ready(transport->dave) || !opus_length || opus_length > 4096)
   return send_fatal_error;
- if(!nonces_ready(&transport->nonce_history)) {
-  transport->nonce_unusable = true;
-  request_retry(transport, retry_bad_nonce);
-  return send_fatal_error;
- }
+ if(!nonces_ready(&transport->nonce_history)) return fail_send(transport, retry_bad_nonce);
  uint8_t packet[rtp_header_bytes + 4096UL + 16U + 16UL + sizeof(uint32_t)];
  size_t enc_length = 0;
- if(!dave_encrypt_opus(transport->dave, transport->ssrc, opus, opus_length, packet + rtp_header_bytes, &enc_length)) {
-  request_retry(transport, retry_dave_error);
-  return send_fatal_error;
- }
+ if(!dave_encrypt_opus(transport->dave, transport->ssrc, opus, opus_length, packet + rtp_header_bytes, &enc_length)) return fail_send(transport, retry_dave_error);
  if(transport->rtp_clock_ns) {
   const int64_t elapsed = rtp_ns - transport->rtp_clock_ns;
   if(elapsed >= frame_spacing_ns * 2) {
@@ -36,16 +34,9 @@ static udp_send_result send_encrypted(VoiceTransport *transport, const uint8_t *
  ++transport->rtp_sequence;
  transport->rtp_timestamp += framesamples;
  uint32_t nonce_counter = 0;
- if(!nonces_next(&transport->nonce_history, &nonce_counter)) {
-  transport->nonce_unusable = true;
-  request_retry(transport, retry_bad_nonce);
-  return send_fatal_error;
- }
+ if(!nonces_next(&transport->nonce_history, &nonce_counter)) return fail_send(transport, retry_bad_nonce);
  size_t packet_size = 0;
- if(!encrypt_rtp(transport->aead_context, transport->cipher, packet, enc_length, nonce_counter, &packet_size)) {
-  request_retry(transport, retry_crypto_error);
-  return send_fatal_error;
- }
+ if(!encrypt_rtp(transport->aead_context, transport->cipher, packet, enc_length, nonce_counter, &packet_size)) return fail_send(transport, retry_crypto_error);
  return udp_send_datagram(transport->udp, packet, packet_size);
 }
 void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queued_by_ns) {

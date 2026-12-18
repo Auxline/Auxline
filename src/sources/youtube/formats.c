@@ -25,22 +25,16 @@ static bool media_expiry(strview url) {
  const char *query = memchr(url.data, '?', url.size);
  if(!query) return true;
  bool seen = false;
- size_t i = (size_t)(query - url.data) + 1U;
- while(i < url.size) {
-  size_t end = i;
-  while(end < url.size && url.data[end] != '&') ++end;
-  if(end - i >= 7 && !memcmp(url.data + i, "expire=", 7)) {
-   if(seen || end - i <= 7 || end - i > 19) return false;
-   int64_t seconds = 0;
-   for(size_t j = i + 7U; j < end; ++j) {
-    if(url.data[j] < '0' || url.data[j] > '9') return false;
-    seconds = seconds * 10 + url.data[j] - '0';
-   }
+ for(strview rest = {query + 1, url.size - (size_t)(query - url.data) - 1U}; rest.size;) {
+  strview field = text_split(&rest, '&');
+  if(text_take(&field, "expire=")) {
+   if(seen || !field.size || field.size > 12) return false;
+   uint64_t seconds;
+   if(!ascii_uint(field.data, field.size, 10, UINT64_MAX, &seconds)) return false;
    const time_t now = time(nullptr);
-   if(now == (time_t)-1 || seconds <= (int64_t)now + 5) return false;
+   if(now == (time_t)-1 || (int64_t)seconds <= (int64_t)now + 5) return false;
    seen = true;
   }
-  i = end + 1U;
  }
  return true;
 }
@@ -72,6 +66,12 @@ static bool set_media_url(ranked_media *out, strview url) {
  return true;
 }
 static bool read_format_url(yyjson_val *format, ranked_media *out) { return read_format(format, out) && out->media.length_known && set_media_url(out, json_field(format, "url")); }
+static bool read_flag(yyjson_val *value, bool *has, bool *is) {
+ if(value && !yyjson_is_bool(value)) return false;
+ *has = value != nullptr;
+ *is = yyjson_is_true(value);
+ return true;
+}
 size_t yt_audio_options(yyjson_val *root, trackopt options[32]) {
  yyjson_val *formats = yyjson_obj_get(yyjson_obj_get(root, "streamingData"), "adaptiveFormats");
  size_t count = 0;
@@ -84,17 +84,9 @@ size_t yt_audio_options(yyjson_val *root, trackopt options[32]) {
   strview id = json_field(audio, "id"), name = json_field(audio, "displayName");
   if(!label_valid(id, 256) || !label_valid(name, 128)) return 0;
   trackopt item = {.id = id, .name = name};
-  yyjson_val *def = yyjson_obj_get(audio, "audioIsDefault"), *dub = yyjson_obj_get(audio, "isAutoDubbed");
-  if(def) {
-   if(!yyjson_is_bool(def)) return 0;
-   item.has_default = true;
-   if(yyjson_is_true(def)) item.is_default = true;
-  }
-  if(dub) {
-   if(!yyjson_is_bool(dub)) return 0;
-   item.has_auto_dubbed = true;
-   if(yyjson_is_true(dub)) item.is_auto_dubbed = true;
-  }
+  if(!read_flag(yyjson_obj_get(audio, "audioIsDefault"), &item.has_default, &item.is_default) ||
+     !read_flag(yyjson_obj_get(audio, "isAutoDubbed"), &item.has_auto_dubbed, &item.is_auto_dubbed))
+   return 0;
   size_t j = 0;
   for(; j < count; ++j)
    if(text_equal(options[j].id, id)) break;

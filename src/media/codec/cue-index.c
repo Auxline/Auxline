@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cue-index.h"
 #include "grow.h"
-#include <stdlib.h>
 mediastatus cue_append(observed_cue **entries, size_t *count, size_t *capacity, size_t initial, observed_cue cue) {
  if(*count == *capacity) {
   observed_cue *grown = grow_array(*entries, capacity, *count + 1, initial, webm_max_cues, sizeof(*grown));

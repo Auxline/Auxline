@@ -6,7 +6,6 @@
 #include "metrics.h"
 #include "service-state.h"
 #include <stddefer.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>

@@ -40,14 +40,9 @@ static strview bc_identity(uint64_t band, uint64_t track, char buffer[64]) {
  return band && track && n > 0 && n < 64 ? text_from(buffer) : (strview){};
 }
 static bool bc_parse_id(strview id, uint64_t *band, uint64_t *track) {
- const char prefix[] = "bandcamp:track:";
- if(!text_starts(id, prefix) || id.size >= 64) return false;
- const char *start = id.data + sizeof(prefix) - 1U;
- const size_t length = id.size - (sizeof(prefix) - 1U);
- const char *split = memchr(start, ':', length);
- if(!split) return false;
- const size_t first = (size_t)(split - start);
- return ascii_uint(start, first, 10, UINT64_MAX, band) && *band && ascii_uint(split + 1, length - first - 1, 10, UINT64_MAX, track) && *track;
+ if(id.size >= 64 || !text_take(&id, "bandcamp:track:")) return false;
+ const strview first = text_split(&id, ':');
+ return id.data && ascii_uint(first.data, first.size, 10, UINT64_MAX, band) && *band && ascii_uint(id.data, id.size, 10, UINT64_MAX, track) && *track;
 }
 media_result bc_details(uint64_t band, uint64_t track, fetch_session *session, cancel_check cancelled, void *context, yyjson_doc **doc, media_error_view *error) {
  char url[256];
@@ -60,7 +55,6 @@ media_result bc_details(uint64_t band, uint64_t track, fetch_session *session, c
                             .user_agent = text_from("Mozilla/5.0"),
                             .headers = headers,
                             .header_count = _Countof(headers),
-                            .response_limit = 1024U * 1024U,
                             .is_cancelled = cancelled,
                             .cancel_context = context,
                             .session = session};

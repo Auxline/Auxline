@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp3-layer3.h"
 #include <stddef.h>
-#include <stdlib.h>
 #include <string.h>
 static constexpr int max_reservoir_bytes = 511;
 static constexpr int hdrsize = 4;

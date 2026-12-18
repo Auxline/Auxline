@@ -229,7 +229,6 @@ mediastatus webm_fill_pending(WebmDemuxer *demuxer) {
     status = webm_finish_cluster(demuxer);
     if(status != media_ok) return status;
    }
-   demuxer->cluster_end = 0;
    if(demuxer->position >= demuxer->segment_end) break;
    ebml_element top = {};
    status = webm_element(demuxer, demuxer->segment_end, &top);

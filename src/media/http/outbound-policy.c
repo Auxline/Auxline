@@ -4,7 +4,6 @@
 #include "outbound-policy.h"
 #include "../internal/source-url.h"
 #include <stdckdint.h>
-#include <stdlib.h>
 #include <string.h>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -19,10 +18,9 @@ static const out_ipv4_rule ipv4_rules[] = {{0x00000000, 8, false},  {0x0a000000,
                                            {0xac100000, 12, false}, {0xc0000000, 24, false}, {0xc0000009, 32, true},  {0xc000000a, 32, true},  {0xc0000200, 24, false},
                                            {0xc01fc400, 24, true},  {0xc034c100, 24, true},  {0xc0586300, 24, false}, {0xc0a80000, 16, false}, {0xc0af3000, 24, true},
                                            {0xc6120000, 15, false}, {0xc6336400, 24, false}, {0xcb007100, 24, false}, {0xe0000000, 4, false},  {0xf0000000, 4, false}};
-static bool view_starts_with(strview value, strview prefix) { return value.size >= prefix.size && ascii_eq(value.data, prefix.data, prefix.size); }
 static size_t host_from(strview value) {
- if(view_starts_with(value, (strview){"https://", 8})) return 8;
- if(view_starts_with(value, (strview){"http://", 7})) return 7;
+ if(text_starts_ci(value, "https://")) return 8;
+ if(text_starts_ci(value, "http://")) return 7;
  if(value.size >= 2 && value.data[0] == '/' && value.data[1] == '/') return 2;
  return value.size;
 }
@@ -77,8 +75,7 @@ static bool raw_host(strview value, strview *host) {
 static bool canonical_ip_host(strview host) {
  if(!host.size || host.size >= INET6_ADDRSTRLEN) return false;
  char text[INET6_ADDRSTRLEN];
- memcpy(text, host.data, host.size);
- text[host.size] = '\0';
+ text_copyz(text, host);
  struct in_addr ipv4;
  struct in6_addr ipv6;
  return inet_pton(AF_INET, text, &ipv4) == 1 || inet_pton(AF_INET6, text, &ipv6) == 1;
@@ -87,11 +84,8 @@ static bool ip_host(strview host) {
  if(!host.size || memchr(host.data, '%', host.size)) return true;
  if(host.size >= 256) return false;
  char text[256];
- memcpy(text, host.data, host.size);
- text[host.size] = '\0';
- struct in_addr ipv4;
- struct in6_addr ipv6;
- if(inet_pton(AF_INET, text, &ipv4) == 1 || inet_pton(AF_INET6, text, &ipv6) == 1) return true;
+ text_copyz(text, host);
+ if(canonical_ip_host(host)) return true;
  if(strspn(text, "0123456789.") == host.size) return true;
  const struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_flags = AI_NUMERICHOST};
  struct addrinfo *addresses = nullptr;
@@ -185,14 +179,7 @@ static void clear_url(outbound_url *value) {
   value->https = false;
  }
 }
-static bool url_bytes(strview value) {
- if(memchr(value.data, '#', value.size) || memchr(value.data, '\\', value.size) || has_zone_id(value) || !url_escapes_valid(value.data, value.size)) return false;
- for(size_t i = 0; i < value.size; ++i) {
-  const unsigned char c = (unsigned char)value.data[i];
-  if(c <= 32 || c == 127) return false;
- }
- return true;
-}
+static bool url_bytes(strview value) { return url_text_ok(value, false) && !has_zone_id(value) && url_escapes_valid(value.data, value.size); }
 bool out_parse_url(const char *value, size_t length, outbound_url *output) {
  clear_url(output);
  if(!value || !length || length > url_max_bytes) return false;

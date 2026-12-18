@@ -27,8 +27,7 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
      at = search_find(html, at + 1U, "https://a-v2.sndcdn.com/assets/")) {
   const size_t end = search_find(html, at, "\"");
   if(end != SIZE_MAX && end - at < sizeof(assets[0]) && end - at > 3 && !memcmp(html.data + end - 3U, ".js", 3)) {
-   memcpy(assets[asset_count], html.data + at, end - at);
-   assets[asset_count++][end - at] = '\0';
+   text_copyz(assets[asset_count++], (strview){html.data + at, end - at});
   }
  }
  reply_free(page);

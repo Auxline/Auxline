@@ -86,12 +86,9 @@ static mediastatus aac_build_adts(aac_demuxer_state *state) {
 static mediastatus aac_grow_input(aac_demuxer_state *state, size_t needed) {
  if(needed > aac_max_unit) return invalid_media;
  if(needed <= state->input_capacity) return media_ok;
- const size_t capacity = grow_count(state->input_capacity, needed, 1024, aac_max_unit);
- uint8_t *replacement = malloc(capacity);
+ uint8_t *replacement = grow_array(state->input, &state->input_capacity, needed, 1024, aac_max_unit, 1);
  if(!replacement) return media_oom;
- free(state->input);
  state->input = replacement;
- state->input_capacity = capacity;
  return media_ok;
 }
 static mediastatus aac_grow_cache(aac_demuxer_state *state, size_t count) {
@@ -139,9 +136,7 @@ static mediastatus aac_decode_frame(aac_demuxer_state *state) {
     (state->channel_mask && state->channel_mask != frame_info->channel_mask))
   return no_source;
  if(state->index.channels == 6 && frame_info->channel_mask != 0x003f) return no_source;
- if(state->index.channels > 2 && !state->channel_mask) {
-  if(!wave_layout(state->index.channels, frame_info->channel_mask, &state->layout)) return no_source;
- }
+ if(state->index.channels > 2 && !state->channel_mask && !wave_layout(state->index.channels, frame_info->channel_mask, &state->layout)) return no_source;
  state->channel_mask = frame_info->channel_mask;
  if(state->next_frame > ((uint64_t)INT64_MAX - aac_frame_samples) / aac_frame_samples) return invalid_media;
  const int64_t start = (int64_t)state->next_frame * aac_frame_samples;

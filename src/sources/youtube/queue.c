@@ -5,7 +5,6 @@
 #include "catalog-limits.h"
 #include <stddefer.h>
 #include <stdio.h>
-#include <stdlib.h>
 typedef struct artist_queue_state {
  size_t count;
  bool skipped;
@@ -125,9 +124,7 @@ media_result yt_music_related(sources_host *host, strview seed, media_error_view
  const media_result status = yt_music_config(host, version, country, error);
  if(status != result_ok) return status;
  char playlist[sizeof("RDAMVM") + 11U];
- memcpy(playlist, "RDAMVM", sizeof("RDAMVM") - 1U);
- memcpy(playlist + sizeof("RDAMVM") - 1U, seed.data, 11);
- playlist[sizeof(playlist) - 1U] = 0;
+ snprintf(playlist, sizeof(playlist), "RDAMVM%.11s", seed.data);
  const artist_queue endpoint = {.playlist_id = text_from(playlist), .params = text_from("wAEB"), .video_id = seed};
  return yt_music_queue(host, version, country, nullptr, false, &endpoint, error);
 }

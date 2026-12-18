@@ -4,8 +4,11 @@
 #include "audio-levels.h"
 #include "deck-events.h"
 #include "track.h"
-#include <string.h>
 void deck_cancel_locked(Deck *deck) { cancel_request(deck->active_cancel); }
+static bool emit_failure(Deck *deck, const char *detail) {
+ deck_emit_error(deck, nullptr, detail);
+ return false;
+}
 static void deck_set_cancel(Deck *deck, cancel_token *token) {
  mtx_lock(&deck->state_mutex);
  deck->active_cancel = token;
@@ -15,10 +18,7 @@ static void deck_set_cancel(Deck *deck, cancel_token *token) {
 bool deck_require_cancel(Deck *deck) {
  if(deck->media_cancel) return true;
  cancel_token *token;
- if(cancel_create(&token) != result_ok) {
-  deck_emit_error(deck, nullptr, "unable to create a media cancellation token");
-  return false;
- }
+ if(cancel_create(&token) != result_ok) return emit_failure(deck, "unable to create a media cancellation token");
  deck_set_cancel(deck, token);
  deck->media_cancel = token;
  return true;
@@ -80,8 +80,7 @@ int64_t resume_pos(const Deck *deck) {
 }
 static bool deck_ensure_pipe(Deck *deck) {
  if(deck->pipeline || pipeline_create((int32_t)deck->opus_bitrate, deck->fade_frames, &deck->pipeline) == result_ok) return true;
- deck_emit_error(deck, nullptr, "unable to create the playback pipeline");
- return false;
+ return emit_failure(deck, "unable to create the playback pipeline");
 }
 static void pin_range(Deck *deck, trackrange range) {
  if(deck->range_pinned) return;
@@ -94,10 +93,7 @@ bool deck_load_track(Deck *deck) {
  if(!deck_ensure_pipe(deck)) return false;
  if(!deck_require_cancel(deck)) return false;
  trackref track_view = {};
- if(!deck_track_view(deck->current_snapshot, &track_view)) {
-  deck_emit_error(deck, nullptr, "the selected track metadata is invalid");
-  return false;
- }
+ if(!deck_track_view(deck->current_snapshot, &track_view)) return emit_failure(deck, "the selected track metadata is invalid");
  if(recovering) track_view.position_ms = deck->recover_pos_ms;
  const bool retryable_source = !text_is(deck->current_snapshot->track.source_name, "http") && !text_is(deck->current_snapshot->track.source_name, "local");
  const unsigned int max_attempts = retryable_source ? 3 : 1;
@@ -205,10 +201,7 @@ bool deck_load_track(Deck *deck) {
   deck->recover_pos_ms = -1;
   deck->last_report_ms = deck_now_ms();
   dog_note_frame(deck, deck->last_report_ms);
-  if(!deck_apply_filters(deck->pipeline, deck->current_snapshot)) {
-   deck_emit_error(deck, nullptr, "unable to apply the requested playback filters");
-   return false;
-  }
+  if(!deck_apply_filters(deck->pipeline, deck->current_snapshot)) return emit_failure(deck, "unable to apply the requested playback filters");
   return true;
  }
  return false;

@@ -8,7 +8,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 struct ParsedPatch {
  yyjson_doc *document;
  uint16_t filter_requests;

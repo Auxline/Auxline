@@ -2,9 +2,7 @@
 #include "grow.h"
 #include <stddefer.h>
 #include "expiry.h"
-#include "../media/media.h"
 #include "log/log.h"
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 static bool is_playing(const plr *player) { return player->playing && !player->paused && player->voice_status.connected; }

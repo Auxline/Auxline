@@ -3,7 +3,6 @@
 #include "wire.h"
 #include <openssl/crypto.h>
 #include <stdlib.h>
-#include <string.h>
 void creds_clear(gateway_creds *stored) {
  stored->bot_user_id[0] = '\0';
  stored->guild_id[0] = '\0';

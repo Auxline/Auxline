@@ -22,9 +22,7 @@
 #include <threads.h>
 #include "event-loop.h"
 #include <stdatomic.h>
-#include <stdio.h>
 #include <string.h>
-#include <time.h>
 void voice_link_notify(VoiceTransport *transport) { wake_notify(transport->wake_signal); }
 void voice_publish(VoiceTransport *transport) {
  publish_voice_status(&transport->status_store, atomic_load_explicit(&transport->connected, memory_order_acquire), atomic_load_explicit(&transport->ready, memory_order_acquire),

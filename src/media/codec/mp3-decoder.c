@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp3-state.h"
 #include "grow.h"
-#include "../audio/resampler.h"
 #include <math.h>
 #include <stdckdint.h>
 #include <stdlib.h>

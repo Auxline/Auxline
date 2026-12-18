@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "internal.h"
-#include <string.h>
 enum server_state { conn, receive, request_done, sendhead, send_upgrade, send_body, upgraded, closed, failed };
 struct http_server_conn {
  http_peer peer;

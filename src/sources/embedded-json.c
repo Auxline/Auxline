@@ -18,11 +18,7 @@ static bool script_skip(strview *s) {
   } else if(s->data[1] == '*') {
    size_t i = 2;
    while(i + 1 < s->size && !(s->data[i] == '*' && s->data[i + 1] == '/')) ++i;
-   if(i + 1 >= s->size) {
-    s->data += s->size;
-    s->size = 0;
-    return false;
-   }
+   if(i + 1 >= s->size) return false;
    s->data += i + 2;
    s->size -= i + 2;
   } else return true;
@@ -31,10 +27,7 @@ static bool script_skip(strview *s) {
 static bool take(strview *s, const char *token, bool word) {
  strview v = *s;
  if(!script_skip(&v)) return false;
- const size_t n = strlen(token);
- if(n > v.size || memcmp(v.data, token, n) || (word && n < v.size && id_byte((unsigned char)v.data[n]))) return false;
- v.data += n;
- v.size -= n;
+ if(!text_take(&v, token) || (word && v.size && id_byte((unsigned char)v.data[0]))) return false;
  *s = v;
  return true;
 }

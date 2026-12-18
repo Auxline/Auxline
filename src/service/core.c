@@ -24,23 +24,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 static void json_ok(route_reply *response) {
  response->status = 200;
  response->content_type = "application/json";
 }
 static bool reply_literal(route_reply *response, const char *content_type, const char *data, size_t size) {
- char *copy = malloc(size);
- if(!copy) return false;
- memcpy(copy, data, size);
+ if(!append(&response->body, data, size)) return false;
  response->status = 200;
  response->content_type = content_type;
- response->body = (jsonreply){.data = copy, .size = size, .capacity = size};
  return true;
 }
 static bool response_error(route_reply *response, int status, const char *message, strview path) {
  const char *reason = status == 413 ? "Payload Too Large" : status == 414 ? "URI Too Long" : status == 431 ? "Request Header Fields Too Large" : http_reason((unsigned)status);
  if(status >= 400 && status < 500) log_line(status == 404 ? log_debug : log_warn, "http", "rejected · %d · %.*s · %s", status, (int)path.size, path.data, message);
+ json_reply_free(&response->body);
  response->status = status;
  response->content_type = "application/json";
  return write_error(status, text_from(reason), text_from(message), path, wall_ms(), &response->body);
@@ -129,10 +126,7 @@ static bool response_info(Service *service, route_reply *response, strview path,
   info.resolver_health = true;
   info.lyrics = service->config->lyrics;
  }
- if(!info_reply(info, &response->body)) {
-  json_reply_free(&response->body);
-  return response_error(response, 500, "could not serialize server information", path);
- }
+ if(!info_reply(info, &response->body)) return response_error(response, 500, "could not serialize server information", path);
  json_ok(response);
  return true;
 }
@@ -158,7 +152,6 @@ static bool reply_health(Service *service, route_reply *response, strview path) 
  return reply_literal(response, "application/json", buffer, (size_t)length);
 }
 static bool decode_error(route_reply *response, strview path, codecrc status) {
- json_reply_free(&response->body);
  if(status == codec_invalid) return response_error(response, 400, "invalid encoded track", path);
  return response_error(response, 500, "could not decode track", path);
 }
@@ -321,7 +314,6 @@ static bool on_player_patch(Service *service, const routerequest *request, route
  const deckstatus deck_status = deck_apply_snap(service, session_id, updated, now_ms, patch->set_position || patch->set_track, &snapshot_taken);
  if(!snapshot_taken) player_free(updated);
  if(deck_status != deck_ok || !serialized) {
-  json_reply_free(&response->body);
   if(deck_status == deck_full) return response_error(response, 503, "playback worker capacity reached", request->path);
   return response_error(response, 500, deck_status != deck_ok ? "could not update playback worker" : "could not serialize player state", request->path);
  }
@@ -338,11 +330,9 @@ static bool on_player_delete(Service *service, const routerequest *request, rout
  lyrics_subscribe(service, session_id, guild_id, false, now_ms);
  core_request_stop(service, session_id, guild_id);
  response->status = 204;
- response->content_type = nullptr;
  return true;
 }
 Service *service_create(const config *config, Registry *registry, StatsCollector *stats, send_fn send, void *send_context) {
- if(strlen(config->password) > 1024) return nullptr;
  Service *service = calloc(1, sizeof(*service));
  if(!service) return nullptr;
  service->id_sessions = calloc(registry_cap, sizeof(*service->id_sessions));
@@ -371,19 +361,10 @@ bool service_free(Service *service) {
  free(service);
  return true;
 }
-bool authorize(const Service *service, strview authorization) {
- const size_t password_size = strlen(service->config->password);
- return authorization.size == password_size && memcmp(authorization.data, service->config->password, password_size) == 0;
-}
+bool authorize(const Service *service, strview authorization) { return text_is(authorization, service->config->password); }
 bool service_http(Service *service, const routerequest *request, route_reply *response) {
  *response = (route_reply){};
  if(!request->method.size || !request->path.size) return false;
- if(request->path.size > 8192) return response_error(response, 414, "request path exceeds the service limit", (strview){"", 0});
- if(request->query.size > 8192 || (request->query.size && !request->query.data)) return response_error(response, 400, "invalid request query", request->path);
- if(request->method.size > 16) return response_error(response, 400, "invalid http method", request->path);
- if(request->authorization.size > 1024) return response_error(response, 431, "authorization header exceeds the service limit", request->path);
- if(request->body_size > 65536) return response_error(response, 413, "request body exceeds the service limit", request->path);
- if(request->body_size && !request->body) return response_error(response, 400, "request body is missing", request->path);
  uint64_t now_ms = 0;
  if(!mono_ms(&now_ms)) return false;
  registry_prune(service->registry, now_ms);

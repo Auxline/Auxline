@@ -4,7 +4,6 @@
 #include "shared.h"
 #include "catalog-limits.h"
 #include <stdio.h>
-#include <stdlib.h>
 static yyjson_val *music_shelf(yyjson_val *sections, const char *first, const char *second) {
  for(size_t i = 0; i < yyjson_arr_size(sections); ++i) {
   yyjson_val *section = yyjson_arr_get(sections, i);
@@ -42,7 +41,7 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  status = yt_music_request(host, version, country, "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", "browseId", id, nullptr, (strview){}, &doc, error);
  if(status != result_ok) return status;
  strview seen[continue_limit] = {};
- char *artwork_storage = nullptr;
+ strview artwork_storage = {};
  yyjson_val *root = yyjson_doc_get_root(doc);
  yyjson_val *contents = yyjson_obj_get(root, "contents");
  yyjson_val *layout = yyjson_obj_get(contents, "twoColumnBrowseResultsRenderer");
@@ -55,7 +54,7 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  strview subtitle = yt_render_text(yyjson_obj_get(header, "subtitle"), subtitle_buffer);
  const strview kind = yt_bullet(&subtitle);
  defer {
-  free(artwork_storage);
+  text_free(artwork_storage);
   yt_free_continues(seen);
   yyjson_doc_free(doc);
  }
@@ -76,12 +75,8 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  if(token.size && progress.count < collection_max) {
   yt_save_label(&name, title);
   yt_save_label(&author, author_buffer);
-  if(artwork.size) {
-   artwork_storage = malloc(artwork.size);
-   if(!artwork_storage) return error_oom(error);
-   memcpy(artwork_storage, artwork.data, artwork.size);
-   artwork.data = artwork_storage;
-  }
+  if(artwork.size && !yt_save_token(&artwork_storage, artwork)) return error_oom(error);
+  if(artwork_storage.data) artwork = artwork_storage;
  }
  for(size_t i = 0; token.size && progress.count < collection_max && i < continue_limit; ++i) {
   if(!yt_save_token(&seen[i], token)) return error_oom(error);

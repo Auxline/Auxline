@@ -32,12 +32,6 @@ bool wave_layout(uint32_t channels, uint32_t mask, speaker_layout *layout) {
  default: return false;
  }
 }
-static bool vorbis_layout(uint32_t channels, speaker_layout *layout) {
- if(channels < 3 || channels > 8) return false;
- *layout = (speaker_layout){.channels = channels};
- for(uint32_t channel = 0; channel < channels; ++channel) layout->canonical_from_src[channel] = channel;
- return true;
-}
 bool downmix_stereo(const speaker_layout *layout, const float *source, size_t source_count, float *left, float *right) {
  if(layout->channels < 3 || layout->channels > 8 || source_count < layout->channels) return false;
  const downmix_matrix *matrix =
@@ -71,7 +65,7 @@ bool compact_stereo(float *samples, size_t sample_count, size_t frames, uint32_t
  }
  if(channels == 2) return true;
  speaker_layout layout;
- if(!vorbis_layout(channels, &layout)) return false;
+ if(channels < 3 || !set_layout(&layout, channels, (const uint32_t[]){0, 1, 2, 3, 4, 5, 6, 7})) return false;
  for(size_t frame = 0; frame < frames; ++frame) {
   float left = 0.0f;
   float right = 0.0f;

@@ -162,8 +162,7 @@ bool yt_browse_client(yyjson_doc *config, const char *name, char version[65], ch
  }
  if(!digit || !dots || dots > 5) return false;
  text_copyz(version, v);
- memcpy(country, gl.data, 2);
- country[2] = 0;
+ text_copyz(country, gl);
  return true;
 }
 strview yt_trim(strview value) {

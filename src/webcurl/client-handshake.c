@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "internal.h"
-#include <string.h>
 enum phase { conn, tx, receive, ready, failed };
 struct ws_client_upgrade {
  http_peer peer;

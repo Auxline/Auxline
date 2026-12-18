@@ -5,7 +5,6 @@
 #include "shared.h"
 #include "webcurl.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <threads.h>
 static constexpr char client_id[] = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
 static constexpr char client_secret[] = "SboVhoG9s0rNafixCSGGKXAT";
@@ -80,8 +79,7 @@ media_result yt_login(char **token, media_error_view *error) {
 }
 bool yt_set_token(strview token) {
  if(token.size >= sizeof(refresh_token)) return false;
- memcpy(refresh_token, token.data, token.size);
- refresh_token[token.size] = 0;
+ text_copyz(refresh_token, token);
  return true;
 }
 static void access_init(void) { mtx_init(&access_mutex, mtx_plain); }
@@ -100,8 +98,7 @@ static media_result refresh(int64_t now, media_error_view *error) {
  const bool valid = access.size && access.size < sizeof(access_header) - sizeof(bearer_prefix) && expires > 60;
  if(valid) {
   memcpy(access_header, bearer_prefix, sizeof(bearer_prefix) - 1);
-  memcpy(access_header + sizeof(bearer_prefix) - 1, access.data, access.size);
-  access_header[sizeof(bearer_prefix) - 1 + access.size] = 0;
+  text_copyz(access_header + sizeof(bearer_prefix) - 1, access);
   access_until = now + (expires - 60) * 1000;
  }
  const strview reason = json_field(root, "error");

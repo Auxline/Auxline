@@ -5,7 +5,6 @@
 #include <stddef.h>
 #include <stddefer.h>
 #include <stdlib.h>
-#include <string.h>
 #include <threads.h>
 static atomic_uint slots_used;
 static bool take_slot(void) {

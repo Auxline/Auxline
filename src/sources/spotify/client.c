@@ -17,12 +17,10 @@ static bool parse_resource(strview input, spotify_ref *resource) {
   static const char host[] = "open.spotify.com";
   if(input.size <= sizeof("https://") - 1u || !ascii_eq(input.data, "https://", sizeof("https://") - 1u) || srcurl_check_ref(input.data, input.size) != source_url_ok) return false;
   if(!url_catalog_path(input.data, input.size, host, sizeof(host) - 1u, &path)) return false;
-  if(path.size >= 5 && !memcmp(path.data, "intl-", 5)) {
-   const char *slash = memchr(path.data, '/', path.size);
-   if(!slash || (size_t)(slash - path.data) != 7) return false;
-   if(!ascii_alpha((unsigned char)path.data[5]) || !ascii_alpha((unsigned char)path.data[6])) return false;
-   path.size -= 8;
-   path.data = slash + 1;
+  if(text_starts(path, "intl-")) {
+   const strview locale = text_split(&path, '/');
+   if(!path.data || locale.size != 7) return false;
+   if(!ascii_alpha((unsigned char)locale.data[5]) || !ascii_alpha((unsigned char)locale.data[6])) return false;
   }
   separator = '/';
  }
@@ -47,7 +45,6 @@ media_result spotify_client_load(strview identifier, cancel_check is_cancelled, 
  static const sources_html_part metadata = {"<script id=\"__NEXT_DATA__\" type=\"application/json\">", "</script>"};
  const fetch_request request = {.url = {url, (size_t)length},
                                 .allowed_host = {"open.spotify.com", 16},
-                                .response_limit = 1024U * 1024U,
                                 .is_cancelled = is_cancelled,
                                 .cancel_context = cancel_context,
                                 .html_parts = &metadata,

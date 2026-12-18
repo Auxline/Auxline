@@ -8,7 +8,6 @@
 #include "internal/error.h"
 #include "internal/source-url.h"
 #include <stdckdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "webcurl.h"

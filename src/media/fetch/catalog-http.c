@@ -73,7 +73,6 @@ media_result http_load_track(strview identifier, cancel_token *cancel, trackref 
  bool live = false;
  if(status == media_unsupported) {
   if(error) { *error = (media_error_view){}; }
-  input = nullptr;
   uint64_t now = 0;
   if(!mono_now_ns(&now) || now > UINT64_MAX - UINT64_C(8'000'000'000)) return error_set(error, op_failed, error_internal, "live media clock unavailable");
   const uint64_t deadline = now + UINT64_C(8'000'000'000);

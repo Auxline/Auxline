@@ -7,7 +7,6 @@
 #include "pcm.h"
 #include <stdckdint.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 static_assert(8192 <= SIZE_MAX / pcm_channels / sizeof(float));
@@ -124,6 +123,10 @@ static bool reserve_decoded(media_pipeline *pipeline, size_t required) {
  pipeline->decoded_cap = required;
  return true;
 }
+static void mark_ended(media_pipeline *pipeline) {
+ pipeline->eof = true;
+ pipeline->end_reached = true;
+}
 static media_result advance_packet_pos(media_pipeline *pipeline, int64_t *sample, size_t frames, media_error_view *error) {
  int64_t start = *sample;
  if(start < -(int64_t)65536 || start > pipe_max_ms * (pcm_rate / 1000U) || frames > (size_t)INT64_MAX || start > INT64_MAX - (int64_t)frames)
@@ -195,8 +198,7 @@ static media_result decode_packet(media_pipeline *pipeline, const packet_view *p
   const int64_t packet_end = start + (int64_t)end;
   if(start >= source_end || packet_start >= source_end) {
    if(pipeline->first_output) return error_set(error, op_failed, bad_media_err, "requested source interval has no audio");
-   pipeline->eof = true;
-   pipeline->end_reached = true;
+   mark_ended(pipeline);
    return result_ok;
   }
   if(packet_end >= source_end) {
@@ -207,10 +209,7 @@ static media_result decode_packet(media_pipeline *pipeline, const packet_view *p
   }
  }
  if(begin >= end) {
-  if(reached_end) {
-   pipeline->eof = true;
-   pipeline->end_reached = true;
-  }
+  if(reached_end) mark_ended(pipeline);
   return result_ok;
  }
  if(pipeline->first_output) {
@@ -221,18 +220,14 @@ static media_result decode_packet(media_pipeline *pipeline, const packet_view *p
  const media_result appended = pending_append(pipeline, samples + begin * 2u, end - begin);
  if(appended == result_oom) return appended;
  if(appended != result_ok) return error_set(error, op_failed, bad_media_err, "decoded media exceeded pending pcm capacity");
- if(reached_end) {
-  pipeline->eof = true;
-  pipeline->end_reached = true;
- }
+ if(reached_end) mark_ended(pipeline);
  return result_ok;
 }
 static media_result pipeline_fill(media_pipeline *pipeline, int64_t decode_from, media_error_view *error) {
  size_t budget = 100'000;
  while(pipeline->pending_frames < framesamples && !pipeline->eof) {
   if(pipeline->src_end_sample && pipeline->out_pos + pipeline->pending_frames >= pipeline->src_end_sample) {
-   pipeline->eof = true;
-   pipeline->end_reached = true;
+   mark_ended(pipeline);
    break;
   }
   if(cancel_requested(pipeline)) return cancel_error(error);

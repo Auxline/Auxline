@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
+#include "form.h"
 #include "source-url.h"
 #include "utf8.h"
 #include "webcurl.h"
@@ -12,12 +13,9 @@ bool source_id_valid(const char *value, size_t length) {
  return false;
 }
 bool url_escapes_valid(const char *value, size_t length) {
- for(size_t index = 0; index < length; ++index) {
-  if(value[index] != '%') continue;
-  if(length - index < 3) return false;
-  if(ascii_hex((unsigned char)value[index + 1]) < 0 || ascii_hex((unsigned char)value[index + 2]) < 0) return false;
-  index += 2;
- }
+ unsigned char byte;
+ for(size_t index = 0; index < length; ++index)
+  if(!url_byte((strview){value, length}, &index, &byte, false)) return false;
  return true;
 }
 static unsigned char url_percent_byte(strview value, size_t offset) {
@@ -44,14 +42,12 @@ static bool url_has_control(strview value) {
  return false;
 }
 static bool url_syntax_valid(const char *value, size_t length, size_t max_bytes) {
- if(!length || length > max_bytes || memchr(value, '#', length) || memchr(value, '\\', length) || !url_escapes_valid(value, length) || !utf8_text(value, length, 2 | 1))
-  return false;
+ if(!length || length > max_bytes || !url_text_ok((strview){value, length}, false) || !url_escapes_valid(value, length) || !utf8_text(value, length, 2 | 1)) return false;
  const strview reference = {value, length};
  if(url_has_control(reference)) return false;
  static const char allowed[] = "-._~:/?@!$&'()*+,;=%[]";
  for(size_t index = 0; index < length; ++index) {
   const unsigned char character = (unsigned char)value[index];
-  if(character <= 32 || character == 127) return false;
   if(character < 0x80 && !(ascii_alnum(character) || strchr(allowed, (int)character))) return false;
  }
  return true;

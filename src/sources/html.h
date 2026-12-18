@@ -51,16 +51,9 @@ static inline strview html_decode(strview in, char *buffer, size_t capacity) {
     base = 16;
     ++k;
    }
-   if(k == entity.size) return (strview){};
-   for(; k < entity.size; ++k) {
-    unsigned char digit = (unsigned char)entity.data[k];
-    unsigned v = ascii_digit(digit)               ? (unsigned)(digit - '0')
-                 : digit >= 'a' && digit <= 'f'   ? (unsigned)(digit - 'a') + 10U
-                   : digit >= 'A' && digit <= 'F' ? (unsigned)(digit - 'A') + 10U
-                                                  : 16;
-    if(v >= base || cp > (0x10ffffU - v) / base) return (strview){};
-    cp = cp * base + v;
-   }
+   uint64_t value;
+   if(!ascii_uint(entity.data + k, entity.size - k, base, 0x10ffff, &value)) return (strview){};
+   cp = (uint32_t)value;
   } else return (strview){};
   if(!cp || (cp >= 0xd800 && cp <= 0xdfff)) return (strview){};
   size_t n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;

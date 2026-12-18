@@ -137,11 +137,7 @@ bool response_load(const load_result_view *load, jsonreply *out) {
   for(size_t i = 0; ok && i < load->track_count; ++i) ok = (!i || byte(&b, ',')) && append_encoded(&b, &load->tracks[i], false, (strview){});
   ok = ok && byte(&b, ']') && (!playlist || byte(&b, '}')) && byte(&b, '}');
  }
- if(!ok) {
-  json_reply_free(&b);
-  return reply_load_failure(bad_media_err, out);
- }
- return finish(out, &b, true);
+ return finish(out, &b, ok) || reply_load_failure(bad_media_err, out);
 }
 bool reply_player(const plr *player, int64_t time_ms, jsonreply *out) {
  jsonreply b = {};

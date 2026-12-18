@@ -42,6 +42,11 @@ static void deck_restore_seek(Deck *deck, int64_t position_ms) {
  if(deck->recover_pos_ms >= 0) deck->recover_pos_ms = position_ms;
  watchdog_set_position(deck, position_ms);
 }
+static bool fail_with(Deck *deck, const media_error_view *error, const char *detail) {
+ deck_emit_error(deck, error, detail);
+ deck_fail_pipe(deck);
+ return false;
+}
 static void deck_drop_queued(Deck *deck) {
  reset_link_queue(deck);
  deck->stale_frames = deck->frame_pos_count;
@@ -77,11 +82,7 @@ static bool restore_after_seek(Deck *deck, const char *message) {
  deck->track_completed = false;
  deck->last_report_ms = deck_now_ms();
  dog_note_frame(deck, deck->last_report_ms);
- if(!deck_apply_filters(deck->pipeline, deck->current_snapshot)) {
-  deck_emit_error(deck, nullptr, message);
-  deck_fail_pipe(deck);
-  return false;
- }
+ if(!deck_apply_filters(deck->pipeline, deck->current_snapshot)) return fail_with(deck, nullptr, message);
  pipeline_reset_levels(deck->pipeline);
  return true;
 }
@@ -128,10 +129,7 @@ bool deck_apply_seek(Deck *deck, int64_t position_ms) {
  if(seek_result != seek_completed) {
   deck_restore_seek(deck, deck->last_sent_ms);
   deck_emit_seek(deck, deck->last_sent_ms, false);
-  if(seek_result == seek_reset) {
-   deck_emit_error(deck, &error, "the media pipeline was invalidated during seek");
-   deck_fail_pipe(deck);
-  }
+  if(seek_result == seek_reset) return fail_with(deck, &error, "the media pipeline was invalidated during seek");
   return false;
  }
  deck_drop_queued(deck);
@@ -150,23 +148,12 @@ bool deck_rewind_pipe(Deck *deck, int64_t position_ms) {
   dog_note_frame(deck, deck_now_ms());
   return true;
  }
- if(!deck->current_snapshot || !deck->current_snapshot->track.seekable || deck->current_snapshot->track.stream || !deck_in_range(deck, position_ms)) {
-  deck_emit_error(deck, nullptr, "the active source cannot resume after a voice transport change");
-  deck_fail_pipe(deck);
-  return false;
- }
- if(!deck_renew_cancel(deck)) {
-  deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
-  deck_fail_pipe(deck);
-  return false;
- }
+ if(!deck->current_snapshot || !deck->current_snapshot->track.seekable || deck->current_snapshot->track.stream || !deck_in_range(deck, position_ms))
+  return fail_with(deck, nullptr, "the active source cannot resume after a voice transport change");
+ if(!deck_renew_cancel(deck)) return fail_with(deck, nullptr, "unable to refresh the media cancellation token");
  media_error_view error = {};
- const seek_outcome seek_result = deck_seek(deck->current_snapshot, deck->pipeline, deck->last_sent_ms, position_ms, true, &error);
- if(seek_result != seek_completed) {
-  deck_emit_error(deck, &error, "unable to resume the media pipeline at its last sent position");
-  deck_fail_pipe(deck);
-  return false;
- }
+ if(deck_seek(deck->current_snapshot, deck->pipeline, deck->last_sent_ms, position_ms, true, &error) != seek_completed)
+  return fail_with(deck, &error, "unable to resume the media pipeline at its last sent position");
  deck_record_position(deck, position_ms);
  deck_drop_levels(deck);
  return restore_after_seek(deck, "unable to restore playback filters after resuming");

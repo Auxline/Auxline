@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "control.h"
 #include "../timing.h"
-#include <string.h>
 void backoff_attempt(reconnect_wait *backoff) {
  if(backoff->attempts_in_row < 5) ++backoff->attempts_in_row;
 }

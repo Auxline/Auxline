@@ -24,6 +24,10 @@ struct OpusMSDecoder {
 static void fail(int *error, int n) {
  if(error) *error = n;
 }
+static void *failed(int *error, int n) {
+ fail(error, n);
+ return nullptr;
+}
 OpusEncoder *opus_encoder_create(int bitrate) {
  call_once(&init, no_init);
  OpusEncoder *s = calloc(1, sizeof *s);
@@ -39,10 +43,7 @@ int opus_encode_float(OpusEncoder *s, const float *in, int n, unsigned char *out
  return r > 0 ? r : opus_internal;
 }
 OpusDecoder *opus_decoder_new(opus_int32 rate, int ch, int *error) {
- if(rate != 48000 || ch < 1 || ch > 2) {
-  fail(error, opus_unimplemented);
-  return nullptr;
- }
+ if(rate != 48000 || ch < 1 || ch > 2) return failed(error, opus_unimplemented);
  call_once(&init, no_init);
  OpusDecoder *s = malloc(sizeof *s);
  fail(error, s ? opus_ok : opus_alloc_fail);
@@ -79,20 +80,11 @@ void opus_ms_free(OpusMSDecoder *s) {
  }
 }
 OpusMSDecoder *opus_ms_create(opus_int32 rate, int ch, int streams, int coupled, const unsigned char *map, int *error) {
- if(rate != 48000 || ch < 1 || ch > 255 || streams < 1 || streams > 255 || coupled < 0 || coupled > streams || streams + coupled > 255 || !map) {
-  fail(error, opus_bad_arg);
-  return nullptr;
- }
+ if(rate != 48000 || ch < 1 || ch > 255 || streams < 1 || streams > 255 || coupled < 0 || coupled > streams || streams + coupled > 255 || !map) return failed(error, opus_bad_arg);
  for(int j = 0; j < ch; j++)
-  if(map[j] != 255 && map[j] >= streams + coupled) {
-   fail(error, opus_bad_arg);
-   return nullptr;
-  }
+  if(map[j] != 255 && map[j] >= streams + coupled) return failed(error, opus_bad_arg);
  OpusMSDecoder *s = calloc(1, sizeof *s + (size_t)streams * sizeof *s->state);
- if(!s) {
-  fail(error, opus_alloc_fail);
-  return nullptr;
- }
+ if(!s) return failed(error, opus_alloc_fail);
  s->channels = ch;
  s->streams = streams;
  s->coupled = coupled;

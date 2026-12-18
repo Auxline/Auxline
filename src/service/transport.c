@@ -111,7 +111,7 @@ static bool on_ws_upgrade(void *user_data, const ws_req *request, const char *su
  }
  if(!discord_id_valid(request_header(request, "user-id"))) return reject_ws(reject_status, reject_body, 400, "{\"error\":\"invalid user-id header\"}");
  const strview client_name = request_header(request, "client-name");
- if(!client_name.size || client_name.size > 128) return reject_ws(reject_status, reject_body, 400, "{\"error\":\"invalid client-name header\"}");
+ if(!client_name.size) return reject_ws(reject_status, reject_body, 400, "{\"error\":\"invalid client-name header\"}");
  return true;
 }
 static void on_ws_open(void *user_data, uint64_t connection_id, const ws_req *request) {

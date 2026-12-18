@@ -2,7 +2,6 @@
 #include "media-input.h"
 #include "clock.h"
 #include <stdlib.h>
-#include <string.h>
 enum { idle, opening, active };
 static iorc check_deadline(uint64_t deadline_mono_ns) {
  uint64_t now_ns;
@@ -119,21 +118,19 @@ static iorc view_read(void *opaque, uint8_t *buffer, size_t capacity, size_t *re
  }
  return status;
 }
+static iorc view_status(const media_input *input, iorc status) { return cancel_wanted(input->cancel) ? io_cancelled : status; }
 static iorc view_seek(void *opaque, uint64_t position) {
  media_input *input = opaque;
- const iorc status = !input->ops.seek ? io_no_source : input->ops.seek(input->context, position);
- return cancel_wanted(input->cancel) ? io_cancelled : status;
+ return view_status(input, !input->ops.seek ? io_no_source : input->ops.seek(input->context, position));
 }
 static iorc view_tell(void *opaque, uint64_t *position) {
  media_input *input = opaque;
  *position = 0;
- const iorc status = !input->ops.tell ? io_no_source : input->ops.tell(input->context, position);
- return cancel_wanted(input->cancel) ? io_cancelled : status;
+ return view_status(input, !input->ops.tell ? io_no_source : input->ops.tell(input->context, position));
 }
 static iorc view_size(void *opaque, uint64_t *size, bool *known) {
  media_input *input = opaque;
- const iorc status = !input->ops.size ? io_ok : input->ops.size(input->context, size, known);
- return cancel_wanted(input->cancel) ? io_cancelled : status;
+ return view_status(input, !input->ops.size ? io_ok : input->ops.size(input->context, size, known));
 }
 static iorc view_check(void *opaque) { return media_input_check(opaque); }
 static iorc view_borrow(void *opaque, size_t count, const uint8_t **data) {

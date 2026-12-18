@@ -30,10 +30,7 @@ struct MediaTimescale {
 };
 MediaTimescale *ts_create(void) {
  MediaTimescale *timescale = calloc(1, sizeof(*timescale));
- if(timescale) {
-  timescale->resample_step = 1.0;
-  timescale->tempo = 1.0;
- }
+ if(timescale) ts_configure(timescale, 1.0, 1.0);
  return timescale;
 }
 void ts_configure(MediaTimescale *timescale, double resample_step, double tempo) {

@@ -37,7 +37,6 @@ void aead_free(VoiceAead *context) {
  aead_reset(context);
  free(context);
 }
-bool has_aesgcm(void) { return EVP_AEAD_key_length(EVP_aead_aes_256_gcm()) == crypto_key_bytes && EVP_AEAD_nonce_length(EVP_aead_aes_256_gcm()) == 12; }
 bool aead_encrypt(VoiceAead *context, uint8_t *ciphertext, size_t cipher_cap, size_t *ciphertext_size, const uint8_t *message, size_t message_length,
                   const uint8_t *additional_data, size_t aad_length, const uint8_t *nonce, size_t nonce_length) {
  return EVP_AEAD_CTX_seal(&context->aead, ciphertext, ciphertext_size, cipher_cap, nonce, nonce_length, message, message_length, additional_data, aad_length) == 1;
