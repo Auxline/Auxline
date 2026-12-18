@@ -119,7 +119,9 @@ static bool read_track(yyjson_val *node, const amazon_resource *requested, amazo
 }
 static media_result append_song(results_builder *builder, yyjson_val *node, const amazon_resource *track, strview artist, strview fallback, strview image) {
  if(!artist.size && !text_is(fallback, "VARIOUS ARTISTS") && !text_is(fallback, "Various Artists")) artist = fallback;
- return amazon_append(builder, track, json_field(node, "name"), artist, duration(json_field(node, "duration"), true), image, json_field(node, "isrcCode"));
+ char title[1024];
+ return amazon_append(builder, track, html_decode(json_field(node, "name"), title, sizeof(title)), artist, duration(json_field(node, "duration"), true), image,
+                      json_field(node, "isrcCode"));
 }
 [[gnu::noinline]] static media_result parse_album_tracks(strview html, const amazon_resource *requested, yyjson_val *root, strview default_author, strview image,
                                                          results_builder *builder, size_t *scanned, uint64_t *total, bool *has_total) {
@@ -221,10 +223,10 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
  uint64_t total = 0;
  bool has_total = false;
  if(single || album) {
-  yyjson_doc *doc = json_parse(html_script_json(html, "<script data-react-helmet=\"true\" type=\"application/ld+json\">"));
+  yyjson_doc *doc = json_parse(html_script_json(html, "type=\"application/ld+json\">"));
   yyjson_val *root = yyjson_doc_get_root(doc);
   amazon_resource identity;
-  if(!text_is(json_field(root, "@type"), single ? "MusicRecording" : "MusicAlbum") || !amazon_parse(json_field(root, "@id"), &identity) || identity.kind != requested->kind ||
+  if(!text_is(json_field(root, "@type"), single ? "MusicRecording" : "MusicAlbum") || !amazon_parse(json_field(root, "url"), &identity) || identity.kind != requested->kind ||
      !text_equal(identity.host, requested->host) || !text_equal(identity.id, requested->id)) {
    status = media_unsupported;
   } else {
@@ -234,7 +236,11 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
     ++scanned;
     amazon_resource track;
     if(read_track(root, requested, &track)) status = append_song(builder, root, &track, json_field(yyjson_obj_get(root, "byArtist"), "name"), default_author, image);
-   } else status = parse_album_tracks(html, requested, root, default_author, image, builder, &scanned, &total, &has_total);
+   } else {
+    name = html_decode(json_field(root, "name"), title_buffer, sizeof(title_buffer));
+    author = html_decode(json_field(yyjson_obj_get(root, "byArtist"), "name"), author_buffer, sizeof(author_buffer));
+    status = parse_album_tracks(html, requested, root, default_author, image, builder, &scanned, &total, &has_total);
+   }
   }
   yyjson_doc_free(doc);
  } else {

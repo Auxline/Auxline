@@ -293,7 +293,7 @@ media_result catalog_resolve_play(const media_play_id *identity, uint32_t attemp
  if(io != io_ok || cancelled) {
   media_ref_release(reference);
   if(cancelled) return error_set(error, result_cancelled, error_cancelled, "playback resolution cancelled");
-  return http_open_error(error, io, "plugin media could not be opened");
+  return http_open_error(error, io, "source media could not be opened");
  }
  *out = reference;
  return result_ok;
