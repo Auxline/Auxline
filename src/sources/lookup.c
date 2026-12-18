@@ -114,7 +114,7 @@ media_result provider_search(strview source, strview query, cancel_check is_canc
  for(size_t index = 0; index < _Countof(providers); ++index)
   if(text_is(source, providers[index].name)) p = &providers[index];
  const bool spotify = text_is(source, "spotify");
- if((!p && !spotify) || !query.size || query.size > 512) return error_bad_media(error, "invalid provider search");
+ if(!p && !spotify) return error_bad_media(error, "invalid provider search");
  size_t first = 0;
  while(first < query.size && query.data[first] == ' ') ++first;
  if(first == query.size) return error_bad_media(error, "invalid provider search");

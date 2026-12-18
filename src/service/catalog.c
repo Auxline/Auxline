@@ -128,7 +128,7 @@ void catalog_rt_load(CatalogRuntime *runtime, strview query, bool v1, ws_reply *
  if(runtime->stopped) goto unavailable;
  char identifier[2048];
  size_t size;
- if(query.size > 8192 || !route_track(query, "identifier", identifier, sizeof(identifier) - 1U, &size)) {
+ if(!route_track(query, "identifier", identifier, sizeof(identifier) - 1U, &size)) {
   send_status(response, v1, 400, "Bad Request", "Missing, ambiguous or invalid identifier");
   return;
  }

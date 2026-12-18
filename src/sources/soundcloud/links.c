@@ -58,7 +58,7 @@ bool clean_sc_link(strview value, char *output, size_t capacity, size_t *length)
  static const char *const hosts[] = {"on.soundcloud.com"};
  *length = 0;
  strview path;
- if(!public_path(value, hosts, _Countof(hosts), &path) || !path.size || path.size > 128) return false;
+ if(!public_path(value, hosts, _Countof(hosts), &path) || !path.size) return false;
  for(size_t i = 0; i < path.size; ++i) {
   const unsigned char c = (unsigned char)path.data[i];
   if(!ascii_alnum(c) && c != '-' && c != '_') return false;

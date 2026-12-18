@@ -49,7 +49,7 @@ static bool parse_resource(strview identifier, deezer_resource *resource) {
  return true;
 }
 static bool share_ok(strview identifier) {
- if(!text_take_ci(&identifier, "https://link.deezer.com/") || !text_take(&identifier, "s/") || !identifier.size || identifier.size > 128) return false;
+ if(!text_take_ci(&identifier, "https://link.deezer.com/") || !text_take(&identifier, "s/") || !identifier.size) return false;
  for(size_t i = 0; i < identifier.size; ++i) {
   const unsigned char c = (unsigned char)identifier.data[i];
   if(!ascii_alnum(c) && c != '-' && c != '_') return false;

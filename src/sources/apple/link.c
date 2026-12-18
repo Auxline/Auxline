@@ -13,7 +13,7 @@ static bool playlist_id_ok(strview id) {
 bool apple_parse_resource(strview identifier, apple_resource *resource) {
  *resource = (typeof(*resource)){};
  strview query = identifier;
- if(!identifier.size || identifier.size > 8192 || !url_chars_ok(query) || !text_take_ci(&query, "https://")) return false;
+ if(!url_chars_ok(query) || !text_take_ci(&query, "https://")) return false;
  const strview host = text_split(&query, '/');
  if(!query.data || !srcurl_matches_domain(host.data, host.size, "music.apple.com", 15)) return false;
  strview parts = text_split(&query, '?');

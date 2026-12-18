@@ -20,7 +20,7 @@ bool bc_host_matches(strview host) {
  return true;
 }
 bool bc_url(strview input, strview *host, strview *url, bool *album) {
- if(!text_starts_ci(input, "https://") || input.size > 2048) return false;
+ if(!text_starts_ci(input, "https://")) return false;
  const char *end = input.data + input.size;
  const char *slash = memchr(input.data + 8, '/', input.size - 8);
  if(!slash) return false;
@@ -149,7 +149,7 @@ static media_result bc_append(results_builder *builder, const yyjson_val *root, 
   if(!album && yyjson_get_uint(yyjson_obj_get(track, "track_id")) != current && yyjson_arr_size(tracks) != 1) continue;
   const double seconds = yyjson_get_num(yyjson_obj_get(track, "duration"));
   const strview path = json_field(track, "title_link");
-  if(!bc_stream(track).size || !(seconds > 0 && seconds <= 8'640'000) || !text_starts(path, "/track/") || path.size > 1500) continue;
+  if(!bc_stream(track).size || !(seconds > 0 && seconds <= 8'640'000) || !text_starts(path, "/track/")) continue;
   char uri[2049];
   const int n = snprintf(uri, sizeof(uri), "%.*s%.*s", (int)origin_size, canonical.data, (int)path.size, path.data);
   strview host, verified;

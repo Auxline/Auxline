@@ -24,9 +24,7 @@ static bool artist_queue_parse(yyjson_val *value, artist_queue *out) {
  const strview params = json_field(value, "params");
  yyjson_val *video_node = yyjson_obj_get(value, "videoId");
  const strview video_id = json_text(video_node);
- if((!playlist_id.size || playlist_id.size > 128 || !yt_id_chars(playlist_id, false)) || (!params.size || params.size > 4096 || !yt_id_chars(params, true)) ||
-    (video_node && !yt_video_id_ok(video_id)))
-  return false;
+ if(!playlist_id.size || !yt_id_chars(playlist_id, false) || !params.size || !yt_id_chars(params, true) || (video_node && !yt_video_id_ok(video_id))) return false;
  *out = (artist_queue){.playlist_id = playlist_id, .params = params, .video_id = video_id};
  return true;
 }

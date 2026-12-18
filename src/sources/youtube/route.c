@@ -146,7 +146,7 @@ bool route_parse(strview raw, sources_route *out) {
  if(artist || radio) {
   *out = (sources_route){.type = load_playlist, .artist = true, .radio = radio};
   raw = yt_trim(raw);
-  if(!raw.size || raw.size > 2048) return true;
+  if(!raw.size) return true;
   if(yt_artist_id_norm(raw, &out->artist_id)) {
    out->valid = true;
    return true;

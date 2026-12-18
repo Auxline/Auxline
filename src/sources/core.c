@@ -115,7 +115,7 @@ static media_result related(sources_host *host, strview seed, media_error_view *
  return found ? result_ok : error_set(error, media_unsupported, error_no_matches, "no supported recommendations");
 }
 bool yt_capture_token(strview candidate, strview *token) {
- if(!candidate.size || candidate.size > 15000 || !yt_id_chars(candidate, true) || (token->data && !text_equal(candidate, *token))) return false;
+ if(!candidate.size || !yt_id_chars(candidate, true) || (token->data && !text_equal(candidate, *token))) return false;
  *token = candidate;
  return true;
 }

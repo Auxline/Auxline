@@ -35,7 +35,7 @@ static bool reply_literal(route_reply *response, const char *content_type, const
  return true;
 }
 static bool response_error(route_reply *response, int status, const char *message, strview path) {
- const char *reason = status == 413 ? "Payload Too Large" : status == 414 ? "URI Too Long" : status == 431 ? "Request Header Fields Too Large" : http_reason((unsigned)status);
+ const char *reason = http_reason((unsigned)status);
  if(status >= 400 && status < 500) log_line(status == 404 ? log_debug : log_warn, "http", "rejected · %d · %.*s · %s", status, (int)path.size, path.data, message);
  json_reply_free(&response->body);
  response->status = status;
