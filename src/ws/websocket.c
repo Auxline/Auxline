@@ -160,9 +160,8 @@ void ws_ws_pump(ws_conn *connection) {
   do { result = ws_conn_flush(connection->ws); } while(result == wc_more);
   const size_t queued_bytes = ws_conn_queued(connection->ws);
   if((connection->close_enqueued || connection->peer_closed) && !queued_bytes && result != wc_want_write) connection->close_flushed = true;
-  if(result == wc_done) {
-   if(connection->peer_closed && !queued_bytes) connection->write_wait = 0;
-   else ws_conn_free(connection);
+  if(result == wc_done || (connection->peer_closed && connection->close_flushed)) {
+   ws_conn_free(connection);
    return;
   }
   if(result == wc_want_read || result == wc_want_write) {
@@ -175,7 +174,7 @@ void ws_ws_pump(ws_conn *connection) {
   }
   connection->write_wait = 0;
   if(connection->wait == wc_writable) connection->wait = 0;
-  if((connection->peer_closed && !queued_bytes) || !connection->send_head || connection->close_enqueued) return;
+  if(!connection->send_head || connection->close_enqueued) return;
  }
  ws_mark_ready(connection);
 }
