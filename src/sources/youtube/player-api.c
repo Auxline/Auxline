@@ -160,17 +160,17 @@ media_result sources_media(sources_host *host, strview id, uint32_t attempt, str
   } else {
    status = yt_tv_media(host, id, youtube_clients[i], requested, error);
   }
-  if(log_enabled(log_debug)) {
-   const strview detail = status == result_ok ? (strview){} : error->detail.size ? error->detail : text_from("failed");
+  const bool stop = status == result_ok || sources_cancelled(host);
+  size_t next = i + 1;
+  while(!stop && next < youtube_client_count && attempt && youtube_clients[next] != youtube_visionos) ++next;
+  const strview detail = status == result_ok ? (strview){} : error->detail.size ? error->detail : text_from("failed");
+  if(!stop && next < youtube_client_count)
+   log_line(log_warn, "youtube", "%s failed · %.*s · %.*s · %s · trying %s", names[youtube_clients[i]], (int)id.size, id.data, (int)detail.size, detail.data,
+            log_ms(webcurl_now_ms() - started).text, names[youtube_clients[next]]);
+  else if(log_enabled(log_debug))
    log_line(log_debug, "youtube", "%s · %.*s%s%.*s · %s", names[youtube_clients[i]], (int)id.size, id.data, detail.size ? " · " : "", (int)detail.size,
             detail.size ? detail.data : "", log_ms(webcurl_now_ms() - started).text);
-  }
-  if(status == result_ok || sources_cancelled(host)) return status;
-  size_t next = i + 1;
-  while(next < youtube_client_count && attempt && youtube_clients[next] != youtube_visionos) ++next;
-  if(next < youtube_client_count)
-   log_line(log_warn, "youtube", "%s failed · %.*s · %.*s · trying %s", names[youtube_clients[i]], (int)id.size, id.data, (int)error->detail.size, error->detail.data,
-            names[youtube_clients[next]]);
+  if(stop) return status;
  }
  return status;
 }
