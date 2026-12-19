@@ -64,7 +64,7 @@ versions: auxline 1.0.0, lavalink 4.3.0, nodelink 3.10.0, rezaletlink 1.7.1
 | cpu with 100 players | 1.47% | 18.64% | 11.61% | 4.08% |
 | ram with 25 players (eq + timescale) | 10.4 MiB | 649.2 MiB | 254.0 MiB | 36.6 MiB |
 | cpu with 25 players (eq + timescale) | 9.11% | 45.19% | 59.31% | 35.23% |
-| docker image | 5.0 MB | 562.2 MB | 316.4 MB | - |
+| docker image | 4.8 MB | 562.2 MB | 316.4 MB | - |
 
 that's a ryzen 9 5900x on linux 7.3. rezaletlink ran without docker because pulling its docker image failed
 
@@ -72,13 +72,13 @@ and on an old laptop (i5-4210u, 2 cores):
 
 | metric | auxline | lavalink | nodelink | rezaletlink |
 |:--|:-:|:-:|:-:|:-:|
-| ram idle | 2.3 MiB | 272.9 MiB | 196.1 MiB | 9.2 MiB |
-| ram with 1 player | 3.4 MiB | 348.9 MiB | 204.7 MiB | 14.5 MiB |
+| ram idle | 2.2 MiB | 272.9 MiB | 196.1 MiB | 9.2 MiB |
+| ram with 1 player | 3.3 MiB | 348.9 MiB | 204.7 MiB | 14.5 MiB |
 | cpu with 1 player | 0.21% | 5.43% | 3.44% | 1.50% |
-| ram with 100 players | 17.9 MiB | 411.5 MiB | 344.5 MiB | 51.5 MiB |
-| cpu with 100 players | 7.79% | 38.70% | 31.02% | 11.48% |
-| ram with 25 players (eq + timescale) | 10.4 MiB | 357.3 MiB | 257.9 MiB | 34.2 MiB |
-| cpu with 25 players (eq + timescale) | 29.13% | 131.70% | 113.05% | 91.07% |
+| ram with 100 players | 17.7 MiB | 411.5 MiB | 344.5 MiB | 51.5 MiB |
+| cpu with 100 players | 7.38% | 38.70% | 31.02% | 11.48% |
+| ram with 25 players (eq + timescale) | 10.3 MiB | 357.3 MiB | 257.9 MiB | 34.2 MiB |
+| cpu with 25 players (eq + timescale) | 27.00% | 131.70% | 113.05% | 91.07% |
 
 somehow, nodelink only sent 74% of the expected audio with eq + timescale, lol
 
