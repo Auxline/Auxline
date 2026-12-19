@@ -14,7 +14,6 @@ typedef struct gateway_queue {
  gateway_message messages[queue_cap_gw];
  size_t head;
  size_t count;
- size_t bytes;
 } gateway_queue;
 bool queue_push_gw(gateway_queue *queue, int opcode, const uint8_t *payload, size_t payload_length, gateway_control control);
 bool queue_pop_gw(gateway_queue *queue, gateway_message *message);

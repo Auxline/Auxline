@@ -4,11 +4,9 @@
 #include "catalog-limits.h"
 #include "parser.h"
 #include "fields.h"
-#include "../../media/fetch/labels.h"
 #include "internal/error.h"
 #include "../json.h"
 #include "../../media/fetch/results.h"
-#include <stdckdint.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,11 +17,6 @@ static bool no_resource(yyjson_val *response) {
  if(!yyjson_is_obj(error)) return false;
  int64_t code = 0;
  return json_integer(yyjson_obj_get(error, "code"), 800, 800, &code);
-}
-static bool paging_ok(yyjson_val *page) {
- yyjson_val *total = yyjson_obj_get(page, "total");
- yyjson_val *next = yyjson_obj_get(page, "next");
- return (!total || yyjson_is_uint(total)) && (!next || yyjson_is_null(next) || yyjson_is_str(next));
 }
 static bool has_more(yyjson_val *page, size_t scanned) {
  const yyjson_val *total = yyjson_obj_get(page, "total");
@@ -54,7 +47,7 @@ static bool set_collection(deezer_result *result, yyjson_val *metadata, strview 
                            uint64_t total_tracks) {
  char uri[96];
  const int uri_length = snprintf(uri, sizeof(uri), "https://www.deezer.com/%.*s/%.*s", (int)resource_kind.size, resource_kind.data, (int)identifier.size, identifier.data);
- if(uri_length <= 0 || (size_t)uri_length >= sizeof(uri)) return false;
+ if((size_t)uri_length >= sizeof(uri)) return false;
  collection_view collection = {.identifier = identifier, .uri = text_view(uri, (size_t)uri_length), .source_name = text_view("deezer", 6), .artwork_url = artwork};
  strview provider_kind = {};
  const bool typed = json_string_view(yyjson_obj_get(metadata, "type"), &provider_kind);
@@ -63,9 +56,9 @@ static bool set_collection(deezer_result *result, yyjson_val *metadata, strview 
  yyjson_val *artist = yyjson_obj_get(metadata, "artist");
  yyjson_val *author = (typed ? text_is(provider_kind, "album") : yyjson_is_obj(artist)) ? artist : yyjson_obj_get(metadata, "creator");
  strview name;
- if(json_string_view(yyjson_obj_get(author, "name"), &name) && label_valid(name, 512)) collection.author = name;
+ if(json_string_view(yyjson_obj_get(author, "name"), &name) && name.size) collection.author = name;
  strview link;
- if(json_string_view(yyjson_obj_get(author, "link"), &link) && artwork_ok(link)) { collection.author_url = link; }
+ if(json_string_view(yyjson_obj_get(author, "link"), &link) && link.size) { collection.author_url = link; }
  if(has_track_total) {
   collection.total_tracks = total_tracks;
   collection.has_total = true;
@@ -74,7 +67,6 @@ static bool set_collection(deezer_result *result, yyjson_val *metadata, strview 
 }
 media_result deezer_track_results(strview body, strview identifier, results_builder **out, media_error_view *error) {
  *out = nullptr;
- if(!deezer_valid_id(identifier)) return error_bad_media(error, "invalid deezer response");
  yyjson_doc *document = json_parse(body);
  defer yyjson_doc_free(document);
  yyjson_val *metadata = yyjson_doc_get_root(document);
@@ -84,22 +76,11 @@ media_result deezer_track_results(strview body, strview identifier, results_buil
   *out = results_create(load_track);
   return *out ? result_ok : error_oom(error);
  }
- if(!deezer_kind_matches(metadata, text_view("track", 5))) return error_bad_media(error, "invalid deezer response");
- char id_buffer[21];
- strview returned_id;
- if(!deezer_item_id(metadata, id_buffer, &returned_id) || !text_equal(returned_id, identifier)) return error_bad_media(error, "deezer returned a different track");
- yyjson_val *readable = yyjson_obj_get(metadata, "readable");
- if(readable && !yyjson_is_bool(readable)) return error_bad_media(error, "invalid deezer response");
- if(readable && yyjson_is_false(readable)) return error_access_denied(error, "deezer track is unavailable");
- *out = results_create(load_track);
- if(!*out) return error_oom(error);
+ if(yyjson_is_false(yyjson_obj_get(metadata, "readable"))) return error_access_denied(error, "deezer track is unavailable");
  char uri[64], isrc[13];
  trackref track;
- const bool parsed = deezer_parse_track(metadata, identifier, &track, uri, isrc);
- if(parsed && results_add_track(*out, &track)) return result_ok;
- results_free(*out);
- *out = nullptr;
- return parsed ? error_oom(error) : error_set(error, op_failed, error_network, "deezer returned incomplete track metadata");
+ if(!deezer_parse_track(metadata, identifier, &track, uri, isrc)) return error_set(error, op_failed, error_network, "deezer returned incomplete track metadata");
+ return results_single(out, &track, error);
 }
 media_result deezer_search_results(strview body, results_builder **out, media_error_view *error) {
  *out = nullptr;
@@ -113,7 +94,6 @@ media_result deezer_search_results(strview body, results_builder **out, media_er
  return results_finish(out, result, result && append_tracks(result, items, SIZE_MAX, (strview){}, true) ? result_ok : error_oom(error));
 }
 media_result deezer_parse_list(strview body, strview resource_kind, strview identifier, deezer_result *result, media_error_view *error) {
- if(!deezer_valid_id(identifier)) return error_bad_media(error, "invalid deezer response");
  yyjson_doc *document = json_parse(body);
  defer yyjson_doc_free(document);
  yyjson_val *metadata = yyjson_doc_get_root(document);
@@ -126,11 +106,7 @@ media_result deezer_parse_list(strview body, strview resource_kind, strview iden
  yyjson_val *tracks = yyjson_obj_get(metadata, "tracks");
  yyjson_val *items = yyjson_obj_get(tracks, "data");
  strview title;
- char id_buffer[21];
- strview returned_id;
- if(!deezer_kind_matches(metadata, resource_kind) || !deezer_item_id(metadata, id_buffer, &returned_id) || !text_equal(returned_id, identifier) ||
-    !json_string_view(yyjson_obj_get(metadata, "title"), &title) || !label_valid(title, 1024) || !yyjson_is_obj(tracks) || yyjson_obj_get(tracks, "error") ||
-    !yyjson_is_arr(items) || !paging_ok(tracks))
+ if(!json_string_view(yyjson_obj_get(metadata, "title"), &title) || !title.size || !yyjson_is_obj(tracks) || yyjson_obj_get(tracks, "error") || !yyjson_is_arr(items))
   return error_bad_media(error, "incomplete deezer collection metadata");
  result->builder = results_create(load_playlist);
  if(!result->builder) return error_oom(error);
@@ -158,15 +134,12 @@ media_result deezer_list_page(strview body, deezer_result *result, media_error_v
  defer yyjson_doc_free(document);
  yyjson_val *page = yyjson_doc_get_root(document);
  yyjson_val *items = yyjson_obj_get(page, "data");
- if(!yyjson_is_obj(page) || !yyjson_is_arr(items) || yyjson_arr_size(items) > collection_cap || yyjson_obj_get(page, "error") || !paging_ok(page))
-  return error_bad_media(error, "invalid deezer response");
+ if(!yyjson_is_obj(page) || !yyjson_is_arr(items) || yyjson_obj_get(page, "error")) return error_bad_media(error, "invalid deezer response");
  const size_t entry_count = yyjson_arr_size(items);
  if(entry_count) {
   const size_t limit = result->offset < collection_max ? collection_max - result->offset : 0;
   if(!append_tracks(result->builder, items, limit, text_view(result->artwork, result->artwork_size), false)) return error_oom(error);
-  size_t next_offset;
-  if(ckd_add(&next_offset, result->offset, entry_count)) return error_bad_media(error, "deezer collection offset overflow");
-  result->offset = next_offset;
+  result->offset += entry_count;
   result->more = has_more(page, result->offset) || result->total_tracks > (uint64_t)result->offset;
  }
  return result_ok;

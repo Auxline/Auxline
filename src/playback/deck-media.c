@@ -82,84 +82,47 @@ static bool deck_ensure_pipe(Deck *deck) {
  if(deck->pipeline || pipeline_create((int32_t)deck->opus_bitrate, deck->fade_frames, &deck->pipeline) == result_ok) return true;
  return emit_failure(deck, "unable to create the playback pipeline");
 }
-static void pin_range(Deck *deck, trackrange range) {
- if(deck->range_pinned) return;
- deck->active_range = range;
- deck->range_pinned = true;
-}
 bool deck_load_track(Deck *deck) {
- if(!deck->current_snapshot || !deck->current_snapshot->has_track) return false;
+ if(!deck->current_snapshot || !deck->current_snapshot->track) return false;
  const bool recovering = deck->recover_pos_ms >= 0;
  if(!deck_ensure_pipe(deck)) return false;
  if(!deck_require_cancel(deck)) return false;
- trackref track_view = {};
- if(!deck_track_view(deck->current_snapshot, &track_view)) return emit_failure(deck, "the selected track metadata is invalid");
- if(recovering) track_view.position_ms = deck->recover_pos_ms;
- const bool retryable_source = !text_is(deck->current_snapshot->track.source_name, "http") && !text_is(deck->current_snapshot->track.source_name, "local");
+ trackref track_view = deck->current_snapshot->track->view;
+ track_view.position_ms = recovering ? deck->recover_pos_ms : deck->current_snapshot->position_ms;
+ if(track_view.has_source_range && track_view.position_ms < track_view.source_start_ms) track_view.position_ms = track_view.source_start_ms;
+ const int64_t eff_end_time = deck_end_time(deck->current_snapshot);
+ const bool retryable_source = !text_is(track_view.source_name, "http") && !text_is(track_view.source_name, "local");
  const unsigned int max_attempts = retryable_source ? 3 : 1;
- bool try_range_pinned = false;
- trackrange try_range = {};
  uint32_t format = 0;
  for(unsigned int attempt = 0; attempt < max_attempts; ++attempt) {
   if(load_cancelled(deck)) return false;
   media_result status = result_ok;
-  media_reference *reference = nullptr;
+  media_reference media;
   media_error_view error = {};
   if(!deck->playback_identity) {
-   media_play_id *selected = nullptr;
-   status = catalog_select_play(deck->catalog, &track_view, deck->media_cancel, &selected, &error);
-   if(status == result_ok && selected) {
-    if(load_cancelled(deck)) {
-     free(selected);
-     return false;
-    }
-    deck->playback_identity = selected;
-   } else free(selected);
+   status = catalog_select_play(deck->catalog, &track_view, deck->media_cancel, &deck->playback_identity, &error);
+   if(status == result_ok && load_cancelled(deck)) {
+    release_identity(deck);
+    return false;
+   }
   }
-  if(status == result_ok && !deck->playback_identity) status = internal_error;
   if(status == result_ok) {
-   const strview rendition = deck->current_snapshot->wanted_rendition;
-   status = catalog_resolve_play(deck->playback_identity, format, deck->media_cancel, rendition, &reference, &error);
+   const strview rendition = deck->current_snapshot->track->rendition;
+   status = catalog_resolve_play(deck->playback_identity, format, deck->media_cancel, rendition, &media, &error);
   }
-  if(status != result_ok || !reference) {
-   media_ref_release(reference);
+  if(status != result_ok) {
    if(load_cancelled(deck)) return false;
    if(status != result_cancelled && attempt + 1U < max_attempts && deck_net_error(&error)) continue;
    if(status != result_cancelled) deck_emit_error(deck, &error, "unable to resolve the selected media source");
    return false;
   }
   if(load_cancelled(deck)) {
-   media_ref_release(reference);
+   input_release(media.input);
    return false;
   }
-  error = (media_error_view){};
-  const ref_view *media = reference_view(reference);
-  trackrange resolved_range = {};
-  const char *invalid = nullptr;
-  if(!media->input) invalid = "the selected source did not provide a readable media input";
-  else if(!deck_track_range(&track_view, deck->current_snapshot->source_range, &resolved_range) || (deck->range_pinned && !range_equal(deck->active_range, resolved_range)) ||
-          (try_range_pinned && !range_equal(try_range, resolved_range)))
-   invalid = "the resolved media source range changed during playback";
-  if(invalid) {
-   media_ref_release(reference);
-   if(!load_cancelled(deck)) deck_emit_error(deck, nullptr, invalid);
-   return false;
-  }
-  if(load_cancelled(deck)) {
-   media_ref_release(reference);
-   return false;
-  }
-  if(!try_range_pinned) {
-   try_range = resolved_range;
-   try_range_pinned = true;
-  }
-  if(resolved_range.present && track_view.position_ms < resolved_range.start_ms) track_view.position_ms = resolved_range.start_ms;
-  int64_t eff_end_time = 0;
-  const bool has_eff_end = resolve_end_time(deck->current_snapshot->end_time_ms, resolved_range.present, resolved_range.end_ms, &eff_end_time);
-  if(has_eff_end && track_view.position_ms >= eff_end_time) {
-   media_ref_release(reference);
+  if(eff_end_time && track_view.position_ms >= eff_end_time) {
+   input_release(media.input);
    if(load_cancelled(deck)) return false;
-   pin_range(deck, try_range);
    deck->pipeline_eof = true;
    deck->recover_pos_ms = -1;
    deck_drop_cancel(deck);
@@ -169,10 +132,8 @@ bool deck_load_track(Deck *deck) {
    }
    return true;
   }
-  const bool has_expected_size = media->length_known;
-  status =
-  pipeline_load(deck->pipeline, &track_view, has_expected_size, has_expected_size ? media->content_length : 0, has_eff_end, eff_end_time, media->input, deck->media_cancel, &error);
-  media_ref_release(reference);
+  status = pipeline_load(deck->pipeline, &track_view, &media, eff_end_time, deck->media_cancel, &error);
+  input_release(media.input);
   if(status != result_ok) {
    if(load_cancelled(deck)) return false;
    if(status != result_cancelled && attempt + 1U < max_attempts && deck_net_error(&error)) {
@@ -188,7 +149,6 @@ bool deck_load_track(Deck *deck) {
    deck_close_audio(deck);
    return false;
   }
-  pin_range(deck, try_range);
   deck->pipeline_loaded = true;
   deck->pipeline_eof = false;
   deck->track_completed = false;

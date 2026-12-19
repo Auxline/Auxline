@@ -3,7 +3,7 @@
 #include "ascii.h"
 #include "internal/source-url.h"
 static bool playlist_id_ok(strview id) {
- if(id.size <= 3 || id.size > 128 || memcmp(id.data, "pl.", 3)) return false;
+ if(id.size <= 3 || memcmp(id.data, "pl.", 3)) return false;
  for(size_t index = 3; index < id.size; ++index) {
   const unsigned char character = (unsigned char)id.data[index];
   if(!ascii_alnum(character) && character != '-' && character != '_') return false;

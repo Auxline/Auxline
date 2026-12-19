@@ -8,19 +8,17 @@
 static constexpr uint32_t webm_cluster_id = UINT32_C(0x1f43b675);
 static constexpr uint32_t webm_cues_id = UINT32_C(0x1c53bb6b);
 static constexpr size_t webm_max_block = 1024U * 1024U;
-static constexpr size_t track_nodes_max = 100'000;
 static constexpr uint64_t webm_tick_ns = UINT64_C(1'000'000);
 typedef struct webm_queued {
  struct webm_queued *next;
- const uint8_t *data;
- size_t size;
- int64_t timestamp_samples;
- uint32_t trim_start;
- uint32_t trim_end;
- uint32_t opus_samples;
+ packet_view view;
 } webm_queued;
+typedef struct webm_tracks {
+ uint64_t *numbers;
+ size_t count, capacity;
+} webm_tracks;
 typedef struct WebmDemuxer {
- ioref io;
+ const media_input *io;
  uint64_t position;
  uint64_t size;
  uint64_t segment_start;
@@ -31,12 +29,7 @@ typedef struct WebmDemuxer {
  uint64_t delay;
  uint64_t codec_delay_ns;
  uint64_t preroll;
- uint64_t meta_bytes;
  unsigned max_size_len, streams;
- uint64_t *prev_track_nums;
- size_t prev_track_count;
- size_t prev_track_cap;
- size_t meta_nodes;
  double duration_ticks;
  int64_t origin_sample;
  int64_t last_pts_ns;
@@ -46,7 +39,6 @@ typedef struct WebmDemuxer {
  uint64_t cluster_end;
  uint64_t cluster_start;
  uint64_t seen_through;
- bool is_webm;
  uint8_t *block;
  size_t block_capacity;
  observed_cue *cues;
@@ -55,30 +47,28 @@ typedef struct WebmDemuxer {
  cue_index observed;
  webm_queued *pending_head;
  webm_queued *pending_tail;
- bool padding_read;
  webm_queued *pending_pad_packet;
- webm_queued *owned_pad_packet;
+ webm_queued *delivered_pad_packet;
  webm_queued *laced_packets;
  webm_queued inline_packet;
  bool has_origin, has_cluster_ts;
  bool cluster_unknown, cues_loaded, cues_use_pts, start_pos, lacing;
 } WebmDemuxer;
-mediastatus webm_read_header(WebmDemuxer *d, unsigned *max_size);
+mediastatus webm_read_header(WebmDemuxer *d, bool probe);
 mediastatus webm_cursor_seek(WebmDemuxer *demuxer, uint64_t position);
 mediastatus webm_cursor_read(WebmDemuxer *demuxer, uint8_t *buffer, size_t size, uint64_t limit);
-mediastatus webm_cursor_vint(WebmDemuxer *demuxer, uint64_t limit, ebml_vint *value);
+mediastatus webm_cursor_vint(WebmDemuxer *demuxer, uint64_t limit, uint64_t *value);
 mediastatus webm_element(WebmDemuxer *demuxer, uint64_t limit, ebml_element *element);
-mediastatus webm_child(WebmDemuxer *demuxer, uint64_t end, size_t *budget, ebml_element *child);
+mediastatus webm_child(WebmDemuxer *demuxer, uint64_t end, ebml_element *child);
 mediastatus webm_int(WebmDemuxer *demuxer, const ebml_element *element, uint64_t *value);
-mediastatus webm_int_default(WebmDemuxer *demuxer, const ebml_element *element, uint64_t fallback, uint64_t *value);
+mediastatus webm_int_default(WebmDemuxer *demuxer, const ebml_element *element, uint64_t *value);
 mediastatus webm_signed_int(WebmDemuxer *demuxer, const ebml_element *element, int64_t *value);
 mediastatus webm_ns_to_samples(uint64_t nanoseconds, uint64_t *samples);
 mediastatus webm_parse_info(WebmDemuxer *demuxer, const ebml_element *parent);
-mediastatus webm_parse_tracks(WebmDemuxer *demuxer, const ebml_element *parent, mediainfo *info);
-[[nodiscard]] observed_cue *webm_cue_anchor(WebmDemuxer *demuxer, uint64_t target);
+mediastatus webm_parse_tracks(WebmDemuxer *demuxer, const ebml_element *parent, webm_tracks *tracks, mediainfo *info);
 mediastatus webm_parse_seekhead(WebmDemuxer *demuxer, const ebml_element *parent);
 mediastatus webm_load_cues(WebmDemuxer *demuxer);
-mediastatus webm_valid_cue(WebmDemuxer *demuxer, uint64_t cue_target_ns, uint64_t target_ns, uint64_t seen_pos, observed_cue *selected, int *found);
+mediastatus webm_valid_cue(WebmDemuxer *demuxer, uint64_t cue_target_ns, uint64_t target_ns, uint64_t seen_pos, observed_cue *selected, bool *found);
 static inline int16_t block_relative(const uint8_t *bytes) {
  const uint16_t bits = (uint16_t)(((uint16_t)bytes[0] << 8) | bytes[1]);
  return (int16_t)((int32_t)(bits ^ 0x8000) - 0x8000);

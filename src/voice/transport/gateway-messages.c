@@ -84,7 +84,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   const char *expected_mode = transport->cipher == aes256gcm ? "aead_aes256_gcm_rtpsize" : "aead_xchacha20_poly1305_rtpsize";
   uint8_t secret[crypto_key_bytes] = {};
   const uint16_t max_dave_version = dave_max_version(transport->dave);
-  const bool valid_version = transport->dave && uint_field(data, "dave_protocol_version", max_dave_version, &version_value);
+  const bool valid_version = uint_field(data, "dave_protocol_version", max_dave_version, &version_value);
   const bool valid_secret = gateway_read_key(data, secret);
   if(!transport->protocol_selected || transport->udp == voice_bad_udp || transport->udp_key_ready || transport->aead_context || transport->cipher == voice_cipher_none ||
      !yyjson_equals_str(mode, expected_mode) || !valid_version || !valid_secret) {

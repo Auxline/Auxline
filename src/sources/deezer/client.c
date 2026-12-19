@@ -31,7 +31,6 @@ static bool deezer_url_path(strview identifier, strview *path) {
  return false;
 }
 static bool parse_resource(strview identifier, deezer_resource *resource) {
- if(!identifier.size || identifier.size > ref_max_bytes || memchr(identifier.data, '\0', identifier.size)) return false;
  strview path = identifier;
  char separator = ':';
  if(!text_take(&path, "deezer:")) {
@@ -60,18 +59,14 @@ static bool share_target(char *buffer, size_t length, strview *decoded) {
  strview query = {buffer, length};
  *decoded = query;
  if(!text_take_ci(&query, "https://link.deezer.com/?")) return length != 0;
- if(srcurl_check_ref(buffer, length) != source_url_ok || buffer[length - 1] == '&') return false;
  strview value = {};
  while(query.size) {
   strview field = text_split(&query, '&');
   const strview key = text_split(&field, '=');
-  if(!key.size || !field.data || memchr(key.data, '%', key.size)) return false;
-  if(!text_is(key, "dest")) continue;
-  if(value.data) return false;
-  value = field;
+  if(text_is(key, "dest")) value = field;
  }
  size_t used;
- if(!url_decode(value, buffer, length, &used, false, false) || !used) return false;
+ if(!url_decode(value, buffer, length, &used, false) || !used) return false;
  *decoded = (strview){buffer, used};
  return true;
 }
@@ -80,8 +75,6 @@ static media_result fetch_url(const char *url, size_t url_length, cancel_check i
  const bool share = location != nullptr;
  const fetch_request request = {
  .url = {url, url_length},
- .allowed_host = share ? (strview){"link.deezer.com", sizeof("link.deezer.com") - 1U} : (strview){"api.deezer.com", sizeof("api.deezer.com") - 1U},
- .response_limit = share ? 64U * 1024U : 1024u * 1024u,
  .is_cancelled = is_cancelled,
  .cancel_context = cancel_context,
  .session = session,
@@ -126,7 +119,7 @@ static media_result append_pages(cancel_check is_cancelled, void *cancel_context
   char url[256];
   const size_t remaining = collection_max - offset;
   const int written = snprintf(url, sizeof(url), "%s/tracks?index=%zu&limit=%zu", base_url, offset, remaining);
-  if(written <= 0 || (size_t)written >= sizeof(url)) return error_set(error, internal_error, error_internal, "deezer collection page url construction failed");
+  if((size_t)written >= sizeof(url)) return error_set(error, internal_error, error_internal, "deezer collection page url construction failed");
   HttpReply *body = nullptr;
   media_result status = fetch(url, (size_t)written, is_cancelled, cancel_context, session, &body, error);
   if(status != result_ok) return status;
@@ -141,7 +134,6 @@ static media_result append_pages(cancel_check is_cancelled, void *cancel_context
 }
 media_result deezer_client_load(strview identifier, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
  *out = nullptr;
- if(!identifier.size) return error_set(error, result_bad_arg, bad_media_err, "invalid deezer request");
  deezer_resource resource;
  char destination[ref_max_bytes + 1U];
  if(share_ok(identifier)) {
@@ -153,7 +145,7 @@ media_result deezer_client_load(strview identifier, cancel_check is_cancelled, v
  char base_url[128];
  const int base_length =
  snprintf(base_url, sizeof(base_url), "https://api.deezer.com/%.*s/%.*s", (int)resource.type.size, resource.type.data, (int)resource.identifier.size, resource.identifier.data);
- if(base_length <= 0 || (size_t)base_length >= sizeof(base_url)) return error_set(error, internal_error, error_internal, "deezer resource url construction failed");
+ if((size_t)base_length >= sizeof(base_url)) return error_set(error, internal_error, error_internal, "deezer resource url construction failed");
  fetch_session session = {};
  const bool track = text_is(resource.type, "track");
  fetch_session *session_ptr = track ? nullptr : &session;
@@ -185,7 +177,6 @@ media_result deezer_client_search(strview query, cancel_check is_cancelled, void
  const int prefix_length = snprintf(url, sizeof(url), "https://api.deezer.com/search?limit=%zu&q=", search_max);
  size_t length = (size_t)prefix_length;
  *out = nullptr;
- if(!source_id_valid(query.data, query.size)) return error_set(error, result_bad_arg, bad_media_err, "invalid deezer request");
  if(prefix_length <= 0 || length >= sizeof(url) || !url_append_encoded(url, sizeof(url), &length, query)) {
   return error_set(error, result_bad_arg, bad_media_err, "deezer search query is too long");
  }

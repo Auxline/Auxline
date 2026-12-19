@@ -34,8 +34,8 @@ static bool parse_track(yyjson_val *node, trackref *track, char isrc[13], strvie
  }
  strview urn, title, uploader, author;
  int64_t length;
- if(!json_string_view(yyjson_obj_get(node, "urn"), &urn) || !sc_urn_valid(urn) || !search_label(yyjson_obj_get(node, "title"), &title) ||
-    !json_integer(yyjson_obj_get(node, "duration"), 1, INT64_C(8'640'000'000), &length) || !search_label(yyjson_obj_get(yyjson_obj_get(node, "user"), "username"), &uploader))
+ if(!json_string_view(yyjson_obj_get(node, "urn"), &urn) || !search_label(yyjson_obj_get(node, "title"), &title) ||
+    !json_integer(yyjson_obj_get(node, "duration"), 1, INT64_MAX, &length) || !search_label(yyjson_obj_get(yyjson_obj_get(node, "user"), "username"), &uploader))
   return false;
  if(!yyjson_equals_str(yyjson_obj_get(node, "sharing"), "public")) {
   if(denied) *denied = true;
@@ -45,7 +45,7 @@ static bool parse_track(yyjson_val *node, trackref *track, char isrc[13], strvie
  *track = track_base("soundcloud", urn, title, author, length);
  track->uri = link;
  const strview artwork = json_field(node, "artwork_url");
- if(search ? search_https_url(artwork, "https://") : artwork_ok(artwork)) {
+ if(artwork.size) {
   track->artwork_url = artwork;
   track->has_artwork_url = true;
  }
@@ -70,10 +70,9 @@ static bool item_parse(sc_item *item, yyjson_val *node) {
  char isrc[13], uri[permalink_max + 1U];
  if(!parse_track(node, &track, isrc, track_link(node, uri), false, nullptr)) return true;
  strview *fields[] = {&track.identifier, &track.title, &track.author, &track.uri, &track.artwork_url, &track.isrc};
- char *storage;
- if(!pack_text(&storage, fields, _Countof(fields), false, false)) return false;
+ item->storage = pack_text(0, fields, _Countof(fields), false);
+ if(!item->storage) return false;
  item->track = track;
- item->storage = storage;
  return true;
 }
 static void items_free(sc_item *items, size_t count) {
@@ -134,7 +133,7 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
   return error_bad_media(error, "invalid soundcloud response");
  }
  const int length = snprintf(identifier, sizeof(identifier), "soundcloud:playlists:%" PRIu64, id);
- if(length <= 0 || (size_t)length >= sizeof(identifier)) return result_bad_arg;
+ if((size_t)length >= sizeof(identifier)) return result_bad_arg;
  const size_t available = yyjson_arr_size(items);
  uint64_t total = available;
  json_uint(yyjson_obj_get(node, "track_count"), &total);
@@ -145,7 +144,7 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
                                .uri = {normalized, norm_length},
                                .total_tracks = total};
  strview optional;
- if(json_string_view(yyjson_obj_get(node, "artwork_url"), &optional) && artwork_ok(optional)) collection.artwork_url = optional;
+ if(json_string_view(yyjson_obj_get(node, "artwork_url"), &optional) && optional.size) collection.artwork_url = optional;
  if(search_label(yyjson_obj_get(yyjson_obj_get(node, "user"), "username"), &optional)) collection.author = optional;
  results_builder *result = results_create(load_playlist);
  sc_item *entries = nullptr;
@@ -154,7 +153,7 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
  defer {
   if(entries) items_free(entries, remaining);
  }
- if(!results_set_collection(result, title, &collection)) return error_oom(error);
+ if(!result || !results_set_collection(result, title, &collection)) return error_oom(error);
  const size_t limit = available < collection_max ? available : collection_max;
  size_t first = 0;
  for(; first < limit; ++first) {
@@ -231,8 +230,7 @@ media_result sc_parse_html(HttpReply *body, strview permalink, cancel_check is_c
   bool denied = false;
   if(!parse_track(item, &track, isrc, uri, false, &denied))
    return denied ? error_access_denied(error, "soundcloud track is not publicly streamable") : error_bad_media(error, "invalid soundcloud response");
-  results_builder *result = results_create(load_track);
-  return results_finish(out, result, results_add_track(result, &track) ? result_ok : error_oom(error));
+  return results_single(out, &track, error);
  }
  return yyjson_arr_size(root) ? error_set(error, media_rejected, error_no_matches, "soundcloud track or playlist not found")
                               : error_bad_media(error, "soundcloud public metadata is missing");

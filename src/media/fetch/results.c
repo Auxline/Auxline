@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "results.h"
+#include "../internal/error.h"
 #include "grow.h"
-#include <stdckdint.h>
 #include <stdint.h>
 #include <stdlib.h>
 typedef struct result_block {
@@ -20,9 +20,7 @@ static void *arena_alloc(results_builder *result, size_t size, size_t alignment)
  size_t padding = !block ? 0 : -block->used & (alignment - 1);
  if(!block || padding > block->capacity - block->used || size > block->capacity - block->used - padding) {
   const size_t capacity = size > 4096 ? size : 4096;
-  size_t alloc_size;
-  if(ckd_add(&alloc_size, sizeof(*block), capacity)) return nullptr;
-  block = malloc(alloc_size);
+  block = malloc(sizeof(*block) + capacity);
   if(!block) return nullptr;
   *block = (result_block){.next = result->blocks, .capacity = capacity};
   result->blocks = block;
@@ -37,15 +35,12 @@ static bool arena_copy(results_builder *result, strview source, strview *destina
   *destination = (strview){};
   return true;
  }
- size_t size;
- if(ckd_add(&size, source.size, 1)) return false;
- char *copy = arena_alloc(result, size, 1);
+ char *copy = arena_alloc(result, source.size + 1, 1);
  if(!copy) return false;
  *destination = text_copyz(copy, source);
  return true;
 }
 static bool copy_track(results_builder *result, const trackref *source, trackref *destination) {
- if(source->audio_track_count > 32 || (source->audio_track_count && !source->audio_tracks)) return false;
  *destination = *source;
  strview *fields[] = {&destination->identifier, &destination->source_name, &destination->title, &destination->author,
                       &destination->uri,        &destination->artwork_url, &destination->isrc};
@@ -68,12 +63,15 @@ static bool copy_track(results_builder *result, const trackref *source, trackref
  }
  return true;
 }
-results_builder *results_create(uint32_t type) {
- if(type != load_track && type != load_search && type != load_playlist) return nullptr;
+results_builder *results_create(load_kind type) {
  results_builder *result = calloc(1, sizeof(*result));
  if(!result) return nullptr;
  result->view = (load_result_view){.type = type, .selected_track = -1};
  return result;
+}
+media_result results_single(results_builder **out, const trackref *track, media_error_view *error) {
+ results_builder *result = results_create(load_track);
+ return results_finish(out, result, result && results_add_track(result, track) ? result_ok : error_oom(error));
 }
 bool results_set_collection(results_builder *result, strview name, const collection_view *source) {
  if(!arena_copy(result, name, &result->view.playlist_name)) return false;

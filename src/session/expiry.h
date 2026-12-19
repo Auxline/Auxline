@@ -25,7 +25,6 @@ struct Registry {
  size_t player_count;
  size_t playing_count;
  uint64_t next_track_gen;
- uint64_t next_src_rev;
  uint64_t next_voice_gen;
  sess *buckets[];
 };

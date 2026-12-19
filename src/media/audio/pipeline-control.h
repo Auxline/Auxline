@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "../internal/cancel.h"
 #include "../internal/error.h"
 #include "pipeline-state.h"
 #include <stdlib.h>
@@ -38,7 +37,6 @@ static inline media_result premature_end(const media_pipeline *pipeline, media_e
   return error_set(error, op_failed, error_network, "media input ended before the declared duration");
  return result_ok;
 }
-media_result pipe_decoder_error(media_error_view *error, opus_decoder_status status, int opus_error);
 static inline bool cancel_requested(const media_pipeline *pipeline) { return pipeline != nullptr && cancel_wanted(pipeline->cancel); }
 static inline media_result cancel_error(media_error_view *error) { return error_set(error, result_cancelled, error_cancelled, "pipeline operation was cancelled"); }
 static inline void reset_effects(media_pipeline *pipeline) {

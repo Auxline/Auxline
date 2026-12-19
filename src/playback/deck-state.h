@@ -20,7 +20,6 @@ struct Deck {
  atomic_bool stop_requested;
  atomic_bool finished;
  atomic_bool ready_pending;
- atomic_bool stopped_available;
  atomic_uint_fast64_t stats_sent;
  atomic_uint_fast64_t stats_nulled;
  atomic_bool stats_valid;
@@ -28,9 +27,7 @@ struct Deck {
  uint64_t frame_minute_sent;
  uint64_t minute_nulled;
  bool minute_cut;
- atomic_uint_fast64_t event_gen;
- atomic_uint_fast64_t event_revision;
- atomic_bool event_track;
+ uint64_t event_revision;
  bool events_resetting;
  deckevent terminal_error;
  bool terminal_pending;
@@ -45,7 +42,6 @@ struct Deck {
  unsigned int fade_frames;
  unsigned int seek_ramp_ms;
  unsigned int pause_ramp_ms;
- bool stop_speaking;
  event_ready_fn ready_notice;
  void *event_context;
  _Atomic(plr *) pending_snapshot;
@@ -56,11 +52,8 @@ struct Deck {
  media_pipeline *pipeline;
  VoiceTransport *transport;
  VoiceWakeSignal *wake_signal;
- uint64_t ws_fail_gen;
  bool teardown_reported;
  deck_queue event_queue;
- thrd_t consumer_thread;
- bool consumer_bound;
  atomic_uint_fast64_t lyrics_next_ms;
  atomic_bool levels_ready;
  decklevels audio_levels;
@@ -90,15 +83,14 @@ struct Deck {
  int64_t frame_ends[8];
  size_t frame_pos_head;
  size_t frame_pos_count;
- uint64_t voice_wait_start, start_since;
+ uint64_t start_since;
+ bool waiting_voice;
  deckwatch watchdog;
  int64_t last_sent_ms;
  int64_t seek_pos_ms;
  bool seek_pending;
  bool pause_pending;
  int64_t cur_pos_ms;
- trackrange active_range;
- bool range_pinned;
  uint64_t last_report_ms;
  framestats last_frames;
  bool has_outcome;
@@ -108,10 +100,7 @@ static inline void dog_start_track(Deck *deck, bool started) {
  deck->track_started = started;
  atomic_store_explicit(&deck->watchdog.track_started, started, memory_order_release);
 }
-static inline uint64_t deck_now_ms(void) {
- uint64_t now;
- return mono_ms(&now) ? now : 0;
-}
+static inline uint64_t deck_now_ms(void) { return mono_ms(); }
 static inline void dog_note_frame(Deck *deck, uint64_t progress_ms) { atomic_store_explicit(&deck->watchdog.frame_pos_ms, progress_ms, memory_order_release); }
 static inline void watchdog_set_position(Deck *deck, int64_t position_ms) {
  deck->last_sent_ms = position_ms;
@@ -125,10 +114,6 @@ static inline void deck_record_position(Deck *deck, int64_t position_ms) {
 static inline void pending_frame_set(Deck *deck, bool pending) {
  deck->has_pending_frame = pending;
  atomic_store_explicit(&deck->watchdog.pending_frame, pending, memory_order_release);
-}
-static inline trackrange deck_source_range(const Deck *deck) {
- if(deck->active_range.present) return deck->active_range;
- return deck->current_snapshot ? deck->current_snapshot->source_range : (trackrange){};
 }
 static inline bool deck_has_pending(const Deck *deck) { return atomic_load_explicit(&deck->pending_snapshot, memory_order_relaxed) != nullptr; }
 static inline bool deck_is_stopping(const Deck *deck) { return !deck || atomic_load_explicit(&deck->stop_requested, memory_order_acquire); }

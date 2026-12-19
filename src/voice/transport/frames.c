@@ -5,7 +5,6 @@
 #include "transport-state.h"
 #include "../timing.h"
 voice_result voice_send_frame(VoiceTransport *transport, encoded_frame frame) {
- if(!transport || !frame.opus || !frame.opus_length || frame.opus_length > 4096) return voice_bad_arg;
  bool queue_was_empty, deadline_moved = false;
  {
   mtx_lock(&transport->queue_mutex);
@@ -19,7 +18,7 @@ voice_result voice_send_frame(VoiceTransport *transport, encoded_frame frame) {
    const int64_t admitted_at = monotonic_ns();
    const bool recent_slot = transport->frame_slot_ns != 0 && transport->frame_slot_ns >= admitted_at - frame_spacing_ns;
    const bool buffered_resume = !recent_slot && !queue_was_empty && !atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire);
-   const int64_t lead = media_phase_ns(buffered_resume ? admitted_at : time_add_sat(admitted_at, frame_spacing_ns));
+   const int64_t lead = media_phase_ns(buffered_resume ? admitted_at : admitted_at + frame_spacing_ns);
    const int64_t earliest_frame = recent_slot && transport->frame_slot_ns < lead ? transport->frame_slot_ns : lead;
    deadline_moved = transport->next_frame_ns > earliest_frame;
    if(deadline_moved) transport->next_frame_ns = earliest_frame;

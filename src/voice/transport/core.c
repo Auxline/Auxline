@@ -115,7 +115,7 @@ void voice_schedule_retry(VoiceTransport *transport, voice_retry_error failure) 
  uint32_t jitter = 0;
  if(span > 1 && !random_uniform(span, &jitter)) jitter = 0;
  const uint32_t delay_seconds = ceiling - (span - 1U) + jitter;
- transport->next_attempt_ns = time_add_sat(monotonic_ns(), (int64_t)delay_seconds * INT64_C(1'000'000'000));
+ transport->next_attempt_ns = monotonic_ns() + (int64_t)delay_seconds * INT64_C(1'000'000'000);
  transport->reconnecting = true;
  voice_publish(transport);
 }
@@ -143,7 +143,7 @@ void refresh_speaking(VoiceTransport *transport) {
  if(!transport->speak_refresh_dirty || transport->speak_refresh_pending || !transport->speaking || transport->silence_left || transport->speaking_pending ||
     !atomic_load_explicit(&transport->ready, memory_order_acquire) || !transport->udp_key_ready || !transport->dave || !dave_send_ready(transport->dave))
   return;
- const int64_t refresh_deadline = time_add_sat(transport->last_speak_refresh_ns, INT64_C(100'000'000));
+ const int64_t refresh_deadline = transport->last_speak_refresh_ns + INT64_C(100'000'000);
  if(monotonic_ns() < refresh_deadline) return;
  if(!queue_speaking(transport, true, speaking_refresh)) return;
  transport->speak_refresh_pending = true;
@@ -163,7 +163,7 @@ void send_heartbeat(VoiceTransport *transport) {
  if(queue_payload(transport, status, payload, payload_length, control_heartbeat)) {
   transport->heartbeat_due = true;
   transport->pending_heartbeat_nonce = nonce;
-  transport->next_heartbeat_ns = time_add_sat(monotonic_ns(), (int64_t)transport->heartbeat_ms * INT64_C(1'000'000));
+  transport->next_heartbeat_ns = monotonic_ns() + (int64_t)transport->heartbeat_ms * INT64_C(1'000'000);
  }
 }
 static void queue_select_udp(VoiceTransport *transport, const discovered_addr *address) {
@@ -194,16 +194,15 @@ bool voice_start_udp(VoiceTransport *transport, const char *host, size_t host_le
  return transport->udp != voice_bad_udp;
 }
 static void serve_discovery(VoiceTransport *transport, int64_t now_ns) {
- if(!transport->discovery_pending || transport->udp == voice_bad_udp) return;
+ if(transport->udp == voice_bad_udp) return;
  if(discovery_late(&transport->discovery_schedule, now_ns)) {
   request_retry(transport, retry_udp_discovery);
   return;
  }
  uint8_t response[discovery_size + 1U];
- for(unsigned attempt = 0; attempt < 8; ++attempt) {
+ for(;;) {
   size_t received = 0;
   const udp_recv_result result = udp_recv_datagram(transport->udp, response, sizeof(response), &received);
-  if(result == recv_interrupted) continue;
   if(result == recv_would_block) break;
   if(result == recv_fatal_error) {
    request_retry(transport, retry_udp_discovery);
@@ -232,9 +231,7 @@ static void serve_keepalive(VoiceTransport *transport, int64_t now_ns) {
  if(send_budget_retry(&transport->keepalive_budget, result)) request_retry(transport, retry_udp_link);
 }
 static bool heartbeat_late(const heartbeat_watch *watchdog, int heartbeat_ms, int64_t now_ns) {
- if(heartbeat_ms <= 0 || watchdog->count < 2) return false;
- const int64_t timeout_ns = (int64_t)heartbeat_ms * INT64_C(2'000'000);
- return now_ns >= watchdog->pending[0].sent_at_ns && now_ns - watchdog->pending[0].sent_at_ns >= timeout_ns;
+ return watchdog->count >= 2 && now_ns - watchdog->pending[0].sent_at_ns >= (int64_t)heartbeat_ms * INT64_C(2'000'000);
 }
 static void service_heartbeat(VoiceTransport *transport, int64_t now_ns) {
  if(!transport->gateway_up || transport->heartbeat_ms <= 0) return;
@@ -246,7 +243,7 @@ static void service_heartbeat(VoiceTransport *transport, int64_t now_ns) {
 }
 static int64_t clamp_us(int64_t value, int64_t maximum) { return value < 1000 ? 1000 : value > maximum ? maximum : value; }
 static int64_t serve_interval_us(VoiceTransport *transport, int64_t now_ns, int64_t queued_by_ns) {
- int64_t normal_by = time_add_sat(now_ns, INT64_C(1'000'000'000));
+ int64_t normal_by = now_ns + INT64_C(1'000'000'000);
  if(transport->next_heartbeat_ns > now_ns && transport->next_heartbeat_ns < normal_by) normal_by = transport->next_heartbeat_ns;
  if(transport->handshake_by.active && transport->handshake_by.expires_at_ns > now_ns && transport->handshake_by.expires_at_ns < normal_by)
   normal_by = transport->handshake_by.expires_at_ns;
@@ -268,7 +265,7 @@ static int64_t serve_interval_us(VoiceTransport *transport, int64_t now_ns, int6
   next_frame_ns = transport->next_frame_ns;
   refresh_pending = transport->speak_refresh_pending;
   refresh_dirty = transport->speak_refresh_dirty;
-  refresh_by_ns = time_add_sat(transport->last_speak_refresh_ns, INT64_C(100'000'000));
+  refresh_by_ns = transport->last_speak_refresh_ns + INT64_C(100'000'000);
   mtx_unlock(&transport->queue_mutex);
  }
  if(control_quiet && (no_media_deadline || (!refresh_pending && !refresh_dirty && next_frame_ns > now_ns))) {
@@ -344,7 +341,7 @@ bool voice_poll_step(VoiceTransport *transport) {
  if(atomic_load_explicit(&transport->stop_requested, memory_order_acquire) || transport->terminal_close || transport->nonce_unusable) return false;
  const int64_t now = monotonic_ns();
  const int64_t interval_us = transport->gateway_invalid ? 0 : serve_interval_us(transport, now, queued_by_ns);
- transport->reactor_due_ns = time_add_sat(now, interval_us * INT64_C(1000));
+ transport->reactor_due_ns = now + interval_us * INT64_C(1000);
  return true;
 }
 bool voice_link_ready(const VoiceTransport *transport) { return transport && atomic_load_explicit(&transport->ready, memory_order_acquire); }

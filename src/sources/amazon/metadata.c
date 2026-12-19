@@ -4,7 +4,6 @@
 #include "resource.h"
 #include "catalog-limits.h"
 #include "../html.h"
-#include "../../media/fetch/labels.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,8 +88,7 @@ static size_t album_artists(strview html, album_artist *artists, size_t capacity
   const strview href = attribute(tag, "primary-href");
   strview name = attribute(tag, "secondary-text-2");
   if(!text_starts(href, "/tracks/") || href.size != 18 || !name.size) continue;
-  strview id = {href.data + 8, 10};
-  if(amazon_valid_id(id, false)) artists[count++] = (album_artist){id, name};
+  artists[count++] = (album_artist){{href.data + 8, 10}, name};
  }
  return count;
 }
@@ -129,11 +127,10 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
  const size_t size = yyjson_arr_size(tracks);
  if(!json_uint(yyjson_obj_get(root, "numTracks"), total)) *total = size;
  *has_total = true;
- const size_t collection_limit = collection_max < collection_cap ? collection_max : collection_cap;
  album_artist *artists = nullptr;
  size_t artist_count = 0;
  media_result status = result_ok;
- for(size_t i = 0; i < size && i < collection_limit && status == result_ok; ++i) {
+ for(size_t i = 0; i < size && i < collection_max && status == result_ok; ++i) {
   ++*scanned;
   yyjson_val *node = yyjson_arr_get(tracks, i);
   amazon_resource track;
@@ -142,12 +139,12 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
   char row_artist[1024];
   if(!artist.size) {
    if(!artists) {
-    artists = malloc(sizeof(*artists) * collection_limit);
+    artists = malloc(sizeof(*artists) * collection_max);
     if(!artists) {
      status = result_oom;
      break;
     }
-    artist_count = album_artists(html, artists, collection_limit);
+    artist_count = album_artists(html, artists, collection_max);
    }
    for(size_t j = 0; j < artist_count; ++j) {
     if(text_equal(track.id, artists[j].id)) {
@@ -179,10 +176,10 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
   if(text_is(attribute(tag, "aria-disabled"), "true")) continue;
   const int n = snprintf(url, sizeof(url), "https://%.*s%.*s", (int)requested->host.size, requested->host.data, (int)link.size, link.data);
   amazon_resource track;
-  if(n <= 0 || (size_t)n >= sizeof(url) || !amazon_parse((strview){url, (size_t)n}, &track) || track.kind != amazon_track) continue;
+  if((size_t)n >= sizeof(url) || !amazon_parse((strview){url, (size_t)n}, &track) || track.kind != amazon_track) continue;
   status = amazon_append(builder, &track, html_decode(attribute(tag, "primary-text"), row_title, sizeof(row_title)),
                          html_decode(attribute(tag, "secondary-text-1"), row_author, sizeof(row_author)), duration(row_duration, false),
-                         amazon_artwork(html_decode(attribute(tag, "image-src"), row_image, amazon_image_bytes)), (strview){});
+                         html_decode(attribute(tag, "image-src"), row_image, amazon_image_bytes), (strview){});
  }
  return status;
 }
@@ -215,7 +212,7 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
  if(needs_image_buf && !image_buffer) return result_oom;
  defer free(image_buffer);
  strview image = {};
- if((single || album) && image_attr.size) image = amazon_artwork(html_decode(image_attr, image_buffer, amazon_image_bytes));
+ if((single || album) && image_attr.size) image = html_decode(image_attr, image_buffer, amazon_image_bytes);
  results_builder *builder = results_create(single ? load_track : load_playlist);
  if(!builder) return result_oom;
  media_result status = result_ok;
@@ -245,19 +242,19 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
   yyjson_doc_free(doc);
  } else {
   status = parse_playlist_tracks(html, header, requested, builder, image_buffer, &scanned, &total, &has_total);
-  if(status == result_ok && image_attr.size) image = amazon_artwork(html_decode(image_attr, image_buffer, amazon_image_bytes));
+  if(status == result_ok && image_attr.size) image = html_decode(image_attr, image_buffer, amazon_image_bytes);
  }
  const size_t count = results_count(builder);
  if(status == result_ok && count && !single) {
   char url[256];
   collection_view collection = {.kind = album ? collection_album : collection_playlist, .source_name = {"amazonmusic", 11}, .identifier = requested->id};
   collection.artwork_url = image;
-  if(label_valid(author, 1024)) collection.author = author;
+  if(author.size) collection.author = author;
   if(has_total) {
    collection.total_tracks = total;
    collection.has_total = true;
   }
-  if(!label_valid(name, 1024) || !amazon_make_url(url, sizeof(url), requested, &collection.uri)) status = media_unsupported;
+  if(!name.size || !amazon_make_url(url, sizeof(url), requested, &collection.uri)) status = media_unsupported;
   else if(!results_set_collection(builder, name, &collection)) status = result_oom;
   else results_set_partial(builder, count < scanned || (has_total ? count < total : true));
  }

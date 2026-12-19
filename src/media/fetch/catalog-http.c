@@ -48,12 +48,11 @@ static media_result inspect_input(media_input *input, cancel_token *cancel, uint
  *duration_ms = 0;
  io_status = in_begin_op(input, cancel, deadline_ns);
  if(io_status != io_ok) return http_open_error(error, io_status, "media metadata inspection could not start");
- ioref io = in_borrow_io(input);
  MediaDemuxer *demuxer = nullptr;
- mediastatus media_status = demux_open(&io, 0, &demuxer);
+ mediastatus media_status = demux_open(input, 0, &demuxer);
  if(media_status == media_ok) {
   const int64_t duration = demuxer_get_info(demuxer)->duration_ms;
-  if(duration < 0 || duration > INT64_C(8'640'000'000)) media_status = invalid_media;
+  if(duration < 0) media_status = invalid_media;
   else *duration_ms = duration;
  }
  media_demuxer_close(demuxer);
@@ -66,17 +65,15 @@ media_result http_load_track(strview identifier, cancel_token *cancel, trackref 
  media_input *input = nullptr;
  int64_t duration_ms = 0;
  if(!http_id_valid(identifier)) return error_set(error, result_bad_arg, bad_media_err, "invalid direct http media identifier");
- iorc open_status = http_source_open(identifier.data, identifier.size, false, 0, false, false, &input);
+ iorc open_status = http_source_open(identifier, 0, false, false, &input);
  if(open_status != io_ok) return http_open_error(error, open_status, "direct http media could not be opened");
  media_result status = inspect_input(input, cancel, 0, &duration_ms, error);
  input_release(input);
  bool live = false;
  if(status == media_unsupported) {
   if(error) { *error = (media_error_view){}; }
-  uint64_t now = 0;
-  if(!mono_now_ns(&now) || now > UINT64_MAX - UINT64_C(8'000'000'000)) return error_set(error, op_failed, error_internal, "live media clock unavailable");
-  const uint64_t deadline = now + UINT64_C(8'000'000'000);
-  open_status = hls_src_open(identifier.data, identifier.size, cancel, deadline, &input);
+  const uint64_t deadline = mono_now_ns() + UINT64_C(8'000'000'000);
+  open_status = http_stream_open(identifier.data, identifier.size, cancel, deadline, &input);
   if(open_status != io_ok) return http_open_error(error, open_status, "live http media could not be opened");
   status = inspect_input(input, cancel, deadline, &duration_ms, error);
   input_release(input);

@@ -2,6 +2,7 @@
 #pragma once
 #include "media.h"
 enum metric_phase { metric_resolve, metric_first_audio, metric_seek };
+void metric_resolved(size_t source, media_result status);
 void metric_load(size_t source, media_result status, load_kind kind, uint32_t error);
 void metric_play(size_t source);
 void metric_end(unsigned reason);

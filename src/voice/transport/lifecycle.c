@@ -45,11 +45,7 @@ VoiceTransport *voice_link_create(const voice_config *config, voice_error *error
  atomic_init(&transport->awaiting_dave, false);
  atomic_init(&transport->ping_ms, -1);
  transport->gateway_fd = bad_socket;
- if(!wake_retain(config->wake_signal)) {
-  set_error(error, voice_error_link, "transport initialization failed");
-  destroy_link(transport);
-  return nullptr;
- }
+ wake_retain(config->wake_signal);
  transport->wake_signal = config->wake_signal;
  return transport;
 }

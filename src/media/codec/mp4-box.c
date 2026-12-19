@@ -93,10 +93,8 @@ int mp4_child_view(mp4_bytes parent, uint32_t type, mp4_bytes *child) {
  *child = (mp4_bytes){};
  if(parent.size && !parent.data) return -1;
  size_t offset = 0;
- size_t budget = 100'000;
  int found = 0;
  while(offset < parent.size) {
-  if(budget-- == 0) return -1;
   mp4_box_header box;
   mp4_bytes payload;
   if(!mp4_next_box(parent, &offset, &box, &payload)) return -1;
@@ -117,10 +115,8 @@ static int mp4_check_dref(mp4_bytes minf, uint64_t reference) {
  if(dref.size < 8 || !mp4_uint(dref, 0, 1, &version) || version || !mp4_uint(dref, 4, 4, &declared) || !reference || reference > declared) return mp4_bad_aac;
  const mp4_bytes entries = {dref.data + 8, dref.size - 8};
  size_t offset = 0;
- size_t budget = 100'000;
  uint64_t count = 0;
  while(offset < entries.size) {
-  if(budget-- == 0) return mp4_bad_aac;
   mp4_box_header box;
   mp4_bytes payload;
   if(!mp4_next_box(entries, &offset, &box, &payload)) return mp4_bad_aac;
@@ -149,7 +145,7 @@ static int mp4_aac_config(mp4_bytes esds, mp4_bytes *config) {
  }
  if(flags & 0x40) {
   uint64_t url_length = 0;
-  if(!mp4_uint(es, offset, 1, &url_length) || url_length > SIZE_MAX - offset - 1) return mp4_bad_aac;
+  if(!mp4_uint(es, offset, 1, &url_length)) return mp4_bad_aac;
   offset += 1 + (size_t)url_length;
  }
  if(flags & 0x20) {

@@ -59,11 +59,12 @@ static unsigned common_divisor(unsigned left) {
 }
 static_assert(414'720'000'000 + framesamples + resampler_radius < UINT64_MAX / 192'000);
 static bool supported_rate(unsigned rate) { return rate >= 7350 && rate <= 192'000; }
-static mediastatus window_for_rate(unsigned rate, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window) {
- if(!supported_rate(rate) || !source_samples || !count || count > framesamples || output_start > 414'720'000'000) return invalid_media;
+mediastatus get_window(const MediaResampler *resampler, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window) {
+ if(output_start > 414'720'000'000) return invalid_media;
+ const unsigned rate = resampler->rate;
  const uint64_t first_base = output_start * rate / pcm_rate;
  const uint64_t last_base = (output_start + count - 1U) * rate / pcm_rate;
- if(last_base >= source_samples) return media_busy;
+ if(last_base >= source_samples) return invalid_media;
  if(rate == pcm_rate) {
   *window = (resampler_window){.first = first_base, .last = last_base};
  } else {
@@ -132,23 +133,15 @@ void resampler_free(MediaResampler *resampler) {
  phase_unlock();
  free(garbage);
 }
-mediastatus get_window(const MediaResampler *resampler, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window) {
- return window_for_rate(resampler->rate, source_samples, output_start, count, window);
-}
-bool resampler_render(const MediaResampler *resampler, const float *samples, size_t sample_count, resampler_window range, uint64_t source_samples, unsigned channels,
-                      uint64_t output_start, unsigned count, float *output, size_t output_count) {
- if(channels != 1 && channels != 2) return false;
+void resampler_render(const MediaResampler *resampler, const float *samples, resampler_window range, uint64_t source_samples, unsigned channels, uint64_t output_start,
+                      unsigned count, float *output) {
  const unsigned rate = resampler->rate;
- resampler_window required = {};
- if(window_for_rate(rate, source_samples, output_start, count, &required) != media_ok || range.first != required.first || range.last != required.last) return false;
- if(sample_count != (range.last - range.first + 1) * channels || output_count != (size_t)count * channels) return false;
  const float normalize = 1.0f / 32768.0f;
  if(rate == pcm_rate) {
-  for(size_t index = 0; index < output_count; ++index) output[index] = samples[index] * normalize;
-  return true;
+  for(size_t index = 0; index < (size_t)count * channels; ++index) output[index] = samples[index] * normalize;
+  return;
  }
  const size_t phase_count = resampler->phase_count;
- if(!phase_count) return false;
  const uint64_t position = output_start * rate;
  int64_t base = (int64_t)(position / pcm_rate);
  unsigned remainder = (unsigned)(position % pcm_rate);
@@ -216,5 +209,4 @@ bool resampler_render(const MediaResampler *resampler, const float *samples, siz
   }
   if(phase >= phase_count) phase -= phase_count;
  }
- return true;
 }

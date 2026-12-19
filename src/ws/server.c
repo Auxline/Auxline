@@ -5,7 +5,6 @@
 #include "websocket.h"
 #include "webcurl.h"
 #include <errno.h>
-#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,11 +45,6 @@ static void signal_locked(struct ws_server *server) {
   server->loop_failed = true;
   server->stopping = true;
  }
-}
-void ws_server_signal(struct ws_server *server) {
- ws_lock(server);
- signal_locked(server);
- ws_unlock(server);
 }
 static ws_result queue_locked(ws_server *server, ws_command *command) {
  if(server->stopping || !server->loop) return ws_closed;
@@ -207,7 +201,7 @@ static void ws_accept(struct ws_server *server) {
   connection->fd = http_server_fd(connection->http);
   connection->phase = ws_http_reading;
   connection->wait = ws_wait_flag(result);
-  connection->deadline_ms = deadline_after(ws_now_ms(), ws_idle_ms);
+  connection->deadline_ms = webcurl_now_ms() + ws_idle_ms;
   connection->next = server->connections;
   if(server->connections) server->connections->previous = connection;
   server->connections = connection;
@@ -279,16 +273,6 @@ static void ws_service_ready(struct ws_server *server) {
 }
 static void ws_begin_shutdown(struct ws_server *server) {
  static const char reason[] = "server shutting down";
- bool begin = false;
- ws_lock(server);
- if(!server->shutdown_started) {
-  server->stopping = true;
-  server->shutdown_started = true;
-  server->shutdown_by_ms = deadline_after(ws_now_ms(), 2000);
-  begin = true;
- }
- ws_unlock(server);
- if(!begin) return;
  server->callbacks.shutdown(server->user_data);
  ws_close_listener(server);
  for(ws_conn *connection = server->connections; connection != nullptr;) {
@@ -322,51 +306,57 @@ static void ws_drop_commands(struct ws_server *server) {
   commands = next;
  }
 }
+void ws_server_set_tick(ws_server *server, uint32_t interval_ms, ws_tick_fn tick) {
+ server->tick = tick;
+ server->tick_interval_ms = interval_ms;
+ server->next_tick_ms = webcurl_now_ms() + interval_ms;
+}
 ws_result ws_server_run(ws_server *server) {
  ws_result status = ws_ok;
  webcurl_event events[128];
  ws_lock(server);
- const bool closed = server->destroyed || !server->loop;
- const bool already_running = server->running;
- if(!closed && !already_running) server->running = true;
+ server->running = true;
  ws_unlock(server);
- if(closed) return ws_closed;
- if(already_running) return ws_bad_arg;
- server->next_sweep_ms = deadline_after(ws_now_ms(), 250);
+ int64_t next_sweep = webcurl_now_ms() + 250;
+ int64_t shutdown_by = 0;
  for(;;) {
   size_t count = 0;
   ws_lock(server);
   const bool stopping = server->stopping;
-  const bool shutdown_started = server->shutdown_started;
   ws_unlock(server);
-  if(stopping && !shutdown_started) ws_begin_shutdown(server);
+  if(stopping && !shutdown_by) {
+   shutdown_by = webcurl_now_ms() + 2000;
+   server->next_tick_ms = INT64_MAX;
+   ws_begin_shutdown(server);
+  }
   ws_run_commands(server);
-  const int64_t now = ws_now_ms();
-  const int64_t next_timer = ws_run_timers(server, now);
-  if(now >= server->next_sweep_ms) {
+  const int64_t now = webcurl_now_ms();
+  if(now >= server->next_tick_ms) {
+   ws_lock(server);
+   const bool active = !server->stopping;
+   ws_unlock(server);
+   if(active) server->tick(server, server->user_data);
+   server->next_tick_ms = webcurl_now_ms() + server->tick_interval_ms;
+  }
+  if(now >= next_sweep) {
    ws_sweep(server, now);
-   server->next_sweep_ms = deadline_after(now, 250);
+   next_sweep = now + 250;
   }
   ws_service_ready(server);
   ws_free_dead(server);
   ws_lock(server);
   const bool loop_failed = server->loop_failed;
+  const size_t queued = server->command_count;
   ws_unlock(server);
   if(loop_failed) {
    status = ws_io_error;
    break;
   }
-  ws_lock(server);
-  const size_t queued = server->command_count;
-  const int64_t shutdown_by = server->shutdown_by_ms;
-  const bool draining = server->shutdown_started;
-  ws_unlock(server);
-  if(draining && !server->connection_count && !queued) break;
-  if(draining && now >= shutdown_by) break;
-  int64_t deadline = deadline_after(now, 5000);
-  if(next_timer < deadline) deadline = next_timer;
-  if(server->next_sweep_ms < deadline) deadline = server->next_sweep_ms;
-  if(draining && shutdown_by < deadline) deadline = shutdown_by;
+  if(shutdown_by && ((!server->connection_count && !queued) || now >= shutdown_by)) break;
+  int64_t deadline = now + 5000;
+  if(server->next_tick_ms < deadline) deadline = server->next_tick_ms;
+  if(next_sweep < deadline) deadline = next_sweep;
+  if(shutdown_by && shutdown_by < deadline) deadline = shutdown_by;
   if(queued || server->ready_count) deadline = now;
   const webcurl_result result = webcurl_loop_wait(server->loop, events, _Countof(events), &count, deadline);
   if(result == wc_timeout) continue;
@@ -399,15 +389,15 @@ ws_result ws_server_run(ws_server *server) {
 void ws_server_stop(ws_server *server) {
  ws_lock(server);
  server->stopping = true;
+ signal_locked(server);
  ws_unlock(server);
- ws_server_signal(server);
 }
 void ws_server_destroy(ws_server *server) {
  ws_lock(server);
  server->stopping = true;
  if(server->running) {
+  signal_locked(server);
   ws_unlock(server);
-  ws_server_signal(server);
   return;
  }
  if(server->destroyed) {
@@ -424,7 +414,6 @@ void ws_server_destroy(ws_server *server) {
  ws_unlock(server);
  webcurl_loop_free(loop);
  ws_drop_commands(server);
- ws_drop_timers(server);
  ws_server_release(server);
 }
 ws_result ws_server_post(ws_server *server, ws_task_fn callback, void *user_data, ws_destroy_fn destroy) {
@@ -451,7 +440,6 @@ ws_result reply_send(ws_reply *response, unsigned int status, const char *conten
  ws_lock(server);
  if(response->state != ws_reply_open) result = response->state == ws_reply_aborted ? ws_closed : ws_responded;
  else if(server->stopping || !server->loop) result = ws_closed;
- else if(response->references == UINT_MAX) result = ws_queue_full;
  else if((result = queue_locked(server, command)) == ws_ok) {
   response->references++;
   response->state = ws_reply_queued;
@@ -472,7 +460,6 @@ ws_result ws_ws_send(ws_server *server, uint64_t connection_id, const void *payl
  ws_command *command;
  ws_message *message;
  ws_result result;
- if(payload_length > ws_message_max) return ws_too_large;
  const size_t message_bytes = sizeof(*message) + payload_length;
  if(opcode == ws_text && !utf8_valid(payload, payload_length)) return ws_bad_arg;
  command = calloc(1, sizeof(*command));

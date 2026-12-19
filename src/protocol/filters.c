@@ -66,14 +66,14 @@ static const struct {
                                     field_default("rightToRight", channel_mix.right_to_right, 0.0, 1.0, 1.0F),
                                     {}}},
 {rot_filter, (const filter_field[]){field_def("rotationHz", rotation, 0.0, 0.0), {}}},
-{dist_filter, (const filter_field[]){field_def("sinOffset", distortion.sin_offset, -1000.0, 1000.0),
-                                     field_default("sinScale", distortion.sin_scale, -1000.0, 1000.0, 1.0F),
-                                     field_def("cosOffset", distortion.cos_offset, -1000.0, 1000.0),
-                                     field_default("cosScale", distortion.cos_scale, -1000.0, 1000.0, 1.0F),
-                                     field_def("tanOffset", distortion.tan_offset, -1000.0, 1000.0),
-                                     field_default("tanScale", distortion.tan_scale, -1000.0, 1000.0, 1.0F),
-                                     field_def("offset", distortion.offset, -1000.0, 1000.0),
-                                     field_default("scale", distortion.scale, -1000.0, 1000.0, 1.0F),
+{dist_filter, (const filter_field[]){field_def("sinOffset", distortion.sin_offset, 0.0, 0.0),
+                                     field_default("sinScale", distortion.sin_scale, 0.0, 0.0, 1.0F),
+                                     field_def("cosOffset", distortion.cos_offset, 0.0, 0.0),
+                                     field_default("cosScale", distortion.cos_scale, 0.0, 0.0, 1.0F),
+                                     field_def("tanOffset", distortion.tan_offset, 0.0, 0.0),
+                                     field_default("tanScale", distortion.tan_scale, 0.0, 0.0, 1.0F),
+                                     field_def("offset", distortion.offset, 0.0, 0.0),
+                                     field_default("scale", distortion.scale, 0.0, 0.0, 1.0F),
                                      {}}},
 {vib_filter, (const filter_field[]){field_default("frequency", vibrato.frequency, 0.0, 14.0, 2.0F), field_default("depth", vibrato.depth, 0.0, 1.0, 0.5F), {}}},
 {time_filter,
@@ -131,7 +131,7 @@ filters_status filters_parse(const yyjson_val *root, filter_patch *patch, bool c
  while((key = yyjson_obj_iter_next(&iterator))) {
   size_t i = 0;
   while(i < filter_count && !yyjson_equals_str(key, filter_names[i])) ++i;
-  if(i == filter_count) return filters_unsupported;
+  if(i == filter_count) return filters_invalid;
   patch->requested |= 1U << i;
   const yyjson_val *value = yyjson_obj_iter_get_val(key);
   size_t slot = 0;
@@ -139,6 +139,8 @@ filters_status filters_parse(const yyjson_val *root, filter_patch *patch, bool c
   const filters_status status = i == eq_filter ? parse_equalizer(value, patch) : parse_object(value, patch, specs[slot].id, specs[slot].fields, compat);
   if(status != filters_ok) return status;
  }
+ if((patch->values.present & (1U << vib_filter)) && patch->values.vibrato.depth <= 0.0f) return filters_invalid;
+ if((patch->values.present & (1U << trem_filter)) && patch->values.tremolo.depth <= 0.0f) return filters_invalid;
  return filters_ok;
 }
 bool append_filters(jsonreply *buffer, const plr *player) {

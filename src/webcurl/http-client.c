@@ -17,8 +17,8 @@ static webcurl_result fail(webcurl_http_client *c, webcurl_result r) {
  c->body = (webcurl_bytes){};
  return r;
 }
-webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head, uint64_t max_body, size_t max_request, size_t read_capacity) {
- webcurl_http_client *c = http_peer_create(stream, false, max_head, max_body, sizeof(*c), read_capacity, 0);
+webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head, size_t max_request, size_t read_capacity) {
+ webcurl_http_client *c = http_peer_create(stream, false, max_head, UINT64_MAX, sizeof(*c), read_capacity, 0);
  if(c) c->request_cap = max_request;
  return c;
 }

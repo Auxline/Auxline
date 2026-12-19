@@ -18,7 +18,7 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
  if(token_copy(&sc_token, refresh, output)) return result_ok;
  HttpReply *page = nullptr;
  long code = 0;
- media_result status = search_get(context, text_from("https://soundcloud.com/"), "soundcloud.com", nullptr, 0, false, &page, &code, error);
+ media_result status = search_get(context, text_from("https://soundcloud.com/"), nullptr, 0, &page, &code, error);
  if(status == result_ok && code != 200) status = error_set(error, media_rejected, error_network, "soundcloud home page request failed");
  char assets[16][256];
  size_t asset_count = 0;
@@ -34,7 +34,7 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
  bool found = false;
  for(size_t index = asset_count; status != result_cancelled && status != result_oom && !found && index-- > 0;) {
   HttpReply *script = nullptr;
-  status = search_get(context, text_from(assets[index]), "a-v2.sndcdn.com", nullptr, 0, false, &script, &code, error);
+  status = search_get(context, text_from(assets[index]), nullptr, 0, &script, &code, error);
   defer reply_free(script);
   if(status != result_ok || code != 200) continue;
   const strview js = reply_text(script);
@@ -62,16 +62,16 @@ media_result sc_fetch_tracks(const uint64_t *ids, size_t count, fetch_session *s
   if(status != result_ok) return status;
   char url[search_url_len];
   int n = snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/tracks?client_id=%s&ids=", token);
-  if(n <= 0 || (size_t)n >= sizeof(url)) return result_bad_arg;
+  if((size_t)n >= sizeof(url)) return result_bad_arg;
   size_t length = (size_t)n;
   for(size_t i = 0; i < count; ++i) {
    n = snprintf(url + length, sizeof(url) - length, "%s%" PRIu64, i ? "," : "", ids[i]);
-   if(n <= 0 || (size_t)n >= sizeof(url) - length) return result_bad_arg;
+   if((size_t)n >= sizeof(url) - length) return result_bad_arg;
    length += (size_t)n;
   }
   HttpReply *body = nullptr;
   long code = 0;
-  status = search_get_session(&context, session, (strview){url, length}, "api-v2.soundcloud.com", nullptr, 0, false, &body, &code, error);
+  status = search_get_session(&context, session, (strview){url, length}, nullptr, 0, &body, &code, error);
   if(status == result_ok && code == 200) *out = json_parse(reply_text(body));
   reply_free(body);
   if(status != result_ok) return status;
@@ -83,13 +83,13 @@ media_result sc_fetch_tracks(const uint64_t *ids, size_t count, fetch_session *s
  return error_set(error, media_rejected, error_network, "soundcloud collection track request failed");
 }
 bool sc_playable(yyjson_val *policy) { return yyjson_equals_strn(policy, "ALLOW", 5) || yyjson_equals_strn(policy, "MONETIZE", 8); }
-media_result sc_media(strview id, fetch_session *session, cancel_check is_cancelled, void *cancel_context, media_sink sink, void *sink_context, media_error_view *error) {
+media_result sc_media(sources_host *host, strview id, uint32_t, strview, media_error_view *error) {
  if(!sc_urn_valid(id)) return error_bad_media(error, "invalid soundcloud request");
  uint64_t numeric_id;
  const size_t prefix = sizeof("soundcloud:tracks:") - 1;
  if(!ascii_uint(id.data + prefix, id.size - prefix, 10, UINT64_MAX, &numeric_id)) return error_bad_media(error, "invalid soundcloud request");
  yyjson_doc *document = nullptr;
- media_result status = sc_fetch_tracks(&numeric_id, 1, session, is_cancelled, cancel_context, &document, error);
+ media_result status = sc_fetch_tracks(&numeric_id, 1, &host->session, sources_cancelled, host, &document, error);
  if(status != result_ok) return status;
  yyjson_val *track = yyjson_arr_get(yyjson_doc_get_root(document), 0);
  yyjson_val *transcodings = yyjson_obj_get(yyjson_obj_get(track, "media"), "transcodings");
@@ -105,7 +105,7 @@ media_result sc_media(strview id, fetch_session *session, cancel_check is_cancel
    strview url;
    if(rank <= quality || !yyjson_is_false(yyjson_obj_get(item, "snipped")) || !yyjson_equals_strn(yyjson_obj_get(format, "protocol"), "hls", 3) ||
       !yyjson_equals_strn(yyjson_obj_get(format, "mime_type"), "audio/mp4; codecs=\"mp4a.40.2\"", sizeof("audio/mp4; codecs=\"mp4a.40.2\"") - 1U) ||
-      !json_string_view(yyjson_obj_get(item, "url"), &url) || !search_https_url(url, "https://api-v2.soundcloud.com/media/"))
+      !json_string_view(yyjson_obj_get(item, "url"), &url) || url.size > search_url_len)
     continue;
    selected = url;
    quality = rank;
@@ -116,7 +116,7 @@ media_result sc_media(strview id, fetch_session *session, cancel_check is_cancel
  if(endpoint_size) memcpy(endpoint, selected.data, endpoint_size);
  yyjson_doc_free(document);
  if(!endpoint_size) return error_set(error, media_unsupported, error_no_source, "soundcloud public aac stream unavailable");
- const search_context context = {is_cancelled, cancel_context};
+ const search_context context = {sources_cancelled, host};
  char token[token_bytes + 1U];
  for(unsigned attempt = 0; attempt < 2; ++attempt) {
   status = sc_client_id(&context, attempt != 0, token, error);
@@ -127,16 +127,15 @@ media_result sc_media(strview id, fetch_session *session, cancel_check is_cancel
    return error_bad_media(error, "soundcloud media endpoint too long");
   HttpReply *body = nullptr;
   long code = 0;
-  status = search_get_session(&context, session, (strview){endpoint, length}, "api-v2.soundcloud.com", nullptr, 0, false, &body, &code, error);
+  status = search_get_session(&context, &host->session, (strview){endpoint, length}, nullptr, 0, &body, &code, error);
   if(status != result_ok) return status;
   yyjson_doc *manifest_doc = code == 200 ? json_parse(reply_text(body)) : nullptr;
   reply_free(body);
   if(code == 200) {
    defer yyjson_doc_free(manifest_doc);
    strview manifest;
-   if(!json_string_view(yyjson_obj_get(yyjson_doc_get_root(manifest_doc), "url"), &manifest) || !search_https_url(manifest, "https://playback.media-streaming.soundcloud.cloud/"))
-    return error_bad_media(error, "invalid soundcloud response");
-   return sink(sink_context, &(ref_view){.url = manifest, .hls = true}) ? result_ok : result_oom;
+   if(!json_string_view(yyjson_obj_get(yyjson_doc_get_root(manifest_doc), "url"), &manifest)) return error_bad_media(error, "invalid soundcloud response");
+   return publish_media(host, (ref_view){.url = manifest, .hls = true}) ? result_ok : result_oom;
   }
   if(code != 401 && code != 403) break;
  }

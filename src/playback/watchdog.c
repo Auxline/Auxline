@@ -4,8 +4,7 @@ static void clear_pending(deckwatch *watchdog) {
  watchdog->pending_active = false;
  watchdog->pending_since_ms = 0;
 }
-void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, const trackrange *active_range, const trackrange *snapshot_range,
-                             uint64_t now_ms) {
+void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, uint64_t now_ms) {
  const bool was_active = atomic_load_explicit(&watchdog->active, memory_order_relaxed);
  const bool track_gen_changed = watchdog->track_gen != track_gen;
  const bool voice_gen_changed = watchdog->voice_gen != voice_gen;
@@ -32,9 +31,6 @@ void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_ge
  if(!active || reset_window) clear_pending(watchdog);
  watchdog->track_gen = track_gen;
  watchdog->voice_gen = voice_gen;
- if(active_range->present) watchdog->source_range = *active_range;
- else if(snapshot_range) watchdog->source_range = *snapshot_range;
- else watchdog->source_range = (typeof(watchdog->source_range)){};
  atomic_store_explicit(&watchdog->active, active, memory_order_release);
  watchdog->suspended = false;
  watchdog->suspend_ms = 0;
@@ -84,11 +80,7 @@ bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active
   return false;
  }
  if(watchdog->pending_active) {
-  if(now_ms >= watchdog->pending_since_ms) {
-   const uint64_t paused_ms = now_ms - watchdog->pending_since_ms;
-   if(watchdog->last_frame_pos_ms <= UINT64_MAX - paused_ms) watchdog->last_frame_pos_ms += paused_ms;
-   else watchdog->last_frame_pos_ms = now_ms;
-  }
+  watchdog->last_frame_pos_ms += now_ms - watchdog->pending_since_ms;
   clear_pending(watchdog);
  }
  if(watchdog->event_emitted || !watchdog->last_frame_pos_ms || now_ms < watchdog->last_frame_pos_ms || now_ms - watchdog->last_frame_pos_ms < 10000) return false;
@@ -96,9 +88,7 @@ bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active
  .kind = track_stuck,
  .track_gen = watchdog->track_gen,
  .voice_gen = watchdog->voice_gen,
- .link_gen = status->generation,
  .position_ms = (int64_t)atomic_load_explicit(&watchdog->position_ms, memory_order_acquire),
- .source_range = watchdog->source_range,
  };
  return true;
 }

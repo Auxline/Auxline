@@ -283,7 +283,6 @@ webcurl_result webcurl_stream_wait(webcurl_stream *s, webcurl_result interest, i
  struct pollfd f = {.fd = s->fd, .events = interest == wc_want_read ? POLLIN : POLLOUT};
  for(;;) {
   int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
   if(now >= deadline) return wc_timeout;
   int64_t left = deadline - now;
   int code = poll(&f, 1, left > INT_MAX ? INT_MAX : (int)left);

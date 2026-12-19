@@ -12,6 +12,5 @@ typedef struct amazon_resource {
 bool amazon_valid_id(strview id, bool community);
 bool amazon_parse(strview input, amazon_resource *r);
 bool amazon_make_url(char *buffer, size_t capacity, const amazon_resource *r, strview *out);
-strview amazon_artwork(strview value);
 media_result amazon_append(results_builder *builder, const amazon_resource *r, strview title, strview author, int64_t length, strview image, strview isrc);
 media_result amazon_parse_page(strview html, const amazon_resource *requested, results_builder **out, media_error_view *error);

@@ -35,7 +35,6 @@ typedef struct ws_conn {
  bool registered;
  bool paused;
  bool ready;
- bool body_too_large;
  uint8_t *body;
  size_t body_length;
  size_t body_capacity;

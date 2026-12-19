@@ -25,7 +25,6 @@ static inline strview text_copyz(char *buffer, strview value) {
  return text_view(buffer, value.size);
 }
 static inline strview text_from(const char *text) { return text_view(text, strlen(text)); }
-static inline bool text_fits(strview text, size_t max_size) { return text.size <= max_size; }
 static inline bool text_equal(strview left, strview right) { return left.size == right.size && memcmp(left.data, right.data, left.size) == 0; }
 static inline bool text_equal_ci(strview left, strview right) { return left.size == right.size && ascii_eq(left.data, right.data, left.size); }
 static inline bool text_is(strview text, const char *literal) { return text_equal(text, text_from(literal)); }

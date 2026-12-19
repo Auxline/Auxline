@@ -7,7 +7,6 @@
 #include "resource.h"
 #include "../public-streams.h"
 #include "../json.h"
-#include "../../media/fetch/labels.h"
 #include "internal/error.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,13 +25,13 @@ const char *const amazon_domains[13] = {"music.amazon.com",
                                         "music.amazon.ca",
                                         "music.amazon.com.au",
                                         nullptr};
-bool amazon_host_matches(strview host) {
+static bool amazon_host_matches(strview host) {
  for(const char *const *domain = amazon_domains; *domain; ++domain)
   if(text_is(host, *domain)) return true;
  return false;
 }
 bool amazon_valid_id(strview id, bool community) {
- if(community ? id.size < 32 || id.size > 80 : id.size != 10) return false;
+ if(community ? !id.size : id.size != 10) return false;
  for(size_t i = 0; i < id.size; ++i) {
   const unsigned char c = (unsigned char)id.data[i];
   if(!((c >= 'A' && c <= 'Z') || (ascii_digit(c)) || (community && c >= 'a' && c <= 'z'))) return false;
@@ -46,7 +45,7 @@ static const char *const paths[] = {
 [amazon_user_list] = "user-playlists",
 };
 bool amazon_parse(strview input, amazon_resource *r) {
- if(!input.data || input.size > 4096 || memchr(input.data, 0, input.size) || !text_take(&input, "https://")) return false;
+ if(!input.data || !text_take(&input, "https://")) return false;
  r->host = text_split(&input, '/');
  if(!input.data || !amazon_host_matches(r->host)) return false;
  const strview kind = text_split(&input, '/');
@@ -89,15 +88,13 @@ bool amazon_parse(strview input, amazon_resource *r) {
  return true;
 }
 bool amazon_make_url(char *buffer, size_t capacity, const amazon_resource *r, strview *out) {
- int n =
- snprintf(buffer, capacity, "https://%.*s/%s/%.*s", (int)r->host.size, r->host.data, (unsigned)r->kind < _Countof(paths) ? paths[r->kind] : "", (int)r->id.size, r->id.data);
- if(n <= 0 || (size_t)n >= capacity) return false;
+ int n = snprintf(buffer, capacity, "https://%.*s/%s/%.*s", (int)r->host.size, r->host.data, paths[r->kind], (int)r->id.size, r->id.data);
+ if((size_t)n >= capacity) return false;
  *out = (strview){buffer, (size_t)n};
  return true;
 }
-strview amazon_artwork(strview value) { return text_starts(value, "https://m.media-amazon.com/images/") && label_valid(value, 8192) ? value : (strview){}; }
 media_result amazon_append(results_builder *builder, const amazon_resource *r, strview title, strview author, int64_t length, strview image, strview isrc) {
- if(!label_valid(title, 1024) || !label_valid(author, 1024) || length <= 0) return result_ok;
+ if(!title.size || !author.size || length <= 0) return result_ok;
  char url[256];
  strview uri;
  if(!amazon_make_url(url, sizeof(url), r, &uri)) return result_bad_arg;
@@ -113,9 +110,7 @@ media_result amazon_load(strview identifier, cancel_check cancelled, void *conte
  for(unsigned attempt = 0; attempt < 3; ++attempt) {
   if(!amazon_make_url(url, sizeof(url), &r, &target)) break;
   fetch_request request = {.url = target,
-                           .allowed_host = r.host,
                            .user_agent = {"Googlebot", 9},
-                           .response_limit = 4U * 1024U * 1024U,
                            .is_cancelled = cancelled,
                            .cancel_context = context,
                            .redirect_location = location,
@@ -136,7 +131,7 @@ media_result amazon_load(strview identifier, cancel_check cancelled, void *conte
   if(code < 300 || code >= 400 || !dest.size) break;
   if(text_starts(dest, "/")) {
    int n = snprintf(relative, sizeof(relative), "https://%.*s%.*s", (int)r.host.size, r.host.data, (int)dest.size, dest.data);
-   if(n <= 0 || (size_t)n >= sizeof(relative)) break;
+   if((size_t)n >= sizeof(relative)) break;
    dest = (strview){relative, (size_t)n};
   }
   if(!amazon_parse(dest, &next) || next.kind != r.kind || !text_equal(next.host, r.host)) break;
@@ -167,7 +162,7 @@ static media_result search_tracks(yyjson_val *root, results_builder **out, media
    yyjson_val *node = yyjson_obj_get(yyjson_arr_get(edges, j), "node");
    const strview id = json_field(node, "id");
    int64_t seconds;
-   if(!amazon_valid_id(id, false) || !json_integer(yyjson_obj_get(node, "duration"), 1, 8'640'000, &seconds)) continue;
+   if(!json_integer(yyjson_obj_get(node, "duration"), 1, 8'640'000, &seconds)) continue;
    yyjson_val *artists = yyjson_obj_get(yyjson_obj_get(node, "contributingArtists"), "edges");
    char names[1024];
    size_t used = 0;
@@ -175,7 +170,7 @@ static media_result search_tracks(yyjson_val *root, results_builder **out, media
     yyjson_val *edge = yyjson_arr_get(artists, k);
     if(!text_is(json_field(edge, "role"), "PRIMARY")) continue;
     const strview name = json_field(yyjson_obj_get(edge, "node"), "name");
-    if(label_valid(name, sizeof(names))) (void)artist_append(names, sizeof(names), &used, name);
+    if(name.size) (void)artist_append(names, sizeof(names), &used, name);
    }
    strview image = {};
    int64_t best = 0;
@@ -183,7 +178,7 @@ static media_result search_tracks(yyjson_val *root, results_builder **out, media
    for(size_t k = 0; k < yyjson_arr_size(images); ++k) {
     yyjson_val *item = yyjson_arr_get(images, k);
     int64_t width;
-    const strview url = amazon_artwork(json_field(item, "url"));
+    const strview url = json_field(item, "url");
     if(url.size && json_integer(yyjson_obj_get(item, "width"), 1, INT64_MAX, &width) && width > best) {
      best = width;
      image = url;
@@ -202,11 +197,9 @@ static media_result search_tracks(yyjson_val *root, results_builder **out, media
 }
 media_result amazon_search(strview query, cancel_check cancelled, void *context, results_builder **out, media_error_view *error) {
  *out = nullptr;
- if(!label_valid(query, 512)) return error_bad_media(error, "invalid amazon music request");
+ if(!query.size) return error_bad_media(error, "invalid amazon music request");
  fetch_request request = {.url = text_from("https://music.amazon.com/config.json?clientApplication=hornet"),
-                          .allowed_host = text_from("music.amazon.com"),
                           .user_agent = text_from(browser_user_agent),
-                          .response_limit = 256U * 1024U,
                           .is_cancelled = cancelled,
                           .cancel_context = context};
  yyjson_doc *config = nullptr;
@@ -222,9 +215,9 @@ media_result amazon_search(strview query, cancel_check cancelled, void *context,
   defer yyjson_doc_free(config);
   for(size_t i = 0; i < _Countof(fields); ++i) {
    const strview value = json_field(root, fields[i][0]);
-   if(!value.size || value.size > 200) return error_set(error, media_rejected, error_network, "amazon music session metadata is missing");
+   if(!value.size) return error_set(error, media_rejected, error_network, "amazon music session metadata is missing");
    const int n = snprintf(values[i], sizeof(values[i]), "%s: %.*s", fields[i][1], (int)value.size, value.data);
-   if(n <= 0 || (size_t)n >= sizeof(values[i])) return result_bad_arg;
+   if((size_t)n >= sizeof(values[i])) return result_bad_arg;
    headers[i + 3U] = (strview){values[i], (size_t)n};
   }
  }
@@ -235,7 +228,7 @@ media_result amazon_search(strview query, cancel_check cancelled, void *context,
                                 "{result{edges{node{... on Track{id title duration isrc images{url width} contributingArtists{edges{role "
                                 "node{name}}}}}}}}}",
                                 search_max);
- if(op_length <= 0 || (size_t)op_length >= sizeof(operation)) return result_bad_arg;
+ if((size_t)op_length >= sizeof(operation)) return result_bad_arg;
  yyjson_mut_doc *payload = yyjson_mut_doc_new(nullptr);
  if(!payload) return result_oom;
  yyjson_mut_val *object = yyjson_mut_obj(payload);
@@ -250,7 +243,6 @@ media_result amazon_search(strview query, cancel_check cancelled, void *context,
  yyjson_mut_doc_free(payload);
  if(!json) return result_oom;
  request.url = text_from("https://gql.music.amazon.com/");
- request.allowed_host = text_from("gql.music.amazon.com");
  request.headers = headers;
  request.header_count = _Countof(headers);
  request.body = (strview){json, length};

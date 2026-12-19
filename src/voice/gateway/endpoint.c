@@ -2,13 +2,7 @@
 #include "endpoint.h"
 #include "ascii.h"
 #include <string.h>
-static bool discord_domain_ok(const char *host, size_t length) {
- static constexpr char suffix[] = ".discord.media";
- if(length == sizeof("discord.media") - 1 && !memcmp(host, "discord.media", sizeof("discord.media") - 1)) return true;
- return length > sizeof(suffix) - 1 && memcmp(host + length - (sizeof(suffix) - 1), suffix, sizeof(suffix) - 1) == 0;
-}
 bool endpoint_parse(const char *text, size_t text_length, gateway_endpoint *endpoint) {
- if(!text_length || text_length > 512) return false;
  if(text_length >= 6 && !memcmp(text, "wss://", 6)) {
   text += 6;
   text_length -= 6;
@@ -36,11 +30,8 @@ bool endpoint_parse(const char *text, size_t text_length, gateway_endpoint *endp
  if(!host_length || host_length > 251UL - 1U) return false;
  if(text[host_length - 1] == '.') --host_length;
  if(!host_length || !ascii_hostname(text, host_length)) return false;
- char normalized[251] = {};
- for(size_t i = 0; i < host_length; ++i) normalized[i] = (char)ascii_lower((unsigned char)text[i]);
- if(!discord_domain_ok(normalized, host_length)) return false;
  *endpoint = (typeof(*endpoint)){.host_length = host_length, .target_length = path_length + sizeof("?v=8") - 1U, .port = (int)port};
- memcpy(endpoint->host, normalized, host_length);
+ memcpy(endpoint->host, text, host_length);
  memcpy(endpoint->target, path, path_length);
  memcpy(endpoint->target + path_length, "?v=8", sizeof("?v=8"));
  return true;

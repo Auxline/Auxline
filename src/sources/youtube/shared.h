@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "../../media/fetch/labels.h"
 #include "internal/error.h"
 #include "internal/source-url.h"
 #include "ascii.h"
@@ -14,7 +13,7 @@ static inline int64_t yt_seconds_ms(strview v) {
  uint64_t n;
  return v.size <= 7 && ascii_uint(v.data, v.size, 10, yt_max_ms / 1000, &n) ? (int64_t)n * 1000 : 0;
 }
-static inline bool yt_https_url(strview url) { return url.size >= 9 && url.size <= 8192 && text_starts(url, "https://") && url_text_ok(url, true); }
+static inline bool yt_https_url(strview url) { return text_starts(url, "https://") && url_text_ok(url, true); }
 static inline void yt_save_label(strview *label, char *buffer) {
  if(label->size && label->data != buffer) {
   memcpy(buffer, label->data, label->size);
@@ -31,13 +30,11 @@ strview yt_render_text(yyjson_val *node, char buffer[1024]);
 void yt_free_continues(strview seen[continue_limit]);
 bool yt_id_chars(strview id, bool token);
 bool yt_save_token(strview *slot, strview token);
-bool yt_saved_token(const strview *seen, size_t count, strview token);
 bool yt_find_renderer(yyjson_val *root, const char *key, size_t levels, yyjson_val **found);
-bool yt_capture_token(strview candidate, strview *token);
+void yt_capture_token(strview candidate, strview *token);
 typedef enum { token_playlist, token_album, token_radio } yt_token_kind;
-bool yt_list_token(yyjson_val *list, strview *token, yt_token_kind kind);
+void yt_list_token(yyjson_val *list, strview *token, yt_token_kind kind);
 strview yt_bullet(strview *rest);
-bool yt_browse_client(yyjson_doc *config, const char *name, char version[65], char country[3]);
 trackref yt_track(strview id, strview title, strview author, int64_t length, strview artwork, bool music, char uri[64]);
 strview yt_thumbnail(yyjson_val *v);
 strview yt_trim(strview value);
@@ -53,5 +50,7 @@ media_result yt_cast_select(sources_host *host, yyjson_val *root, strview script
 media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_position, int64_t position, media_error_view *error);
 bool yt_playlist_id_ok(strview id);
 bool yt_mix_id(strview id);
-[[nodiscard]] yyjson_doc *yt_extract_page(sources_host *host, strview page, const char *marker);
+typedef enum { yt_web, yt_music, yt_embedded } yt_client;
+media_result yt_innertube(sources_host *host, yt_client client, const char *endpoint, const char *key, strview value, const char *params, strview video_id, yyjson_doc **out,
+                          media_error_view *error);
 media_result yt_search(sources_host *host, strview query, media_error_view *error);

@@ -12,7 +12,6 @@ typedef struct media_resolver media_resolver;
 typedef struct cancel_token cancel_token;
 typedef struct results_builder media_load_result;
 typedef struct media_play_id media_play_id;
-typedef struct media_reference media_reference;
 typedef struct media_input media_input;
 typedef struct media_pipeline media_pipeline;
 typedef enum media_result : uint32_t {
@@ -60,7 +59,7 @@ typedef struct collection_view {
  uint64_t known_dur_ms;
 } collection_view;
 typedef struct load_result_view {
- uint32_t type;
+ load_kind type;
  bool has_collection, partial;
  const trackref *tracks;
  size_t track_count;
@@ -68,18 +67,12 @@ typedef struct load_result_view {
  int32_t selected_track;
  collection_view collection;
 } load_result_view;
-typedef struct ref_view {
- strview url;
- uint64_t content_length;
+typedef struct media_reference {
  media_input *input;
- bool length_known, immutable, hls;
-} ref_view;
-typedef struct resolve_tally {
- uint64_t ok;
- uint64_t failed;
-} resolve_tally;
+ uint64_t content_length;
+} media_reference;
 struct ws_server;
-typedef void (*resolver_done_fn)(void *user_data, media_result status, media_load_result *result, const media_error_view *error);
+typedef void (*resolver_done_fn)(void *user_data, media_result status, const media_load_result *result, const media_error_view *error);
 typedef void (*data_free_fn)(void *user_data);
 typedef struct resolver_snapshot {
  size_t workers;
@@ -140,40 +133,37 @@ typedef struct metersnap {
  float freq_probes[2][meter_bands];
 } metersnap;
 media_result cancel_create(cancel_token **out);
+void cancel_retain(cancel_token *token);
 void cancel_release(cancel_token *token);
 void cancel_request(cancel_token *token);
 bool cancel_wanted(const cancel_token *token);
 struct config;
 media_result catalog_create(const struct config *cfg, media_catalog **out);
 size_t catalog_names(const media_catalog *catalog, strview *names);
-resolve_tally resolve_counts(const media_catalog *catalog, size_t index);
 media_result catalog_select_play(media_catalog *catalog, const trackref *track, cancel_token *cancel, media_play_id **out, media_error_view *error);
-media_result catalog_resolve_play(const media_play_id *identity, uint32_t attempt, cancel_token *cancel, strview rendition, media_reference **out, media_error_view *error);
+media_result catalog_resolve_play(const media_play_id *identity, uint32_t attempt, cancel_token *cancel, strview rendition, media_reference *out, media_error_view *error);
 void results_free(media_load_result *result);
 void results_view(const media_load_result *result, load_result_view *view);
-void media_ref_release(media_reference *reference);
-[[nodiscard]] const ref_view *reference_view(const media_reference *reference);
 void input_retain(media_input *input);
 void input_release(media_input *input);
 media_result resolver_create(media_catalog *catalog, struct ws_server *server, media_resolver **out);
 media_result resolver_resolve(media_resolver *resolver, strview identifier, cancel_token *cancel, resolver_done_fn completion, void *user_data, data_free_fn free_user_data);
 void resolver_snapshot_take(media_resolver *resolver, resolver_snapshot *snapshot);
-media_result resolver_stop(media_resolver *resolver);
+void resolver_stop(media_resolver *resolver);
 media_result resolver_release(media_resolver *resolver);
 media_result pipeline_create(int32_t bitrate, uint32_t fade_frames, media_pipeline **out);
-media_result pipeline_load(media_pipeline *pipeline, const trackref *track, bool has_expected_size, uint64_t expected_size, bool has_play_end_ms, int64_t play_end_ms,
-                           media_input *input, cancel_token *cancel, media_error_view *error);
+media_result pipeline_load(media_pipeline *pipeline, const trackref *track, const media_reference *media, int64_t play_end_ms, cancel_token *cancel, media_error_view *error);
 void pipeline_seek_ramp(media_pipeline *pipeline, uint32_t duration_ms, bool fade_in);
 bool pipeline_seek_faded(const media_pipeline *pipeline);
 void pipeline_pause_ramp(media_pipeline *pipeline, uint32_t duration_ms, bool fade_in);
 bool pipeline_pause_faded(const media_pipeline *pipeline);
 media_result pipeline_next_frame(media_pipeline *pipeline, media_frame_view *frame, media_error_view *error);
 seek_outcome pipeline_seek(media_pipeline *pipeline, int64_t position_ms, media_error_view *error);
-media_result pipeline_set_end(media_pipeline *pipeline, bool has_play_end_ms, int64_t play_end_ms, int64_t resume_ms, bool *continues, media_error_view *error);
+media_result pipeline_set_end(media_pipeline *pipeline, int64_t play_end_ms, int64_t resume_ms, bool *continues, media_error_view *error);
 media_result pipeline_set_cancel(media_pipeline *pipeline, cancel_token *cancel);
 void pipeline_set_volume(media_pipeline *pipeline, int32_t volume_percent);
-media_result pipeline_set_bitrate(media_pipeline *pipeline, int32_t bitrate);
-media_result pipeline_set_smoothing(media_pipeline *pipeline, uint32_t frames);
+void pipeline_set_bitrate(media_pipeline *pipeline, int32_t bitrate);
+void pipeline_set_smoothing(media_pipeline *pipeline, uint32_t frames);
 bool pipeline_filters(media_pipeline *pipeline, const filter_values *values);
 void pipeline_enable_levels(media_pipeline *pipeline, bool enabled);
 void pipeline_reset_levels(media_pipeline *pipeline);

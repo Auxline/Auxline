@@ -8,7 +8,6 @@ typedef struct voice_transport VoiceTransport;
 typedef struct voice_wake_signal VoiceWakeSignal;
 typedef enum voice_result : uint32_t {
  voice_ok = 0,
- voice_bad_arg = 2,
  voice_bad_creds = 3,
  voice_already_running = 4,
  voice_not_ready = 5,

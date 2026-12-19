@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "resolver-state.h"
-#include "../internal/cancel.h"
 #include "../internal/source-url.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <threads.h>
 static constexpr size_t queue_cap = 256;
 static void resolver_free(media_resolver *resolver) {
- cancel_release(resolver->shutdown_token);
  cnd_destroy(&resolver->ready);
  mtx_destroy(&resolver->mutex);
  free(resolver);
@@ -15,7 +13,7 @@ static void resolver_free(media_resolver *resolver) {
 static void resolver_free_tasks(resolver_task *tasks) {
  while(tasks) {
   resolver_task *next = tasks->next;
-  resolver_task_free(tasks, true);
+  resolver_task_free(tasks);
   tasks = next;
  }
 }
@@ -42,23 +40,25 @@ static resolver_task *prune_cancelled(media_resolver *resolver) {
  resolver->tail = link;
  return cancelled;
 }
-media_result resolver_stop(media_resolver *resolver) {
+void resolver_stop(media_resolver *resolver) {
+ if(!resolver->workers_started) return;
  resolver_lock(resolver);
- const bool was_stopping = atomic_exchange_explicit(&resolver->stopping, true, memory_order_release);
+ atomic_store_explicit(&resolver->stopping, true, memory_order_release);
  resolver_task *cancelled = resolver->head;
  resolver->head = nullptr;
  resolver->tail = &resolver->head;
  resolver->cancelled_early += resolver->queued;
  resolver->queued = 0;
+ for(size_t i = 0; i < resolver->workers_started; ++i) cancel_request(resolver->workers[i].active);
  resolver_unlock(resolver);
- if(!was_stopping) cancel_request(resolver->shutdown_token);
  cnd_broadcast(&resolver->ready);
  resolver_free_tasks(cancelled);
- for(; resolver->workers_joined < resolver->workers_started; ++resolver->workers_joined) thrd_join(resolver->workers[resolver->workers_joined], nullptr);
- return result_ok;
+ for(size_t i = 0; i < resolver->workers_started; ++i) thrd_join(resolver->workers[i].thread, nullptr);
+ resolver->workers_started = 0;
 }
 static int resolver_worker(void *context) {
- media_resolver *resolver = context;
+ resolver_slot *slot = context;
+ media_resolver *resolver = slot->resolver;
  for(;;) {
   resolver_lock(resolver);
   while(!resolver->head && !atomic_load_explicit(&resolver->stopping, memory_order_acquire)) (void)cnd_wait(&resolver->ready, &resolver->mutex);
@@ -73,12 +73,13 @@ static int resolver_worker(void *context) {
   if(cancel_wanted(task->cancel)) {
    ++resolver->cancelled_early;
    resolver_unlock(resolver);
-   resolver_task_free(task, true);
+   resolver_task_free(task);
    continue;
   }
   ++resolver->active;
+  slot->active = task->cancel;
   resolver_unlock(resolver);
-  resolver_run_task(resolver, task);
+  resolver_run_task(slot, task);
  }
  return 0;
 }
@@ -93,13 +94,10 @@ media_result resolver_create(media_catalog *catalog, struct ws_server *server, m
  resolver->tail = &resolver->head;
  mtx_init(&resolver->mutex, mtx_plain);
  cnd_init(&resolver->ready);
- const media_result cancel_status = cancel_create(&resolver->shutdown_token);
- if(cancel_status != result_ok) {
-  resolver_free(resolver);
-  return cancel_status;
- }
  for(size_t index = 0; index < _Countof(resolver->workers); ++index) {
-  if(thrd_create(&resolver->workers[index], resolver_worker, resolver) != thrd_success) {
+  resolver_slot *slot = &resolver->workers[index];
+  slot->resolver = resolver;
+  if(thrd_create(&slot->thread, resolver_worker, slot) != thrd_success) {
    resolver_release(resolver);
    return result_oom;
   }
@@ -121,7 +119,6 @@ media_result resolver_resolve(media_resolver *resolver, strview identifier, canc
  task->identifier = identifier;
  task->source = source;
  task->cancel = cancel;
- cancel_retain(cancel);
  task->completion = completion;
  task->user_data = user_data;
  task->free_user_data = free_user_data;
@@ -135,6 +132,7 @@ media_result resolver_resolve(media_resolver *resolver, strview identifier, canc
   ++resolver->rejected;
   status = media_rejected;
  } else {
+  cancel_retain(cancel);
   *resolver->tail = task;
   resolver->tail = &task->next;
   ++resolver->queued;
@@ -144,7 +142,7 @@ media_result resolver_resolve(media_resolver *resolver, strview identifier, canc
  }
  resolver_unlock(resolver);
  resolver_free_tasks(cancelled);
- resolver_task_free(task, false);
+ free(task);
  return status;
 }
 void resolver_snapshot_take(media_resolver *resolver, resolver_snapshot *snapshot) {

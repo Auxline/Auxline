@@ -2,7 +2,7 @@
 #pragma once
 #include "sources.h"
 typedef struct sources_route {
- uint32_t type;
+ load_kind type;
  strview video, list, query, artist_id;
  int64_t position;
  bool has_position;

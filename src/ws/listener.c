@@ -22,7 +22,7 @@ static bool ws_open_listener(struct ws_server *server, const char *host, uint16_
  webcurl_result result;
  const size_t length = strlen(host);
  if(length <= url_host_max) memcpy(url.host, host, length + 1U);
- if(length > url_host_max || webcurl_url_resolve(&url, nullptr, &address, 1, &count) != wc_ok || !count) {
+ if(length > url_host_max || webcurl_url_resolve(&url, &address, 1, &count) != wc_ok || !count) {
   ws_set_error(error, error_capacity, "unable to resolve bind address");
   return false;
  }
@@ -50,7 +50,7 @@ ws_result ws_server_create(const char *host, uint16_t port, const ws_callbacks *
   ws_set_error(error, error_capacity, "unable to allocate server state");
   return ws_oom;
  }
- *server = (struct ws_server){.callbacks = *callbacks, .user_data = user_data, .listener = bad_socket, .references = 1, .next_conn_id = 1, .next_timer_id = 1};
+ *server = (struct ws_server){.callbacks = *callbacks, .user_data = user_data, .listener = bad_socket, .references = 1, .next_conn_id = 1};
  mtx_init(&server->lock, mtx_plain);
  server->loop = webcurl_loop_create();
  if(!server->loop) {

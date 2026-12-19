@@ -14,7 +14,7 @@ static bool split_parameter(strview raw, const char *name, strview *out) {
 }
 bool route_decode_param(strview raw, char *buffer, size_t capacity, strview *out) {
  size_t used;
- if(!url_decode(raw, buffer, capacity, &used, false, true)) return false;
+ if(!url_decode(raw, buffer, capacity, &used, true)) return false;
  *out = (strview){buffer, used};
  return true;
 }
@@ -114,7 +114,7 @@ static bool route_base(strview raw, sources_route *out) {
  if(music_host && text_take(&path, "browse/MPREb")) {
   out->type = load_playlist;
   out->album = true;
-  out->valid = !out->list.data && !video.data && !out->has_position && path.size > 0 && path.size <= 120;
+  out->valid = !out->list.data && !video.data && !out->has_position;
   out->list = (strview){path.data - 5, path.size + 5};
   out->valid &= yt_playlist_id_ok(out->list);
   return true;
@@ -164,11 +164,5 @@ bool route_parse(strview raw, sources_route *out) {
  const bool valid = route_base(raw, &seed) && seed.valid && yt_video_id_ok(seed.video) && (!music || yt_video_id_ok(raw) || text_starts(raw, "https://music.youtube.com/watch?"));
  *out = (sources_route){.type = load_search, .related = true, .music = music, .valid = valid};
  if(valid) out->video = seed.video;
- return true;
-}
-bool sources_matches(strview identifier, uint32_t *type) {
- sources_route r;
- if(!route_parse(identifier, &r)) return false;
- *type = r.type;
  return true;
 }

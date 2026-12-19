@@ -20,7 +20,8 @@ typedef struct album_progress {
 } album_progress;
 static media_result album_append(sources_host *host, album_progress *progress, yyjson_val *shelf, strview author, strview artwork, strview *token, media_error_view *error) {
  yyjson_val *items = yyjson_obj_get(shelf, "contents");
- if(!yyjson_is_arr(items) || !yt_list_token(shelf, token, token_album)) return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");
+ if(!yyjson_is_arr(items)) return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");
+ yt_list_token(shelf, token, token_album);
  progress->scanned += yyjson_arr_size(items);
  for(size_t i = 0; i < yyjson_arr_size(items) && progress->count < collection_max; ++i) {
   char title[1024], artist[1024], uri[64];
@@ -34,11 +35,8 @@ static media_result album_append(sources_host *host, album_progress *progress, y
  return result_ok;
 }
 media_result yt_music_album(sources_host *host, strview id, media_error_view *error) {
- char version[65], country[3];
- media_result status = yt_music_config(host, version, country, error);
- if(status != result_ok) return status;
  yyjson_doc *doc = nullptr;
- status = yt_music_request(host, version, country, "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", "browseId", id, nullptr, (strview){}, &doc, error);
+ media_result status = yt_innertube(host, yt_music, "browse", "browseId", id, nullptr, (strview){}, &doc, error);
  if(status != result_ok) return status;
  strview seen[continue_limit] = {};
  strview artwork_storage = {};
@@ -58,11 +56,11 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
   yt_free_continues(seen);
   yyjson_doc_free(doc);
  }
- if(!label_valid(name, 1024) || (!text_is(kind, "Album") && !text_is(kind, "Single") && !text_is(kind, "EP")))
+ if(!name.size || (!text_is(kind, "Album") && !text_is(kind, "Single") && !text_is(kind, "EP")))
   return error_set(error, media_rejected, bad_media_err, "youtube music album header unavailable");
  const bool is_album = text_is(kind, "Album");
  strview author = yt_render_text(yyjson_obj_get(header, "straplineTextOne"), author_buffer);
- if(!label_valid(author, 1024)) author = (strview){};
+ if(!author.size) author = (strview){};
  yyjson_val *thumb = yyjson_obj_get(header, "thumbnail");
  strview artwork = yt_thumbnail(yyjson_obj_get(yyjson_obj_get(thumb, "musicThumbnailRenderer"), "thumbnail"));
  if(!artwork.size) artwork = yt_thumbnail(yyjson_obj_get(yyjson_obj_get(thumb, "croppedSquareThumbnailRenderer"), "thumbnail"));
@@ -81,7 +79,7 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  for(size_t i = 0; token.size && progress.count < collection_max && i < continue_limit; ++i) {
   if(!yt_save_token(&seen[i], token)) return error_oom(error);
   yyjson_doc_free(doc);
-  status = yt_music_request(host, version, country, "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", "continuation", seen[i], nullptr, (strview){}, &doc, error);
+  status = yt_innertube(host, yt_music, "browse", "continuation", seen[i], nullptr, (strview){}, &doc, error);
   if(status != result_ok) return status;
   yyjson_val *continuation = yyjson_obj_get(yyjson_doc_get_root(doc), "continuationContents");
   shelf = yyjson_obj_get(continuation, "musicShelfContinuation");
@@ -89,7 +87,6 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
   token = (strview){};
   status = album_append(host, &progress, shelf, author, artwork, &token, error);
   if(status != result_ok) return status;
-  if(token.size && yt_saved_token(seen, i + 1, token)) return error_set(error, media_rejected, bad_media_err, "repeated album continuation");
  }
  if(!progress.count) return error_set(error, media_unsupported, error_no_matches, "no available youtube music album tracks");
  snprintf(uri, sizeof(uri), "https://music.youtube.com/browse/%.*s", (int)id.size, id.data);

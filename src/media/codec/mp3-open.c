@@ -13,7 +13,7 @@ static mediastatus read_id3(MediaMp3Decoder *decoder, uint8_t **raw, size_t *raw
  mediastatus status = mp3_read_at(decoder, 0, header, sizeof(header), &received);
  if(status != media_ok || received < sizeof(header)) return status;
  const size_t tag_size = id3_tag_size(header);
- if(header[3] < 3 || !tag_size || tag_size >= 256UL * 1024UL || tag_size > decoder->stream_size) return media_ok;
+ if(header[3] < 3 || !tag_size || tag_size > decoder->stream_size) return media_ok;
  uint8_t *tag = malloc(tag_size);
  if(!tag) return media_oom;
  status = mp3_read_at(decoder, 0, tag, tag_size, &received);
@@ -61,26 +61,16 @@ static mp3tag parse_info_tag(const uint8_t *frame, size_t size, const l3_header 
  }
  return tag;
 }
-static bool hint_samples(MediaMp3Decoder *decoder, int64_t duration_ms, uint64_t trim) {
- uint64_t duration_scaled = 0;
- uint64_t trim_scaled = 0;
- uint64_t numerator = 0;
- uint64_t denominator = 0;
- uint64_t total_frames = 0;
- uint64_t raw_total = 0;
- uint64_t source_samples = 0;
- uint64_t rebuilt_duration = 0;
- if(duration_ms <= 0 || !decoder->sample_rate || !decoder->frame_samples) return false;
- if(ckd_mul(&duration_scaled, (uint64_t)duration_ms, (uint64_t)decoder->sample_rate) || ckd_mul(&trim_scaled, trim, 1000) || ckd_add(&numerator, duration_scaled, trim_scaled) ||
-    ckd_mul(&denominator, (uint64_t)decoder->frame_samples, 1000) || !denominator)
-  return false;
- total_frames = numerator / denominator;
- if(numerator % denominator != 0 && ckd_add(&total_frames, total_frames, 1)) return false;
- if(!total_frames || ckd_mul(&raw_total, total_frames, (uint64_t)decoder->frame_samples) || raw_total <= trim) return false;
- source_samples = raw_total - trim;
- if(ckd_mul(&rebuilt_duration, source_samples, 1000) || rebuilt_duration / (uint64_t)decoder->sample_rate != (uint64_t)duration_ms) return false;
- decoder->source_samples = source_samples;
- return true;
+static uint64_t hint_samples(const MediaMp3Decoder *decoder, int64_t duration_ms, uint64_t trim) {
+ uint64_t numerator;
+ if(ckd_mul(&numerator, (uint64_t)duration_ms, decoder->sample_rate) || ckd_add(&numerator, numerator, trim * 1000)) return 0;
+ const uint64_t denominator = (uint64_t)decoder->frame_samples * 1000;
+ const uint64_t frames = numerator / denominator + (numerator % denominator != 0);
+ const uint64_t raw = frames * decoder->frame_samples;
+ if(raw <= trim) return 0;
+ const uint64_t samples = raw - trim;
+ uint64_t scaled;
+ return !ckd_mul(&scaled, samples, 1000) && scaled / decoder->sample_rate == (uint64_t)duration_ms ? samples : 0;
 }
 static mediastatus locate_first_frame(MediaMp3Decoder *decoder, uint64_t search_start, l3_header *header, mp3tag *tag) {
  uint8_t *window = malloc(65536);
@@ -104,30 +94,20 @@ static mediastatus locate_first_frame(MediaMp3Decoder *decoder, uint64_t search_
  }
  return media_ok;
 }
-mediastatus mp3_open_view(const ioref *view, int64_t want_duration_ms, MediaMp3Decoder **decoder_out, pcm_info *info) {
- MediaMp3Decoder *decoder;
+mediastatus mp3_open(const demux_source *source, void *opaque, mediainfo *info) {
+ MediaMp3Decoder *decoder = opaque;
  mediastatus status;
- uint64_t file_size = 0;
+ const int64_t want_duration_ms = source->want_duration_ms;
  uint8_t *id3 = nullptr;
  size_t id3_size = 0;
  l3_header header;
  mp3tag tag;
- uint64_t total_frames = 0;
- uint64_t raw_total = 0;
- bool used_hint = false;
- *decoder_out = nullptr;
- *info = (typeof(*info)){};
- decoder = calloc(1, sizeof(*decoder));
- if(!decoder) return media_oom;
- defer mp3_decoder_close(decoder);
  defer free(id3);
- decoder->io_view = *view;
- status = io_known_span(&decoder->io_view, &decoder->io_origin, &file_size, true);
- if(status != media_ok) return status;
- if(file_size == decoder->io_origin) return invalid_media;
- decoder->stream_size = file_size - decoder->io_origin;
+ decoder->io_view = source->io;
+ decoder->io_origin = source->origin;
+ decoder->stream_size = source->size - source->origin;
  if(decoder->stream_size > INT64_MAX) return no_source;
- const iorc io_status = id3_audio_end(&decoder->io_view, decoder->io_origin, decoder->stream_size, &decoder->audio_end);
+ const iorc io_status = id3_audio_end(decoder->io_view, decoder->io_origin, decoder->stream_size, &decoder->audio_end);
  if(io_status != io_ok) return packet_status(io_status);
  status = read_id3(decoder, &id3, &id3_size);
  if(status != media_ok) return status;
@@ -136,41 +116,35 @@ mediastatus mp3_open_view(const ioref *view, int64_t want_duration_ms, MediaMp3D
  if(decoder->walk_offset >= decoder->audio_end) return invalid_media;
  if(header.sample_rate < 8000 || header.sample_rate > 48000) return no_source;
  decoder->sample_rate = header.sample_rate;
- decoder->channels = header.channels;
  decoder->frame_samples = header.frame_samples;
  itunes_gapless id3_gapless = {};
  const bool has_id3_gapless = !tag.lame && id3 && parse_id3_smpb(id3, id3_size, &id3_gapless);
  const uint64_t trim = tag.lame ? (uint64_t)tag.delay + tag.padding : tag.present ? mp3_decoder_delay : 0;
  decoder->raw_begin = tag.present ? mp3_decoder_delay + (tag.lame ? tag.delay : 0) : 0;
- if(tag.frames) {
-  total_frames = tag.frames;
- } else if(want_duration_ms > 0 && !has_id3_gapless && hint_samples(decoder, want_duration_ms, trim)) {
-  used_hint = true;
- } else {
-  status = mp3_walk(decoder, UINT64_MAX - 1U);
-  if(status != media_ok) return status;
-  total_frames = decoder->walked_frames;
- }
+ uint64_t samples = !tag.frames && want_duration_ms > 0 && !has_id3_gapless ? hint_samples(decoder, want_duration_ms, trim) : 0;
+ const bool used_hint = samples != 0;
  if(!used_hint) {
-  if(!total_frames || ckd_mul(&raw_total, total_frames, (uint64_t)decoder->frame_samples)) return no_source;
-  if(tag.present && trim >= raw_total) return invalid_media;
-  decoder->source_samples = raw_total - trim;
+  uint64_t frames = tag.frames;
+  if(!frames) {
+   status = mp3_walk(decoder, UINT64_MAX - 1U);
+   if(status != media_ok) return status;
+   frames = decoder->walked_frames;
+  }
+  uint64_t raw;
+  if(!frames || ckd_mul(&raw, frames, decoder->frame_samples)) return no_source;
+  if(trim >= raw) return invalid_media;
+  samples = raw - trim;
+  if(has_id3_gapless && id3_gapless.padding >= mp3_decoder_delay && id3_gapless.priming <= raw && id3_gapless.content <= raw - id3_gapless.priming &&
+     id3_gapless.padding == raw - id3_gapless.priming - id3_gapless.content) {
+   decoder->raw_begin = id3_gapless.priming + mp3_decoder_delay;
+   samples = id3_gapless.content;
+  }
  }
- if(has_id3_gapless && id3_gapless.padding >= mp3_decoder_delay && id3_gapless.priming <= raw_total && id3_gapless.content <= raw_total - id3_gapless.priming &&
-    id3_gapless.padding == raw_total - id3_gapless.priming - id3_gapless.content && id3_gapless.priming + mp3_decoder_delay <= raw_total - id3_gapless.content) {
-  decoder->raw_begin = id3_gapless.priming + mp3_decoder_delay;
-  decoder->source_samples = id3_gapless.content;
- }
- if(!decoder->source_samples || decoder->source_samples > UINT64_C(414'720'000'000) * decoder->sample_rate / 48000U) return no_source;
+ if(!samples || samples > UINT64_C(414'720'000'000) * decoder->sample_rate / pcm_rate) return no_source;
  status = mp3_reposition(decoder, 0);
  if(status != media_ok) return status;
- info->source_samples = decoder->source_samples;
- info->output_samples = (decoder->source_samples * UINT64_C(48000) + decoder->sample_rate - 1) / decoder->sample_rate;
- info->duration_ms = used_hint ? (uint64_t)want_duration_ms : decoder->source_samples * UINT64_C(1000) / decoder->sample_rate;
- info->sample_rate = decoder->sample_rate;
- info->channels = decoder->channels;
- info->pcm_normalized = decoder->sample_rate == pcm_rate;
- *decoder_out = decoder;
- decoder = nullptr;
+ status = pcm_start(&decoder->cursor, header.channels, decoder->sample_rate, samples);
+ if(status != media_ok) return status;
+ pcm_info_set(info, header.channels, used_hint ? want_duration_ms : (int64_t)(samples * 1000 / decoder->sample_rate));
  return media_ok;
 }

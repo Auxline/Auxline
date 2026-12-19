@@ -22,7 +22,7 @@ media_result apple_client_load(strview identifier, cancel_check is_cancelled, vo
                                   (int)resource.identifier.size, resource.identifier.data);
   const strview headers[] = {{header, (size_t)snprintf(header, sizeof(header), "Authorization: Bearer %s", token)}, text_from("Origin: https://music.apple.com")};
   HttpReply *body = nullptr;
-  status = search_get(&context, (strview){url, (size_t)url_length}, "amp-api.music.apple.com", headers, 2, true, &body, &code, error);
+  status = search_get(&context, (strview){url, (size_t)url_length}, headers, 2, &body, &code, error);
   if(status != result_ok) return status;
   yyjson_doc *document = code == 200 ? json_parse(reply_text(body)) : nullptr;
   reply_free(body);

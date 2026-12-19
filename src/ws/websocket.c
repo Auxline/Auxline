@@ -41,7 +41,7 @@ static void ws_ws_fail(ws_conn *connection, uint16_t close_code, const char *rea
 }
 void ws_established(ws_conn *connection) {
  struct ws_server *server = connection->server;
- ws_link *ws = http_take_ws(connection->http, ws_message_max, ws_message_max + 64U, 16384);
+ ws_link *ws = http_take_ws(connection->http, SIZE_MAX, SIZE_MAX, 16384);
  const webcurl_http_head *head = http_server_head(connection->http);
  ws_req request;
  if(!ws) {
@@ -50,7 +50,7 @@ void ws_established(ws_conn *connection) {
  }
  connection->ws = ws;
  ws_lock(server);
- const bool stopping = server->stopping || server->next_conn_id == UINT64_MAX;
+ const bool stopping = server->stopping;
  if(!stopping) {
   const size_t bucket = ws_bucket(server->next_conn_id);
   connection->id = server->next_conn_id++;
@@ -66,7 +66,7 @@ void ws_established(ws_conn *connection) {
  connection->phase = ws_open;
  connection->wait = 0;
  connection->write_wait = 0;
- connection->next_ping_ms = deadline_after(ws_now_ms(), 30'000);
+ connection->next_ping_ms = webcurl_now_ms() + 30'000;
  if(connection->upgrade_text) {
   ws_req_view(&request, head, connection->upgrade_text, nullptr, 0);
   server->callbacks.websocket_open(server->user_data, connection->id, &request);
@@ -84,21 +84,18 @@ void ws_ws_read(ws_conn *connection) {
   webcurl_ws_event event;
   const webcurl_result result = ws_conn_recv(connection->ws, &event);
   switch(result) {
-  case wc_message:
-   if(!connection->close_enqueued) server->callbacks.websocket_message(server->user_data, connection->id, event.data.data, event.data.len, event.opcode == 2 ? ws_binary : ws_text);
-   if(connection->phase != ws_open) return;
-   break;
+  case wc_message: break;
   case wc_pong:
    if(connection->awaiting_pong && event.data.len == sizeof(connection->ping_payload) && !memcmp(event.data.data, connection->ping_payload, sizeof(connection->ping_payload))) {
     connection->awaiting_pong = false;
-    connection->next_ping_ms = deadline_after(ws_now_ms(), 30'000);
+    connection->next_ping_ms = webcurl_now_ms() + 30'000;
    }
    if(connection->phase != ws_open) return;
    break;
   case wc_ping: break;
   case wc_close:
    connection->peer_closed = true;
-   connection->close_by_ms = deadline_after(ws_now_ms(), 15000);
+   connection->close_by_ms = webcurl_now_ms() + 15000;
    ws_lock(server);
    connection->close_requested = true;
    ws_unlock(server);
@@ -154,7 +151,7 @@ void ws_ws_pump(ws_conn *connection) {
    result = ws_conn_send(connection->ws, 8, ws_bytes(frame, 2U + connection->close_reason_len));
    if(result == wc_ok) {
     connection->close_enqueued = true;
-    connection->close_by_ms = deadline_after(ws_now_ms(), 15000);
+    connection->close_by_ms = webcurl_now_ms() + 15000;
    } else if(result != wc_want_write) {
     ws_conn_free(connection);
     return;
@@ -209,7 +206,7 @@ void ws_req_close(ws_conn *connection, uint16_t close_code, const uint8_t *reaso
  connection->close_requested = true;
  ws_unlock(server);
  if(!requested) return;
- connection->close_by_ms = deadline_after(ws_now_ms(), 15000);
+ connection->close_by_ms = webcurl_now_ms() + 15000;
  ws_set_close(connection, close_code, reason, reason_length);
  ws_ws_pump(connection);
  if(connection->phase != ws_dead) ws_set_interest(connection);
@@ -224,7 +221,7 @@ static void ws_ws_ping(ws_conn *connection, int64_t now) {
   return;
  }
  connection->awaiting_pong = true;
- connection->pong_by_ms = deadline_after(now, 10000);
+ connection->pong_by_ms = now + 10000;
  ws_ws_pump(connection);
 }
 void ws_ws_tick(ws_conn *connection, int64_t now) {

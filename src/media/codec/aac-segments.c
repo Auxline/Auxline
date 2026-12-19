@@ -6,10 +6,10 @@ mediastatus aac_open_segments(aac_demuxer_state *state) {
  const uint64_t *end_us = nullptr;
  size_t count = 0, size = 0;
  const uint8_t *data = nullptr;
- mediastatus status = packet_status(state->io.segments(state->io.context, &end_us, &count));
+ mediastatus status = packet_status(io_view_segments(state->io, &end_us, &count));
  if(status != media_ok) return status;
- if(!end_us || !count || count > 4096) return invalid_media;
- status = packet_status(state->io.segment(state->io.context, SIZE_MAX, &data, &size));
+ if(!end_us || !count) return invalid_media;
+ status = packet_status(io_view_segment(state->io, SIZE_MAX, &data, &size));
  if(status != media_ok) return status;
  status = mp4_fragment_init(data, size, &state->index, &state->fragment_config);
  if(status != media_ok) return status;
@@ -20,7 +20,7 @@ mediastatus aac_open_segments(aac_demuxer_state *state) {
   uint64_t scaled;
   if(end_us[i] <= previous || ckd_mul(&scaled, end_us[i] - previous, state->index.sample_rate) || ckd_add(&scaled, scaled, UINT64_C(500'000))) return invalid_media;
   const uint64_t length = scaled / UINT64_C(1'000'000);
-  if(!length || (i + 1U < count && length % aac_frame_samples != 0) || length > UINT64_C(8192) * aac_frame_samples || ckd_add(&total, total, length)) return no_source;
+  if(!length || (i + 1U < count && length % aac_frame_samples != 0) || ckd_add(&total, total, length)) return no_source;
   state->segment_ends[i] = total;
   previous = end_us[i];
  }
@@ -49,7 +49,7 @@ mediastatus aac_segment_sample(aac_demuxer_state *state, uint64_t frame, const u
  if(low != state->loaded_segment) {
   mp4_idx_clear(&state->fragment);
   state->loaded_segment = SIZE_MAX;
-  mediastatus status = packet_status(state->io.segment(state->io.context, low, &state->segment_data, &state->segment_size));
+  mediastatus status = packet_status(io_view_segment(state->io, low, &state->segment_data, &state->segment_size));
   if(status != media_ok) return status;
   status = mp4_fragment_index(state->segment_data, state->segment_size, &state->fragment_config, start, state->segment_ends[low] - start, &state->fragment);
   if(status != media_ok) return status;
@@ -62,9 +62,9 @@ mediastatus aac_segment_sample(aac_demuxer_state *state, uint64_t frame, const u
  *data = state->segment_data + entry.offset;
  *size = entry.size;
  const size_t next = low + 1;
- if(state->io.prefetch_segment && next < state->segment_count && state->hinted_segment != next && state->segment_ends[low] - sample <= (uint64_t)state->index.sample_rate * 3U) {
+ if(next < state->segment_count && state->hinted_segment != next && state->segment_ends[low] - sample <= (uint64_t)state->index.sample_rate * 3U) {
   state->hinted_segment = next;
-  state->io.prefetch_segment(state->io.context, next, false);
+  io_view_prefetch(state->io, next, false);
  }
  return media_ok;
 }

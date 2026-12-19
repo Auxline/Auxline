@@ -31,9 +31,11 @@ typedef struct trackref {
  const trackopt *audio_tracks;
  size_t audio_track_count;
 } trackref;
+static inline bool track_in_range(const trackref *track, int64_t position_ms) {
+ return !track->has_source_range || (position_ms >= track->source_start_ms && position_ms < track->source_end_ms);
+}
 static inline bool track_bounds(const trackref *track) {
  if(!track->has_source_range) return true;
  const int64_t start = track->source_start_ms, end = track->source_end_ms;
- return start >= 0 && end > start && end <= INT64_C(8'640'000'000) && !track->stream && track->seekable && end <= track->length_ms && track->position_ms >= start &&
-        track->position_ms <= end;
+ return start >= 0 && end > start && !track->stream && track->seekable && end <= track->length_ms && track->position_ms >= start && track->position_ms <= end;
 }

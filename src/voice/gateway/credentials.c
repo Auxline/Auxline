@@ -27,7 +27,7 @@ bool creds_copy(gateway_creds *stored, const voice_creds *credentials) {
  stored->auth = malloc(token_cap + session_capacity);
  stored->token_length = (uint16_t)credentials->token.size;
  stored->session_length = (uint16_t)credentials->discord_session.size;
- if(!stored->auth || !ascii_visible(credentials->token.data, credentials->token.size) || !ascii_visible(credentials->discord_session.data, credentials->discord_session.size)) {
+ if(!stored->auth) {
   creds_clear(stored);
   return false;
  }

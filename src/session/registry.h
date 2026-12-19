@@ -3,6 +3,7 @@
 #include "../protocol/track-codec.h"
 #include "../audio.h"
 #include "../media/media.h"
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 static constexpr size_t registry_cap = 4096;
@@ -24,8 +25,11 @@ typedef struct voicestate {
  strview session_id;
  strview endpoint;
  strview channel_id;
- char *storage;
 } voicestate;
+typedef struct voice_data {
+ atomic_uint refs;
+ voicestate view;
+} voice_data;
 typedef struct voicestatus {
  bool connected;
  bool ready;
@@ -34,18 +38,12 @@ typedef struct voicestatus {
  uint16_t close_code;
  uint32_t failure;
 } voicestatus;
-typedef struct trackrange {
- bool present;
- int64_t start_ms;
- int64_t end_ms;
-} trackrange;
-static inline bool range_equal(trackrange a, trackrange b) { return a.present == b.present && (!a.present || (a.start_ms == b.start_ms && a.end_ms == b.end_ms)); }
-static inline trackrange range_limits(trackrange range, int64_t maximum) {
- range.start_ms = clamp_ms(range.start_ms, 0, maximum);
- range.end_ms = clamp_ms(range.end_ms, range.start_ms, maximum);
- if(range.end_ms > range.start_ms) --range.end_ms;
- return range;
-}
+typedef struct track_data {
+ atomic_uint refs;
+ trackref view;
+ strview encoded;
+ strview rendition;
+} track_data;
 typedef struct plr {
  strview guild_id;
  int volume;
@@ -58,25 +56,19 @@ typedef struct plr {
  uint64_t pause_gen;
  bool audio_levels;
  uint64_t levels_gen;
- bool has_track;
- trackref track;
- struct track_data *track_data;
- strview encoded_track;
- strview wanted_rendition;
+ track_data *track;
  strview user_data_json;
  strview next_encoded;
  uint64_t track_gen;
  uint64_t src_rev;
- uint64_t started_gen;
- bool has_voice;
- voicestate voice;
+ bool track_started;
+ voice_data *voice;
  uint64_t voice_gen;
  int64_t position_ms;
  uint64_t seek_generation;
  uint64_t play_ms, seek_ms;
  int64_t seek_to_ms;
  int64_t end_time_ms;
- trackrange source_range;
  voicestatus voice_status;
  bool playing;
 } plr;
@@ -114,7 +106,7 @@ typedef struct plrpatch {
 typedef struct track_end {
  uint64_t src_rev;
  uint64_t seek_generation;
- strview encoded_track;
+ track_data *track;
  strview user_data_json;
  int64_t position_ms;
  uint64_t track_gen;
@@ -141,16 +133,15 @@ void registry_counts(Registry *registry, size_t *players, size_t *playing);
 [[nodiscard]] const plr *registry_peek(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms);
 registry_rc registry_peek_all(Registry *registry, strview session_id, uint64_t now_ms, plr *const **out, size_t *count);
 void player_free(plr *player);
+bool end_snapshot_update(track_end *snapshot, const plr *player);
 void end_snapshot_free(track_end *snapshot);
 registry_rc registry_set_player(Registry *registry, strview session_id, strview guild_id, const plrpatch *patch, uint64_t now_ms, plr **out);
-void registry_set_voice(Registry *registry, strview session_id, strview guild_id, uint64_t generation, const voicestatus *status, uint64_t now_ms);
-void registry_set_position(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, int64_t position_ms, uint64_t now_ms);
-void registry_started(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, trackrange range, uint64_t now_ms);
-void registry_stuck(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, trackrange range, int64_t position_ms, uint64_t now_ms);
+const plr *registry_set_voice(Registry *registry, strview session_id, strview guild_id, uint64_t generation, const voicestatus *status, uint64_t now_ms);
+void registry_set_position(Registry *registry, strview session_id, strview guild_id, uint64_t generation, int64_t position_ms, uint64_t now_ms);
+void registry_started(Registry *registry, strview session_id, strview guild_id, uint64_t generation, uint64_t now_ms);
+void registry_stuck(Registry *registry, strview session_id, strview guild_id, uint64_t generation, int64_t position_ms, uint64_t now_ms);
 typedef struct regupdate {
- strview encoded;
  uint64_t track_gen;
- trackrange source_range;
  int64_t position_ms;
  bool playing;
  uint64_t voice_gen;
@@ -158,5 +149,5 @@ typedef struct regupdate {
 } regupdate;
 [[nodiscard]] const plr *registry_apply(Registry *registry, strview session_id, strview guild_id, const regupdate *update, uint64_t now_ms);
 bool registry_newer_seek(Registry *registry, strview session_id, strview guild_id, uint64_t src_rev, uint64_t seek_generation, uint64_t now_ms);
-void clear_finished(Registry *registry, strview session_id, strview guild_id, strview encoded, uint64_t generation, uint64_t now_ms);
+bool clear_finished(Registry *registry, strview session_id, strview guild_id, uint64_t generation, uint64_t now_ms);
 registry_rc registry_del_player(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms);

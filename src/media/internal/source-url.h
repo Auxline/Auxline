@@ -20,4 +20,3 @@ bool srcurl_matches_domain(const char *host, size_t host_length, const char *dom
 bool url_catalog_path(const char *input, size_t input_length, const char *host, size_t host_length, strview *path);
 bool url_parts(const char *input, size_t input_length, char separator, strview *type, strview *id);
 source_url_status srcurl_check_ref(const char *value, size_t length);
-source_url_status url_check_limit(const char *value, size_t length, size_t max_bytes);

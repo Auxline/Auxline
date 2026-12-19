@@ -3,7 +3,6 @@
 #include "http-syntax.h"
 #include "http-status.h"
 #include "connection-state.h"
-#include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
 static bool ws_stopping(struct ws_server *server) {
@@ -14,8 +13,7 @@ static bool ws_stopping(struct ws_server *server) {
 }
 static webcurl_bytes ws_literal(const char *value) { return (webcurl_bytes){.data = (const uint8_t *)value, .len = strlen(value)}; }
 static bool ws_respond(ws_conn *connection, ws_payload *payload) {
- const webcurl_result result =
- http_respond(connection->http, payload->status, ws_literal(http_reason(payload->status)), payload->mime, payload->body, payload->close_connection || connection->body_too_large);
+ const webcurl_result result = http_respond(connection->http, payload->status, ws_literal(http_reason(payload->status)), payload->mime, payload->body, payload->close_connection);
  if(result != wc_ok) {
   free(payload);
   return false;
@@ -25,7 +23,7 @@ static bool ws_respond(ws_conn *connection, ws_payload *payload) {
  connection->phase = ws_http_writing;
  connection->wait = 0;
  connection->paused = false;
- connection->deadline_ms = deadline_after(ws_now_ms(), ws_idle_ms);
+ connection->deadline_ms = webcurl_now_ms() + ws_idle_ms;
  ws_http_write(connection);
  return true;
 }
@@ -57,8 +55,7 @@ void ws_http_write(ws_conn *connection) {
   return;
  }
  connection->phase = ws_http_reading;
- connection->body_too_large = false;
- connection->deadline_ms = deadline_after(ws_now_ms(), ws_idle_ms);
+ connection->deadline_ms = webcurl_now_ms() + ws_idle_ms;
  ws_http_read(connection);
 }
 static bool ws_requested(const webcurl_http_head *head) {
@@ -86,7 +83,7 @@ static void ws_ws_upgrade(ws_conn *connection, const webcurl_http_head *head, co
  const char *reject_body = "websocket upgrade rejected";
  ws_req request;
  ws_req_view(&request, head, text, nullptr, 0);
- if(!server->callbacks.websocket_upgrade(server->user_data, &request, subprotocol, strlen(subprotocol), &reject_status, &reject_mime, &reject_body)) {
+ if(!server->callbacks.websocket_upgrade(server->user_data, &request, &reject_status, &reject_mime, &reject_body)) {
   send_local(connection, reject_status, reject_mime, reject_body);
   return;
  }
@@ -104,7 +101,7 @@ static void ws_ws_upgrade(ws_conn *connection, const webcurl_http_head *head, co
  }
  connection->phase = http_upgrading;
  connection->wait = 0;
- connection->deadline_ms = deadline_after(ws_now_ms(), ws_idle_ms);
+ connection->deadline_ms = webcurl_now_ms() + ws_idle_ms;
  ws_http_write(connection);
 }
 static void drop_body(ws_conn *connection) {
@@ -147,14 +144,9 @@ static void ws_dispatch(ws_conn *connection) {
  drop_body(connection);
 }
 static bool ws_body_append(ws_conn *connection, webcurl_bytes chunk) {
- const size_t limit = ws_message_max;
- size_t required;
- if(connection->body_length > limit || ckd_add(&required, connection->body_length, chunk.len) || required > limit) {
-  connection->body_too_large = true;
-  return true;
- }
+ const size_t required = connection->body_length + chunk.len;
  if(required > connection->body_capacity) {
-  uint8_t *body = grow_array(connection->body, &connection->body_capacity, required, 4096, limit, 1);
+  uint8_t *body = grow_array(connection->body, &connection->body_capacity, required, 4096, SIZE_MAX, 1);
   if(!body) return false;
   connection->body = body;
  }
@@ -162,35 +154,16 @@ static bool ws_body_append(ws_conn *connection, webcurl_bytes chunk) {
  connection->body_length = required;
  return true;
 }
-static void too_large(ws_conn *connection) {
- connection->body_too_large = true;
- drop_body(connection);
- connection->phase = ws_http_waiting;
- send_local(connection, 413, "text/plain; charset=utf-8", "request body too large");
-}
 void ws_http_read(ws_conn *connection) {
- const size_t limit = ws_message_max;
  for(;;) {
   webcurl_bytes chunk;
   const webcurl_result result = http_receive(connection->http, &chunk);
   switch(result) {
-  case wc_headers: {
-   const webcurl_http_head *head = http_server_head(connection->http);
-   connection->deadline_ms = deadline_after(ws_now_ms(), ws_idle_ms);
-   if(head && head->has_length && head->content_length > limit) {
-    too_large(connection);
-    return;
-   }
-   break;
-  }
+  case wc_headers: connection->deadline_ms = webcurl_now_ms() + ws_idle_ms; break;
   case wc_body:
-   connection->deadline_ms = deadline_after(ws_now_ms(), ws_idle_ms);
+   connection->deadline_ms = webcurl_now_ms() + ws_idle_ms;
    if(!ws_body_append(connection, chunk)) {
     ws_conn_free(connection);
-    return;
-   }
-   if(connection->body_too_large) {
-    too_large(connection);
     return;
    }
    break;

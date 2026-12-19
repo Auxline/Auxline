@@ -22,6 +22,6 @@ ssize_t socket_write(int fd, const void *data, size_t length) {
 }
 int64_t webcurl_now_ms(void) {
  struct timespec ts;
- if(clock_gettime(CLOCK_MONOTONIC, &ts) || ts.tv_sec < 0 || ts.tv_sec > INT64_MAX / 1000 - 1) return -1;
+ clock_gettime(CLOCK_MONOTONIC, &ts);
  return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1'000'000;
 }

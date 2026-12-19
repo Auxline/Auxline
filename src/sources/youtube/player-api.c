@@ -4,7 +4,6 @@
 #include "shared.h"
 #include "log/log.h"
 #include "oauth.h"
-#include "embedded-json.h"
 #include "webcurl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +27,7 @@ static bool visitor_copy(char value[visitor_cap]) {
  call_once(&visitor_once, visitor_init);
  mtx_lock(&visitor_mutex);
  const int64_t now = webcurl_now_ms();
- const bool valid = now >= 0 && now < visitor_until && visitor_uses < 500;
+ const bool valid = now < visitor_until && visitor_uses < 500;
  if(valid) {
   memcpy(value, visitor_cache, visitor_size);
   ++visitor_uses;
@@ -69,7 +68,7 @@ static media_result visitor(sources_host *host, char value[visitor_cap], media_e
  HttpReply *owner = nullptr;
  media_result status = sources_get(host, &request, &body, &owner, error);
  if(status != result_ok) return status;
- yyjson_doc *doc = read_object(body);
+ yyjson_doc *doc = json_parse(body);
  reply_free(owner);
  defer yyjson_doc_free(doc);
  yyjson_val *root = yyjson_doc_get_root(doc);
@@ -106,7 +105,7 @@ media_result yt_player_request(sources_host *host, strview id, yyjson_doc **out,
  HttpReply *owner = nullptr;
  status = sources_get(host, &request, &body, &owner, error);
  if(status != result_ok) return status;
- yyjson_doc *doc = read_object(body);
+ yyjson_doc *doc = json_parse(body);
  reply_free(owner);
  if(!doc) return error_bad_media(error, "invalid youtube response");
  defer if(!*out) yyjson_doc_free(doc);
@@ -135,16 +134,13 @@ media_result yt_configure(char *const *clients, size_t count, strview token) {
  if(count > _Countof(youtube_clients)) return result_bad_arg;
  for(size_t i = 0; i < count; ++i) {
   size_t client = 0;
-  while(client < _Countof(names) && strcmp(clients[i], names[client])) ++client;
-  if(client == _Countof(names)) return result_bad_arg;
+  while(strcmp(clients[i], names[client])) ++client;
   youtube_clients[i] = (youtube_client)client;
  }
  if(count) youtube_client_count = count;
  return yt_set_token(token) ? result_ok : result_bad_arg;
 }
 media_result sources_media(sources_host *host, strview id, uint32_t attempt, strview requested, media_error_view *error) {
- if(attempt >= 3) return error_set(error, result_bad_arg, bad_media_err, "invalid media attempt");
- if(!yt_video_id_ok(id)) return error_set(error, result_bad_arg, bad_media_err, "invalid youtube request");
  media_result status = error_set(error, media_unsupported, error_no_source, "no youtube client for this attempt");
  for(size_t i = 0; i < youtube_client_count; ++i) {
   if(attempt && youtube_clients[i] != youtube_visionos) continue;

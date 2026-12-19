@@ -10,16 +10,15 @@ strview deezer_artwork(yyjson_val *metadata, bool album) {
  const char *const *fields = album ? covers : pictures;
  for(size_t index = 0; index < _Countof(covers); ++index) {
   strview candidate;
-  if(json_string_view(yyjson_obj_get(metadata, fields[index]), &candidate) && artwork_ok(candidate)) return candidate;
+  if(json_string_view(yyjson_obj_get(metadata, fields[index]), &candidate) && candidate.size) return candidate;
  }
  return text_view(nullptr, 0);
 }
-bool deezer_kind_matches(yyjson_val *metadata, strview expected) {
+static bool deezer_kind_matches(yyjson_val *metadata, strview expected) {
  yyjson_val *type = yyjson_obj_get(metadata, "type");
  return !type || text_equal(json_text(type), expected);
 }
 bool deezer_valid_id(strview id) {
- if(!id.size || id.size > 20 || id.data[0] == '0') return false;
  uint64_t value;
  return ascii_uint(id.data, id.size, 10, UINT64_MAX, &value);
 }

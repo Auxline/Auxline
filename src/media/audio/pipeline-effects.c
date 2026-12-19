@@ -7,15 +7,12 @@ void pipeline_set_volume(media_pipeline *pipeline, int32_t volume_percent) {
  if(clamped != pipeline->effects.volume_percent) fade_capture(pipeline);
  pipeline->effects.volume_percent = clamped;
 }
-media_result pipeline_set_bitrate(media_pipeline *pipeline, int32_t bitrate) {
- if(bitrate < opus_min_bps || bitrate > opus_max_bps) return result_bad_arg;
- if(bitrate == pipeline->opus_bitrate) return result_ok;
+void pipeline_set_bitrate(media_pipeline *pipeline, int32_t bitrate) {
+ if(bitrate == pipeline->opus_bitrate) return;
  if(pipeline->encoder) opus_rate(pipeline->encoder, bitrate);
  pipeline->opus_bitrate = bitrate;
- return result_ok;
 }
-media_result pipeline_set_smoothing(media_pipeline *pipeline, uint32_t frames) {
- if(frames > 100) return result_bad_arg;
+void pipeline_set_smoothing(media_pipeline *pipeline, uint32_t frames) {
  if(pipeline->fade_frames) pipeline->fade_frames = (pipeline->fade_frames * frames + pipeline->fade_length - 1U) / pipeline->fade_length;
  if(!pipeline->fade_frames) {
   pipeline->fade_queued = false;
@@ -23,7 +20,6 @@ media_result pipeline_set_smoothing(media_pipeline *pipeline, uint32_t frames) {
  }
  pipeline->fade_length = frames;
  if(pipeline->ts_glide > frames) pipeline->ts_glide = frames != 0 ? frames : 1;
- return result_ok;
 }
 static void set_lowpass(media_pipeline *pipeline, float smoothing) {
  low_pass_state *state = &pipeline->effects.low_pass;

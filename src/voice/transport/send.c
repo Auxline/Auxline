@@ -12,8 +12,7 @@ static udp_send_result fail_send(VoiceTransport *transport, voice_retry_error fa
  return send_fatal_error;
 }
 static udp_send_result send_encrypted(VoiceTransport *transport, const uint8_t *opus, size_t opus_length, int64_t rtp_ns) {
- if(transport->udp == voice_bad_udp || !transport->udp_key_ready || !transport->dave || !dave_send_ready(transport->dave) || !opus_length || opus_length > 4096)
-  return send_fatal_error;
+ if(opus_length > 4096) return send_fatal_error;
  if(!nonces_ready(&transport->nonce_history)) return fail_send(transport, retry_bad_nonce);
  uint8_t packet[rtp_header_bytes + 4096UL + 16U + 16UL + sizeof(uint32_t)];
  size_t enc_length = 0;
@@ -53,8 +52,8 @@ void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queue
    ++transport->counts.clocked_no_key;
    atomic_fetch_add_explicit(&packets_lost, 1, memory_order_relaxed);
    const int64_t due = transport->next_frame_ns != 0 ? transport->next_frame_ns : media_phase_ns(now_ns);
-   int64_t next = time_add_sat(due, frame_spacing_ns);
-   if(next < now_ns - frame_spacing_ns) next = media_phase_ns(time_add_sat(now_ns, frame_spacing_ns));
+   int64_t next = due + frame_spacing_ns;
+   if(next < now_ns - frame_spacing_ns) next = media_phase_ns(now_ns + frame_spacing_ns);
    transport->frame_slot_ns = next;
    transport->next_frame_ns = transport->frame_slot_ns;
    notify = true;
@@ -92,7 +91,7 @@ void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queue
  mtx_unlock(&transport->queue_mutex);
  const uint8_t *opus = has_media ? frame.opus : (const uint8_t[]){0xfc, 0xff, 0xfe};
  const size_t opus_length = has_media ? frame.opus_length : 3;
- const int64_t next_ns = time_add_sat(scheduled_ns, frame_spacing_ns);
+ const int64_t next_ns = scheduled_ns + frame_spacing_ns;
  const bool resync = next_ns < now_ns - frame_spacing_ns;
  const int64_t rtp_ns = has_media && !resync ? scheduled_ns : now_ns;
  const udp_send_result result = send_encrypted(transport, opus, opus_length, rtp_ns);
@@ -130,9 +129,9 @@ void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queue
    transport->speak_refresh_dirty = false;
   }
  }
- const int64_t slot_ns = resync ? media_phase_ns(time_add_sat(now_ns, frame_spacing_ns)) : next_ns;
+ const int64_t slot_ns = resync ? media_phase_ns(now_ns + frame_spacing_ns) : next_ns;
  transport->frame_slot_ns = slot_ns;
- if(result == udp_send_sent && has_media && !remaining) transport->next_frame_ns = time_add_sat(now_ns, INT64_C(250'000'000));
+ if(result == udp_send_sent && has_media && !remaining) transport->next_frame_ns = now_ns + INT64_C(250'000'000);
  else transport->next_frame_ns = slot_ns;
  if(result == udp_send_sent && has_media && remaining && !transport->speak_refresh_pending && !transport->speak_refresh_dirty) *queued_by_ns = slot_ns;
 done:

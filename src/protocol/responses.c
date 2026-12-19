@@ -8,43 +8,24 @@ void json_reply_free(jsonreply *response) {
 }
 static bool optional_string(jsonreply *buffer, bool present, strview value) { return present ? string(buffer, value) : lit(buffer, "null"); }
 static bool append_track_info(jsonreply *buffer, const trackref *track) {
- const bool valid = track_range_ok(track);
- const strview id = valid ? track->identifier : (strview){};
- return lit(buffer, "{\"identifier\":") && string(buffer, id) && lit(buffer, ",\"isSeekable\":") && boolean(buffer, track->seekable) && lit(buffer, ",\"author\":") &&
-        string(buffer, track->author) && lit(buffer, ",\"length\":") && signed_number(buffer, track->length_ms) && lit(buffer, ",\"isStream\":") &&
+ return lit(buffer, "{\"identifier\":") && string(buffer, track->identifier) && lit(buffer, ",\"isSeekable\":") && boolean(buffer, track->seekable) &&
+        lit(buffer, ",\"author\":") && string(buffer, track->author) && lit(buffer, ",\"length\":") && signed_number(buffer, track->length_ms) && lit(buffer, ",\"isStream\":") &&
         boolean(buffer, track->stream) && lit(buffer, ",\"position\":") && signed_number(buffer, track->position_ms) && lit(buffer, ",\"title\":") &&
-        string(buffer, track->title) && lit(buffer, ",\"uri\":") && optional_string(buffer, valid && track->uri.size, track->uri) && lit(buffer, ",\"artworkUrl\":") &&
+        string(buffer, track->title) && lit(buffer, ",\"uri\":") && optional_string(buffer, track->uri.size, track->uri) && lit(buffer, ",\"artworkUrl\":") &&
         optional_string(buffer, track->has_artwork_url, track->artwork_url) && lit(buffer, ",\"isrc\":") && optional_string(buffer, track->has_isrc, track->isrc) &&
         lit(buffer, ",\"sourceName\":") && string(buffer, track->source_name) && byte(buffer, '}');
 }
-static bool valid_options(const trackref *track) {
- if(!track->audio_tracks || track->audio_track_count < 2 || track->audio_track_count > 32) return false;
- size_t defaults = 0;
- for(size_t i = 0; i < track->audio_track_count; ++i) {
-  const trackopt *item = &track->audio_tracks[i];
-  if(!item->id.size || item->id.size > 256 || !item->name.size || item->name.size > 128) return false;
-  if(!ascii_visible(item->id.data, item->id.size)) return false;
-  for(size_t j = 0; j < i; ++j)
-   if(text_equal(item->id, track->audio_tracks[j].id)) return false;
-  if(item->has_default && item->is_default && ++defaults > 1) return false;
- }
- return true;
-}
 static bool append_options(jsonreply *buffer, const trackref *track) {
- if(!valid_options(track)) return true;
- jsonreply options = {};
- bool ok = byte(&options, '[');
+ if(!track->audio_track_count) return true;
+ bool ok = lit(buffer, "\"audioTracks\":[");
  for(size_t i = 0; ok && i < track->audio_track_count; ++i) {
   const trackopt *item = &track->audio_tracks[i];
-  ok = (!i || byte(&options, ',')) && lit(&options, "{\"id\":") && string(&options, item->id) && lit(&options, ",\"name\":") && string(&options, item->name);
-  if(ok && item->has_default) ok = lit(&options, ",\"isDefault\":") && boolean(&options, item->is_default);
-  if(ok && item->has_auto_dubbed) ok = lit(&options, ",\"isAutoDubbed\":") && boolean(&options, item->is_auto_dubbed);
-  ok = ok && byte(&options, '}');
+  ok = (!i || byte(buffer, ',')) && lit(buffer, "{\"id\":") && string(buffer, item->id) && lit(buffer, ",\"name\":") && string(buffer, item->name);
+  if(ok && item->has_default) ok = lit(buffer, ",\"isDefault\":") && boolean(buffer, item->is_default);
+  if(ok && item->has_auto_dubbed) ok = lit(buffer, ",\"isAutoDubbed\":") && boolean(buffer, item->is_auto_dubbed);
+  ok = ok && byte(buffer, '}');
  }
- ok = ok && byte(&options, ']');
- if(ok && options.size <= 8192) ok = lit(buffer, "\"audioTracks\":") && append(buffer, options.data, options.size);
- json_reply_free(&options);
- return ok;
+ return ok && byte(buffer, ']');
 }
 static bool append_user_data(jsonreply *buffer, strview json) {
  if(!json.size) return lit(buffer, "{}");
@@ -55,9 +36,10 @@ bool json_append_track(jsonreply *buffer, const trackref *track, strview encoded
         (!options || append_options(buffer, track)) && lit(buffer, "},\"userData\":") && append_user_data(buffer, user_data) && byte(buffer, '}');
 }
 static bool append_voice(jsonreply *buffer, const plr *player) {
- if(!player->has_voice) return lit(buffer, "{\"channelId\":null,\"endpoint\":\"\",\"sessionId\":\"\",\"token\":\"\"}");
- return lit(buffer, "{\"channelId\":") && string(buffer, player->voice.channel_id) && lit(buffer, ",\"endpoint\":") && string(buffer, player->voice.endpoint) &&
-        lit(buffer, ",\"sessionId\":") && string(buffer, player->voice.session_id) && lit(buffer, ",\"token\":") && string(buffer, player->voice.token) && byte(buffer, '}');
+ if(!player->voice) return lit(buffer, "{\"channelId\":null,\"endpoint\":\"\",\"sessionId\":\"\",\"token\":\"\"}");
+ const voicestate *voice = &player->voice->view;
+ return lit(buffer, "{\"channelId\":") && string(buffer, voice->channel_id) && lit(buffer, ",\"endpoint\":") && string(buffer, voice->endpoint) && lit(buffer, ",\"sessionId\":") &&
+        string(buffer, voice->session_id) && lit(buffer, ",\"token\":") && string(buffer, voice->token) && byte(buffer, '}');
 }
 bool append_encoded(jsonreply *buffer, const trackref *track, bool options, strview user_data) {
  char *encoded;
@@ -68,8 +50,8 @@ bool append_encoded(jsonreply *buffer, const trackref *track, bool options, strv
  return ok;
 }
 static bool append_player_track(jsonreply *buffer, const plr *player) {
- if(!player->has_track) return lit(buffer, "null");
- trackref track = player->track;
+ if(!player->track) return lit(buffer, "null");
+ trackref track = player->track->view;
  track.position_ms = player->position_ms;
  return append_encoded(buffer, &track, true, player->user_data_json);
 }
@@ -102,7 +84,7 @@ static bool append_collection(jsonreply *buffer, const load_result_view *load) {
  if(ok) ok = lit(&b, ",\"partial\":") && boolean(&b, load->partial);
  if(ok && collection->has_duration) ok = lit(&b, ",\"loadedDurationMs\":") && unsigned_number(&b, collection->known_dur_ms);
  ok = ok && byte(&b, '}');
- if(ok && b.size <= 8192) ok = lit(buffer, "\"collection\":") && append(buffer, b.data, b.size);
+ if(ok) ok = lit(buffer, "\"collection\":") && append(buffer, b.data, b.size);
  json_reply_free(&b);
  return ok;
 }
@@ -177,9 +159,8 @@ bool write_error(int status, strview reason, strview message, strview path, int6
  return finish(out, &b, ok);
 }
 bool discord_id_valid(strview id) {
- if(!id.size || id.size > 20 || id.data[0] == '0') return false;
  uint64_t value;
- return ascii_uint(id.data, id.size, 10, UINT64_MAX, &value) && value != 0;
+ return ascii_uint(id.data, id.size, 10, UINT64_MAX, &value) && value;
 }
 bool json_text_list(jsonreply *buffer, const strview *values, size_t count) {
  if(!byte(buffer, '[')) return false;

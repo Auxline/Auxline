@@ -10,7 +10,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static constexpr size_t config_max_bytes = 65536;
 static bool fail(const char **error, const char *message) {
  *error = message;
  return false;
@@ -26,27 +25,16 @@ void config_free(config *config) {
  free(config);
 }
 static char *read_config(size_t *length, const char **error) {
- char *buffer = malloc(config_max_bytes + 1);
- if(!buffer) {
-  *error = "out of memory";
-  return nullptr;
- }
+ *length = 0;
  FILE *file = fopen("auxline.conf", "rb");
- if(!file && errno == ENOENT) {
-  *length = 0;
-  return buffer;
- }
- if(file) {
-  *length = fread(buffer, 1, config_max_bytes + 1, file);
-  const bool failed = ferror(file) != 0;
-  fclose(file);
-  if(!failed) {
-   if(*length > config_max_bytes) *error = "configuration file exceeds 65536 bytes";
-   else if(memchr(buffer, 0, *length)) *error = "configuration contains a raw nul byte";
-   else return buffer;
-  }
- }
- if(!*error) *error = "could not read configuration file";
+ if(!file && errno == ENOENT) return calloc(1, 1);
+ const long size = file && !fseek(file, 0, SEEK_END) ? ftell(file) : -1;
+ char *buffer = size >= 0 && !fseek(file, 0, SEEK_SET) ? malloc((size_t)size + 1) : nullptr;
+ if(buffer) *length = fread(buffer, 1, (size_t)size, file);
+ const bool failed = !buffer || ferror(file) != 0;
+ if(file) fclose(file);
+ if(!failed) return buffer;
+ *error = "could not read configuration file";
  free(buffer);
  return nullptr;
 }
@@ -158,9 +146,12 @@ static bool apply_setting(config *cfg, strview key, strview value, bool quoted, 
  }
  return fail(error, "unknown configuration key");
 }
-static bool parse_config(config *config, const char *content, size_t length, const char **error) {
- strview rest = {content, length};
- text_take(&rest, "\xEF\xBB\xBF");
+static strview config_text(const char *content, size_t length) {
+ strview text = {content, length};
+ text_take(&text, "\xEF\xBB\xBF");
+ return text;
+}
+static bool parse_config(config *config, strview rest, const char **error) {
  while(rest.size) {
   const strview line = trim(text_split(&rest, '\n'));
   const char *p = line.data, *stop = p + line.size;
@@ -205,7 +196,7 @@ bool config_load(config **out, const char **error) {
  size_t length;
  char *content = read_config(&length, error);
  defer free(content);
- if(!content || !parse_config(config, content, length, error)) {
+ if(!content || !parse_config(config, config_text(content, length), error)) {
   config_free(config);
   return false;
  }
@@ -216,19 +207,18 @@ static bool write_token(const char *content, size_t length, const char *token, c
  const char *end = content + length;
  const char *found = end;
  const char *found_end = end;
- strview rest = {content, length};
+ const strview body = config_text(content, length);
+ strview rest = body;
  while(rest.size) {
-  const strview line = text_split(&rest, '\n');
-  strview value = trim(line);
-  if(text_take(&value, "token") && (!value.size || blank(*value.data) || *value.data == '=')) {
+  const strview line = trim(text_split(&rest, '\n'));
+  strview value = line;
+  if(text_take(&value, "token") && text_starts(trim(value), "=")) {
    found = line.data;
    found_end = line.data + line.size;
   }
  }
  const bool append = found == end;
- const bool separator = append && length && end[-1] != '\n';
- if(length - (size_t)(found_end - found) + sizeof("token=\"\"") - 1U + strlen(token) + append + separator > config_max_bytes)
-  return fail(error, "configuration file exceeds 65536 bytes");
+ const bool separator = append && body.size && end[-1] != '\n';
  FILE *file = fopen("auxline.conf", "w");
  if(!file) return fail(error, "could not write configuration file");
  fprintf(file, "%.*s%stoken=\"%s\"%.*s%s", (int)(found - content), content, separator ? "\n" : "", token, (int)(end - found_end), found_end, append ? "\n" : "");

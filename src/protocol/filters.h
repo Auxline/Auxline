@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../session/registry.h"
-typedef enum filters_status : uint8_t { filters_ok = 0, filters_invalid, filters_unsupported } filters_status;
+typedef enum filters_status : uint8_t { filters_ok = 0, filters_invalid } filters_status;
 typedef struct filter_patch {
  bool present;
  uint16_t requested;

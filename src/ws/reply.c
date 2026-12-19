@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "connection-state.h"
-#include <limits.h>
 struct ws_reply *ws_reply_create(struct ws_server *server, ws_conn *connection) {
  struct ws_reply *response = calloc(1, sizeof(*response));
  if(!response) return nullptr;
  ws_lock(server);
- if(server->stopping || server->references == UINT_MAX) {
+ if(server->stopping) {
   ws_unlock(server);
   free(response);
   return nullptr;
@@ -62,7 +61,7 @@ void ws_reply_abort(struct ws_reply *response) { finish_reply(response, true); }
 void ws_reply_done_cb(struct ws_reply *response) { finish_reply(response, false); }
 bool reply_retain(ws_reply *response) {
  ws_lock(response->server);
- const bool retained = !finished(response->state) && response->references != UINT_MAX;
+ const bool retained = !finished(response->state);
  if(retained) response->references++;
  ws_unlock(response->server);
  return retained;
@@ -73,8 +72,6 @@ ws_result reply_set_abort(ws_reply *response, abort_fn callback, void *user_data
  ws_lock(response->server);
  if(response->state != ws_reply_open) {
   result = response->state == ws_reply_aborted ? ws_closed : ws_responded;
- } else if(response->abort_callback || response->abort_destroy) {
-  result = ws_bad_arg;
  } else {
   response->abort_callback = callback;
   response->abort_user_data = user_data;

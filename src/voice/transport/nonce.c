@@ -20,9 +20,8 @@ bool nonces_install(rtp_nonces *history, const uint8_t *key, size_t key_length) 
   history->has_active = true;
   return true;
  }
- if(history->count == 1024) return false;
  if(history->count == history->capacity) {
-  VoiceRtpNonceEntry *entries = grow_array(history->entries, &history->capacity, history->count + 1U, 4, 1024, sizeof(*entries));
+  VoiceRtpNonceEntry *entries = grow_array(history->entries, &history->capacity, history->count + 1U, 4, SIZE_MAX, sizeof(*entries));
   if(!entries) return false;
   history->entries = entries;
  }

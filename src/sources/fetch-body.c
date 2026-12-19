@@ -7,18 +7,16 @@
 #include <zlib.h>
 typedef struct gzip_state {
  z_stream stream;
- size_t left;
  bool ended;
  uint8_t buffer[16U * 1024U];
 } gzip_state;
-static gzip_state *gzip_open(size_t limit) {
+static gzip_state *gzip_open(void) {
  gzip_state *gzip = calloc(1, sizeof(*gzip));
  if(!gzip) return nullptr;
  if(inflateInit2(&gzip->stream, 15 + 16) != Z_OK) {
   free(gzip);
   return nullptr;
  }
- gzip->left = limit;
  return gzip;
 }
 static webcurl_result provider_body(HttpReply *response, html_reader *reader, const fetch_request *request, size_t *check_after, webcurl_bytes body) {
@@ -43,8 +41,7 @@ static webcurl_result inflate_body(const fetch_request *request, HttpReply *resp
    gzip->ended = false;
   }
   const uInt available = input.len > UINT_MAX ? UINT_MAX : (uInt)input.len;
-  const size_t room = gzip->left < sizeof(gzip->buffer) ? gzip->left : sizeof(gzip->buffer);
-  const uInt output = room ? (uInt)room : 1;
+  const uInt output = sizeof(gzip->buffer);
   stream->next_in = (const Bytef *)input.data;
   stream->avail_in = available;
   stream->next_out = gzip->buffer;
@@ -54,11 +51,9 @@ static webcurl_result inflate_body(const fetch_request *request, HttpReply *resp
   stream->next_in = nullptr;
   stream->next_out = nullptr;
   stream->avail_in = stream->avail_out = 0;
-  if(!room && written) return wc_limit;
   if(code != Z_OK && code != Z_BUF_ERROR && code != Z_STREAM_END) return code == Z_MEM_ERROR ? wc_nomem : wc_invalid;
   if(code == Z_STREAM_END) gzip->ended = true;
   if(written) {
-   gzip->left -= written;
    const webcurl_result appended = provider_body(response, reader, request, check_after, (webcurl_bytes){gzip->buffer, written});
    if(appended != wc_ok) return appended;
   }
@@ -74,11 +69,11 @@ static void copy_header(const webcurl_http_head *head, const char *name, char *o
  webcurl_bytes value;
  if(webcurl_http_find(head, name, &value) == 1 && value.len < capacity) text_copyz(out, (strview){(const char *)value.data, value.len});
 }
-webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfer, HttpReply *response, size_t limit, int64_t deadline, long *http_status, bool *fully_read) {
+webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfer, HttpReply *response, int64_t deadline, long *http_status, bool *fully_read) {
  const media_web_check check = {provider_op_check, request};
  webcurl_result result = wc_ok;
  gzip_state *gzip = nullptr;
- html_reader html = {.parts = request->html_parts, .count = request->html_part_count, .limit = limit};
+ html_reader html = {.parts = request->html_parts, .count = request->html_part_count};
  html_reader *reader = nullptr;
  size_t check_after = 8U * 1024U;
  while(result == wc_ok) {
@@ -106,7 +101,7 @@ webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfe
     break;
    }
    if(compressed) {
-    gzip = gzip_open(limit);
+    gzip = gzip_open();
     if(!gzip) {
      result = wc_nomem;
      break;

@@ -2,9 +2,6 @@
 #include "player.h"
 #include <stddefer.h>
 #include "../protocol/filters.h"
-#include "../media/fetch/labels.h"
-#include "../protocol/responses.h"
-#include "../voice/gateway/endpoint.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -14,14 +11,12 @@ struct ParsedPatch {
  plrpatch patch;
  voicestate voice;
  DecodedTrack *decoded_track;
- bool has_wanted_id;
 };
-static bool printable_string(const yyjson_val *value, size_t maximum, strview *out) {
+static bool nonempty_string(const yyjson_val *value, strview *out) {
  if(!yyjson_is_str(value)) return false;
- const char *data = yyjson_get_str(value);
  const size_t size = yyjson_get_len(value);
- if(!data || !size || size > maximum || !ascii_visible(data, size)) return false;
- *out = (strview){data, size};
+ if(!size) return false;
+ *out = (strview){yyjson_get_str(value), size};
  return true;
 }
 static bool parse_uint_max(const yyjson_val *value, uint64_t maximum, uint64_t *out) {
@@ -37,61 +32,47 @@ static bool parse_voice(ParsedPatch *owned_patch, const yyjson_val *root) {
  owned_patch->patch.set_voice = true;
  if(yyjson_is_null(voice)) return true;
  voicestate *state = &owned_patch->voice;
- gateway_endpoint endpoint;
- if(!printable_string(yyjson_obj_get(voice, "token"), 4096, &state->token) || !printable_string(yyjson_obj_get(voice, "sessionId"), 512, &state->session_id) ||
-    !printable_string(yyjson_obj_get(voice, "endpoint"), 512, &state->endpoint) || !printable_string(yyjson_obj_get(voice, "channelId"), 20, &state->channel_id) ||
-    !endpoint_parse(state->endpoint.data, state->endpoint.size, &endpoint) || !discord_id_valid(state->channel_id))
+ if(!nonempty_string(yyjson_obj_get(voice, "token"), &state->token) || !nonempty_string(yyjson_obj_get(voice, "sessionId"), &state->session_id) ||
+    !nonempty_string(yyjson_obj_get(voice, "endpoint"), &state->endpoint) || !nonempty_string(yyjson_obj_get(voice, "channelId"), &state->channel_id))
   return false;
  owned_patch->patch.voice = &owned_patch->voice;
  return true;
 }
 static bool parse_encoded(const yyjson_val *value, strview *encoded, DecodedTrack **decoded, patchstatus *status) {
- if(!printable_string(value, encoded_limit, encoded)) return false;
+ if(!yyjson_is_str(value)) return false;
+ *encoded = (strview){yyjson_get_str(value), yyjson_get_len(value)};
  const codecrc result = track_decode(*encoded, decoded);
- if(result == codec_nomem || result == codec_error) *status = patch_nomem;
+ if(result == codec_nomem) *status = patch_nomem;
  return result == codec_ok;
 }
 static bool parse_track(ParsedPatch *owned, const yyjson_val *root, patchstatus *status) {
  plrpatch *patch = &owned->patch;
  const yyjson_val *track = yyjson_obj_get(root, "track");
- const yyjson_val *encoded = nullptr;
- const yyjson_val *identifier = nullptr;
- if(track) {
-  if(yyjson_is_null(track)) {
-   patch->set_track = true;
-   return true;
-  }
-  if(!yyjson_is_obj(track)) return false;
-  encoded = yyjson_obj_get(track, "encoded");
-  identifier = yyjson_obj_get(track, "identifier");
-  if(encoded && identifier) return false;
-  const yyjson_val *user_data = yyjson_obj_get(track, "userData");
-  if(user_data) {
-   if(!yyjson_is_obj(user_data)) return false;
-   size_t size;
-   char *serialized = yyjson_val_write(user_data, 0, &size);
-   if(!serialized) {
-    *status = patch_nomem;
-    return false;
-   }
-   patch->user_data_json = (strview){serialized, size};
-  }
-  const yyjson_val *rendition = yyjson_obj_get(track, "audioTrackId");
-  if(rendition && (!printable_string(rendition, 256, &patch->wanted_rendition) || (!encoded && !identifier))) return false;
-  if(!encoded && !identifier && !patch->user_data_json.size) return false;
- }
- if(identifier) {
-  if(!yyjson_is_str(identifier) || !label_valid((strview){yyjson_get_str(identifier), yyjson_get_len(identifier)}, 2048)) return false;
-  owned->has_wanted_id = true;
- }
- if(encoded) {
+ if(!track) return true;
+ if(yyjson_is_null(track)) {
   patch->set_track = true;
-  if(!yyjson_is_null(encoded)) {
-   if(!parse_encoded(encoded, &patch->encoded_track, &owned->decoded_track, status)) return false;
-   patch->track = decoded_view(owned->decoded_track);
-  }
+  return true;
  }
- if(patch->wanted_rendition.size && !owned->has_wanted_id && !patch->track) return false;
+ if(!yyjson_is_obj(track)) return false;
+ const yyjson_val *encoded = yyjson_obj_get(track, "encoded");
+ const yyjson_val *user_data = yyjson_obj_get(track, "userData");
+ if(user_data) {
+  if(!yyjson_is_obj(user_data)) return false;
+  size_t size;
+  char *serialized = yyjson_val_write(user_data, 0, &size);
+  if(!serialized) {
+   *status = patch_nomem;
+   return false;
+  }
+  patch->user_data_json = (strview){serialized, size};
+ }
+ const yyjson_val *rendition = yyjson_obj_get(track, "audioTrackId");
+ if(rendition && !nonempty_string(rendition, &patch->wanted_rendition)) return false;
+ if(!encoded) return user_data && !rendition;
+ patch->set_track = true;
+ if(yyjson_is_null(encoded)) return !rendition;
+ if(!parse_encoded(encoded, &patch->encoded_track, &owned->decoded_track, status)) return false;
+ patch->track = decoded_view(owned->decoded_track);
  return true;
 }
 static bool parse_root(ParsedPatch *owned_patch, const yyjson_val *root, patchstatus *status) {
@@ -135,9 +116,7 @@ static bool parse_root(ParsedPatch *owned_patch, const yyjson_val *root, patchst
  const yyjson_val *position = yyjson_obj_get(root, "position");
  const yyjson_val *end = yyjson_obj_get(root, "endTime");
  uint64_t start_ms = 0, end_ms = 0;
- if((position && !parse_uint_max(position, INT64_C(8'640'000'000), &start_ms)) ||
-    (end && !yyjson_is_null(end) && (!parse_uint_max(end, INT64_C(8'640'000'000), &end_ms) || !end_ms)))
-  return false;
+ if((position && !parse_uint_max(position, INT64_MAX, &start_ms)) || (end && !yyjson_is_null(end) && (!parse_uint_max(end, INT64_MAX, &end_ms) || !end_ms))) return false;
  value->set_position = position != nullptr;
  value->position_ms = (int64_t)start_ms;
  value->set_end_time = end != nullptr;
@@ -150,17 +129,9 @@ ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, boo
  if(!document) return nullptr;
  defer yyjson_doc_free(document);
  const yyjson_val *root = yyjson_doc_get_root(document);
- if(!yyjson_is_obj(root)) return nullptr;
  filter_patch filters;
  const filters_status parsed = filters_parse(root, &filters, compat);
- const yyjson_val *voice = yyjson_obj_get(root, "voice");
- yyjson_val *token = yyjson_obj_get(voice, "token"), *voice_session = yyjson_obj_get(voice, "sessionId");
- if(parsed != filters_ok || ((filters.values.present & (1U << vib_filter)) && filters.values.vibrato.depth <= 0.0f) ||
-    ((filters.values.present & (1U << trem_filter)) && filters.values.tremolo.depth <= 0.0f) ||
-    (voice && !yyjson_is_null(voice) && (!yyjson_is_str(token) || !yyjson_get_len(token) || !yyjson_is_str(voice_session) || !yyjson_get_len(voice_session)))) {
-  if(parsed == filters_unsupported) *status = patch_unknown;
-  return nullptr;
- }
+ if(parsed != filters_ok) return nullptr;
  ParsedPatch *owned_patch = calloc(1, sizeof(*owned_patch));
  if(!owned_patch) {
   *status = patch_nomem;
@@ -171,7 +142,7 @@ ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, boo
  owned_patch->patch.set_filters = filters.present;
  owned_patch->patch.filters = filters.values;
  owned_patch->filter_requests = filters.requested;
- if(!parse_root(owned_patch, root, status) || !parse_voice(owned_patch, root)) {
+ if(!parse_voice(owned_patch, root) || !parse_root(owned_patch, root, status)) {
   patch_free(owned_patch);
   return nullptr;
  }
@@ -179,9 +150,8 @@ ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, boo
  return owned_patch;
 }
 plrpatch *patch_value(ParsedPatch *patch) { return &patch->patch; }
-bool track_requested(const ParsedPatch *patch) { return patch->patch.set_track || patch->has_wanted_id; }
+bool track_requested(const ParsedPatch *patch) { return patch->patch.set_track; }
 bool filters_enabled(const ParsedPatch *patch, uint16_t allowed) { return (patch->filter_requests & allowed) == patch->filter_requests; }
-bool id_requested(const ParsedPatch *patch) { return patch->has_wanted_id; }
 void keep_track(ParsedPatch *patch) {
  patch->patch.set_track = false;
  patch->patch.track = nullptr;
@@ -192,7 +162,6 @@ void keep_track(ParsedPatch *patch) {
  patch->patch.set_paused = false;
  patch->patch.set_position = false;
  patch->patch.set_end_time = false;
- patch->has_wanted_id = false;
 }
 void patch_free(ParsedPatch *patch) {
  if(!patch) return;

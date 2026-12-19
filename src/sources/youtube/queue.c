@@ -13,16 +13,13 @@ typedef struct artist_queue_state {
  char ids[collection_cap][11];
 } artist_queue_state;
 static strview artist_byline(yyjson_val *value, strview fallback, char output[1024]) {
- yyjson_val *runs = yyjson_obj_get(value, "runs");
- if(yyjson_arr_size(runs) <= 1000) {
-  const strview names = yt_music_authors(runs, output);
-  if(names.size) return names;
- }
+ const strview names = yt_music_authors(yyjson_obj_get(value, "runs"), output);
+ if(names.size) return names;
  char rendered[1024];
  strview text = yt_render_text(value, rendered);
  text = yt_bullet(&text);
- if(!label_valid(text, 1024)) text = fallback;
- if(!label_valid(text, 1024)) return (strview){};
+ if(!text.size) text = fallback;
+ if(!text.size) return (strview){};
  memcpy(output, text.data, text.size);
  return (strview){output, text.size};
 }
@@ -33,7 +30,7 @@ static bool artist_track(yyjson_val *node, strview fallback_author, strview fall
  const strview name = yt_trim(yt_render_text(yyjson_obj_get(node, "title"), title));
  char length_buffer[1024];
  const int64_t length = yt_render_duration(yt_trim(yt_render_text(yyjson_obj_get(node, "lengthText"), length_buffer)));
- if(!label_valid(name, 1024) || length <= 0) return false;
+ if(!name.size || length <= 0) return false;
  yyjson_val *byline = yyjson_obj_get(node, "longBylineText");
  const strview artist = artist_byline(byline ? byline : yyjson_obj_get(node, "shortBylineText"), fallback_author, author);
  if(!artist.size) return false;
@@ -46,7 +43,7 @@ static media_result music_queue_entries(sources_host *host, yyjson_val *panel, c
  yyjson_val *contents = yyjson_obj_get(panel, "contents");
  if(!yyjson_is_arr(contents)) return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");
  const size_t count = yyjson_arr_size(contents);
- if(!yt_list_token(panel, &progress->continuation, token_radio)) return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");
+ yt_list_token(panel, &progress->continuation, token_radio);
  for(size_t i = 0; i < count; ++i) {
   if(progress->count == limit) {
    progress->truncated = true;
@@ -70,15 +67,13 @@ static media_result music_queue_entries(sources_host *host, yyjson_val *panel, c
  }
  return result_ok;
 }
-media_result yt_music_queue(sources_host *host, const char *version, const char *country, const artist_info *artist, bool radio, const artist_queue *endpoint,
-                            media_error_view *error) {
+media_result yt_music_queue(sources_host *host, const artist_info *artist, bool radio, const artist_queue *endpoint, media_error_view *error) {
  yyjson_doc *doc = nullptr;
  artist_queue_state progress = {};
  const size_t limit = artist ? collection_max : search_max;
  const strview seed = artist ? (strview){} : endpoint->video_id;
  strview seen[continue_limit] = {};
- media_result status = yt_music_request(host, version, country, "https://music.youtube.com/youtubei/v1/next?prettyPrint=false", "playlistId", endpoint->playlist_id,
-                                        endpoint->params.data, endpoint->video_id, &doc, error);
+ media_result status = yt_innertube(host, yt_music, "next", "playlistId", endpoint->playlist_id, endpoint->params.data, endpoint->video_id, &doc, error);
  if(status != result_ok) return status;
  defer yyjson_doc_free(doc);
  defer yt_free_continues(seen);
@@ -89,10 +84,9 @@ media_result yt_music_queue(sources_host *host, const char *version, const char 
  if(status != result_ok) return status;
  strview token = progress.continuation;
  for(size_t page = 0; token.size && progress.count < (artist ? limit : 1) && page < continue_limit; ++page) {
-  if(yt_saved_token(seen, page, token)) return error_set(error, media_rejected, bad_media_err, "repeated youtube music queue continuation");
   if(!yt_save_token(&seen[page], token)) return error_oom(error);
   yyjson_doc_free(doc);
-  status = yt_music_request(host, version, country, "https://music.youtube.com/youtubei/v1/next?prettyPrint=false", "continuation", seen[page], nullptr, (strview){}, &doc, error);
+  status = yt_innertube(host, yt_music, "next", "continuation", seen[page], nullptr, (strview){}, &doc, error);
   if(status != result_ok) return status;
   progress.continuation = (strview){};
   panel = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(doc), "continuationContents"), "playlistPanelContinuation");
@@ -120,11 +114,8 @@ media_result yt_music_queue(sources_host *host, const char *version, const char 
  return sources_collection(host, -1, (strview){playlist_name, (size_t)name_length}, &collection, partial) ? result_ok : error_oom(error);
 }
 media_result yt_music_related(sources_host *host, strview seed, media_error_view *error) {
- char version[65], country[3];
- const media_result status = yt_music_config(host, version, country, error);
- if(status != result_ok) return status;
  char playlist[sizeof("RDAMVM") + 11U];
  snprintf(playlist, sizeof(playlist), "RDAMVM%.11s", seed.data);
  const artist_queue endpoint = {.playlist_id = text_from(playlist), .params = text_from("wAEB"), .video_id = seed};
- return yt_music_queue(host, version, country, nullptr, false, &endpoint, error);
+ return yt_music_queue(host, nullptr, false, &endpoint, error);
 }

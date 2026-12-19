@@ -4,10 +4,10 @@
 #include <string.h>
 bool req_text_init(const webcurl_http_head *head, ws_req_text *text) {
  const webcurl_bytes target = head->target;
- if(!head->method.len || head->method.len > 16 || !target.len || target.len >= sizeof(text->path) || target.data[0] != '/') return false;
+ if(target.len >= sizeof(text->path)) return false;
  const uint8_t *question = memchr(target.data, '?', target.len);
  const size_t path_end = !question ? target.len : (size_t)(question - target.data);
- if(!url_decode((strview){(const char *)target.data, path_end}, text->path, sizeof(text->path) - 1U, &text->path_length, true, false)) return false;
+ if(!url_decode((strview){(const char *)target.data, path_end}, text->path, sizeof(text->path) - 1U, &text->path_length, false)) return false;
  text->path[text->path_length] = '\0';
  text->query_length = !question ? 0 : target.len - path_end - 1U;
  text->query = text->query_length != 0 ? (const char *)(question + 1) : "";

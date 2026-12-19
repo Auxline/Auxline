@@ -11,12 +11,5 @@ typedef struct artist_info {
  strview channel_id;
  strview name;
  strview artwork;
- char id_storage[32];
- char name_storage[1024];
- artist_queue top_tracks;
- artist_queue radio;
- bool has_top_tracks;
- bool has_radio;
 } artist_info;
-media_result yt_music_queue(sources_host *host, const char *version, const char *country, const artist_info *artist, bool radio, const artist_queue *endpoint,
-                            media_error_view *error);
+media_result yt_music_queue(sources_host *host, const artist_info *artist, bool radio, const artist_queue *endpoint, media_error_view *error);

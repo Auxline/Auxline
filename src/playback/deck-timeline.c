@@ -9,20 +9,14 @@ void deck_fail_pipe(Deck *deck) {
  deck_drop_pipe(deck);
  deck_drop_cancel(deck);
 }
-bool deck_in_range(const Deck *deck, int64_t position_ms) {
- const trackrange range = deck_source_range(deck);
- return !range.present || (position_ms >= range.start_ms && position_ms < range.end_ms);
-}
 bool deck_apply_end(Deck *deck, const plr *snapshot) {
- if(!deck->pipeline || !deck->pipeline_loaded) return true;
- int64_t eff_end_time = 0;
- const bool has_eff_end = resolve_end_time(snapshot->end_time_ms, deck->active_range.present, deck->active_range.end_ms, &eff_end_time);
+ const int64_t eff_end_time = deck_end_time(snapshot);
  const int64_t resume_position = resume_pos(deck);
  pending_frame_set(deck, false);
  levels_restart(deck);
  bool continues = false;
  media_error_view error = {};
- const media_result status = pipeline_set_end(deck->pipeline, has_eff_end, eff_end_time, resume_position, &continues, &error);
+ const media_result status = pipeline_set_end(deck->pipeline, eff_end_time, resume_position, &continues, &error);
  if(status != result_ok) {
   deck_emit_error(deck, &error, "unable to update the playback end time");
   return false;
@@ -61,8 +55,7 @@ static unsigned seek_ramp_ms(const Deck *deck) {
 bool deck_stage_seek(Deck *deck, int64_t position_ms) {
  const unsigned duration_ms = seek_ramp_ms(deck);
  if(!duration_ms || !deck->pipeline_loaded || deck->pipeline_eof || deck->track_completed || !deck->transport || deck->current_snapshot->paused ||
-    !voice_link_ready(deck->transport) || position_ms == deck->current_snapshot->track.length_ms || !deck_in_range(deck, position_ms) ||
-    !deck_seekable(deck->current_snapshot, position_ms))
+    !voice_link_ready(deck->transport) || !deck_seekable(deck->current_snapshot, position_ms) || position_ms == deck->current_snapshot->track->view.length_ms)
   return false;
  if(!deck->seek_pending) {
   voice_guard_refill(deck->transport, duration_ms);
@@ -87,13 +80,12 @@ static bool restore_after_seek(Deck *deck, const char *message) {
  return true;
 }
 bool deck_apply_seek(Deck *deck, int64_t position_ms) {
- if(!deck->current_snapshot || !deck->current_snapshot->has_track || !deck->current_snapshot->track.seekable || deck->current_snapshot->track.stream || position_ms < 0 ||
-    !deck_in_range(deck, position_ms)) {
+ if(!deck->current_snapshot || !deck_seekable(deck->current_snapshot, position_ms)) {
   deck_restore_seek(deck, deck->last_sent_ms);
   deck_emit_seek(deck, deck->last_sent_ms, false);
   return false;
  }
- if(position_ms > 0 && position_ms == deck->current_snapshot->track.length_ms) {
+ if(position_ms > 0 && position_ms == deck->current_snapshot->track->view.length_ms) {
   deck_drop_queued(deck);
   deck_restore_seek(deck, position_ms);
   deck->pipeline_eof = true;
@@ -148,7 +140,7 @@ bool deck_rewind_pipe(Deck *deck, int64_t position_ms) {
   dog_note_frame(deck, deck_now_ms());
   return true;
  }
- if(!deck->current_snapshot || !deck->current_snapshot->track.seekable || deck->current_snapshot->track.stream || !deck_in_range(deck, position_ms))
+ if(!deck->current_snapshot || !deck_seekable(deck->current_snapshot, position_ms))
   return fail_with(deck, nullptr, "the active source cannot resume after a voice transport change");
  if(!deck_renew_cancel(deck)) return fail_with(deck, nullptr, "unable to refresh the media cancellation token");
  media_error_view error = {};
@@ -159,8 +151,7 @@ bool deck_rewind_pipe(Deck *deck, int64_t position_ms) {
  return restore_after_seek(deck, "unable to restore playback filters after resuming");
 }
 bool deck_recover(Deck *deck) {
- if(!deck->pipeline_loaded || !deck->pipeline || !deck->current_snapshot || (deck->current_snapshot->track.seekable && !deck->current_snapshot->track.stream))
-  return deck_rewind_pipe(deck, deck->last_sent_ms);
+ if(!deck->pipeline_loaded || !deck->pipeline || !deck->current_snapshot || deck->current_snapshot->track->view.seekable) return deck_rewind_pipe(deck, deck->last_sent_ms);
  reset_link_queue(deck);
  deck_drop_levels(deck);
  pipeline_reset_levels(deck->pipeline);

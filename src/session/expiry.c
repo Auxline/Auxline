@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "expiry.h"
-#include <stdckdint.h>
-uint64_t expires_at(uint64_t dropped_at, int64_t timeout_seconds) {
- uint64_t timeout;
- uint64_t deadline;
- if(timeout_seconds <= 0 || ckd_mul(&timeout, (uint64_t)timeout_seconds, 1000) || ckd_add(&deadline, dropped_at, timeout)) return UINT64_MAX;
- return deadline;
-}
+uint64_t expires_at(uint64_t dropped_at, int64_t timeout_seconds) { return timeout_seconds <= 0 ? UINT64_MAX : dropped_at + (uint64_t)timeout_seconds * 1000; }
 static bool expires_before(const sess *left, const sess *right) {
  return left->deadline < right->deadline || (left->deadline == right->deadline && text_compare(left->id, right->id) < 0);
 }

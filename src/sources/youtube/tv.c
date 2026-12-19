@@ -41,7 +41,7 @@ static bool player_path(strview body, char path[256]) {
  if(n < 19 || memcmp(p, "/s/player/", 10)) return false;
  size_t id = 10;
  while(id < n && ascii_alnum((unsigned char)p[id])) ++id;
- if(id == 10 || id >= n || p[id] != '/' || id - 10 > 64) return false;
+ if(id == 10 || id >= n || p[id] != '/') return false;
  snprintf(path, 256, "/s/player/%.*s/player_ias_tcl.vflset/en_US/base.js", (int)(id - 10), p + 10);
  return true;
 }

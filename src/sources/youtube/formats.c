@@ -19,22 +19,15 @@ static uint64_t positive_number(yyjson_val *v) {
  if(yyjson_is_sint(v) && yyjson_get_sint(v) > 0) return (uint64_t)yyjson_get_sint(v);
  strview s = json_text(v);
  uint64_t n;
- return s.size <= 16 && ascii_uint(s.data, s.size, 10, UINT64_MAX, &n) ? n : 0;
+ return ascii_uint(s.data, s.size, 10, UINT64_MAX, &n) ? n : 0;
 }
 static bool media_expiry(strview url) {
  const char *query = memchr(url.data, '?', url.size);
  if(!query) return true;
- bool seen = false;
  for(strview rest = {query + 1, url.size - (size_t)(query - url.data) - 1U}; rest.size;) {
   strview field = text_split(&rest, '&');
-  if(text_take(&field, "expire=")) {
-   if(seen || !field.size || field.size > 12) return false;
-   uint64_t seconds;
-   if(!ascii_uint(field.data, field.size, 10, UINT64_MAX, &seconds)) return false;
-   const time_t now = time(nullptr);
-   if(now == (time_t)-1 || (int64_t)seconds <= (int64_t)now + 5) return false;
-   seen = true;
-  }
+  uint64_t seconds;
+  if(text_take(&field, "expire=") && (!ascii_uint(field.data, field.size, 10, UINT64_MAX, &seconds) || (int64_t)seconds <= (int64_t)time(nullptr) + 5)) return false;
  }
  return true;
 }
@@ -55,9 +48,8 @@ static bool read_format(yyjson_val *format, ranked_media *out) {
  if(!itag || itag > UINT16_MAX) return false;
  const bool known_length = length && length <= UINT64_C(9'007'199'254'740'991);
  const uint64_t priority = opus ? itag == 251 ? 4 : itag == 250 ? 3 : itag == 249 ? 2 : 1 : 0;
- *out = (ranked_media){.rank = (priority << 32U) | (bitrate > UINT32_MAX ? UINT32_MAX : bitrate),
-                       .itag = (uint16_t)itag,
-                       .media = {.length_known = known_length, .immutable = true, .content_length = known_length ? length : 0}};
+ *out = (ranked_media){
+ .rank = (priority << 32U) | (bitrate > UINT32_MAX ? UINT32_MAX : bitrate), .itag = (uint16_t)itag, .media = {.immutable = true, .content_length = known_length ? length : 0}};
  return true;
 }
 static bool set_media_url(ranked_media *out, strview url) {
@@ -65,12 +57,12 @@ static bool set_media_url(ranked_media *out, strview url) {
  out->media.url = url;
  return true;
 }
-static bool read_format_url(yyjson_val *format, ranked_media *out) { return read_format(format, out) && out->media.length_known && set_media_url(out, json_field(format, "url")); }
-static bool read_flag(yyjson_val *value, bool *has, bool *is) {
- if(value && !yyjson_is_bool(value)) return false;
+static bool read_format_url(yyjson_val *format, ranked_media *out) {
+ return read_format(format, out) && out->media.content_length && set_media_url(out, json_field(format, "url"));
+}
+static void read_flag(yyjson_val *value, bool *has, bool *is) {
  *has = value != nullptr;
  *is = yyjson_is_true(value);
- return true;
 }
 size_t yt_audio_options(yyjson_val *root, trackopt options[32]) {
  yyjson_val *formats = yyjson_obj_get(yyjson_obj_get(root, "streamingData"), "adaptiveFormats");
@@ -82,26 +74,18 @@ size_t yt_audio_options(yyjson_val *root, trackopt options[32]) {
   ranked_media media;
   if(!audio || !read_format_url(format, &media)) continue;
   strview id = json_field(audio, "id"), name = json_field(audio, "displayName");
-  if(!label_valid(id, 256) || !label_valid(name, 128)) return 0;
+  if(!id.size || !name.size) return 0;
   trackopt item = {.id = id, .name = name};
-  if(!read_flag(yyjson_obj_get(audio, "audioIsDefault"), &item.has_default, &item.is_default) ||
-     !read_flag(yyjson_obj_get(audio, "isAutoDubbed"), &item.has_auto_dubbed, &item.is_auto_dubbed))
-   return 0;
+  read_flag(yyjson_obj_get(audio, "audioIsDefault"), &item.has_default, &item.is_default);
+  read_flag(yyjson_obj_get(audio, "isAutoDubbed"), &item.has_auto_dubbed, &item.is_auto_dubbed);
   size_t j = 0;
   for(; j < count; ++j)
    if(text_equal(options[j].id, id)) break;
-  if(j < count) {
-   if(!text_equal(options[j].name, name) || options[j].has_default != item.has_default || options[j].is_default != item.is_default ||
-      options[j].has_auto_dubbed != item.has_auto_dubbed || options[j].is_auto_dubbed != item.is_auto_dubbed)
-    return 0;
-   continue;
-  }
+  if(j < count) continue;
   if(count == 32) return 0;
   options[count++] = item;
  }
- size_t defaults = 0;
- for(size_t k = 0; k < count; ++k) defaults += options[k].is_default;
- return count >= 2 && defaults <= 1 ? count : 0;
+ return count >= 2 ? count : 0;
 }
 media_result yt_select_audio(sources_host *host, yyjson_val *root, uint32_t attempt, strview requested, media_error_view *error) {
  yyjson_val *details = yyjson_obj_get(root, "videoDetails");
@@ -119,7 +103,7 @@ media_result yt_select_audio(sources_host *host, yyjson_val *root, uint32_t atte
   const strview mime = json_field(f, "mimeType");
   if(!audio || !text_starts(mime, "audio/")) continue;
   strview a = json_field(audio, "id");
-  if(!label_valid(a, 256)) return error_set(error, media_unsupported, error_no_source, "invalid audio rendition");
+  if(!a.size) return error_set(error, media_unsupported, error_no_source, "invalid audio rendition");
   if(!rendition.size) rendition = a;
   else if(!text_equal(a, rendition)) multiple = true;
   if(yyjson_is_true(yyjson_obj_get(audio, "audioIsDefault"))) {
@@ -148,7 +132,7 @@ media_result yt_select_audio(sources_host *host, yyjson_val *root, uint32_t atte
  }
  if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
  if(attempt >= count) return error_set(error, media_unsupported, error_no_source, "no authorized direct audio reference available");
- return host->sink(host->sink_context, &best[attempt].media) ? result_ok : error_oom(error);
+ return publish_media(host, best[attempt].media) ? result_ok : error_oom(error);
 }
 media_result yt_cast_select(sources_host *host, yyjson_val *root, strview script, strview requested, media_error_view *error) {
  yyjson_val *details = yyjson_obj_get(root, "videoDetails");
@@ -183,7 +167,7 @@ media_result yt_cast_select(sources_host *host, yyjson_val *root, strview script
  }
  media_result status = result_ok;
  if(!set_media_url(&media, url)) status = error_set(error, media_rejected, bad_media_err, "invalid tvcast opus reference");
- else if(!host->sink(host->sink_context, &media.media)) status = error_set(error, media_rejected, bad_media_err, "tvcast media could not be attached");
+ else if(!publish_media(host, media.media)) status = error_set(error, media_rejected, bad_media_err, "tvcast media could not be attached");
  yyjson_doc_free(resolved);
  return status;
 }

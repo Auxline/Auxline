@@ -17,7 +17,7 @@ static void publish_levels(Deck *deck) {
 }
 void deck_stage_levels(Deck *deck, const metersnap *snapshot) {
  if(deck->meter_ready) return;
- const uint64_t win_end = deck_add_samples(deck->levels_queued, framesamples);
+ const uint64_t win_end = deck->levels_queued + framesamples;
  if(win_end <= deck->levels_start || win_end - deck->levels_start != meterring) return;
  deck->meter_result = *snapshot;
  deck->meter_end = win_end;
@@ -28,7 +28,7 @@ void advance_levels(Deck *deck) {
   --deck->stale_frames;
   return;
  }
- deck->levels_sent = deck_add_samples(deck->levels_sent, framesamples);
+ deck->levels_sent += framesamples;
  if(!deck->meter_ready || deck->levels_sent < deck->meter_end) return;
  publish_levels(deck);
  deck->meter_ready = false;
@@ -36,7 +36,7 @@ void advance_levels(Deck *deck) {
 }
 void levels_reset(Deck *deck) {
  uint64_t win_start = deck->levels_queued;
- if(deck->has_pending_frame || (!deck->stale_frames && voice_has_audio(deck->transport) && win_start == deck->levels_sent)) win_start = deck_add_samples(win_start, framesamples);
+ if(deck->has_pending_frame || (!deck->stale_frames && voice_has_audio(deck->transport) && win_start == deck->levels_sent)) win_start += framesamples;
  if(win_start < deck->levels_sent) win_start = deck->levels_sent;
  deck->levels_start = win_start;
 }

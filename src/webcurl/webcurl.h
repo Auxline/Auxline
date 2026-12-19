@@ -90,7 +90,7 @@ typedef struct {
  const webcurl_field *fields;
  size_t field_count;
 } webcurl_request;
-[[nodiscard]] webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head, uint64_t max_body, size_t max_request, size_t read_capacity);
+[[nodiscard]] webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head, size_t max_request, size_t read_capacity);
 void http_client_free(webcurl_http_client *client);
 webcurl_result client_allow_icy(webcurl_http_client *client);
 webcurl_result http_client_begin(webcurl_http_client *client, const webcurl_request *request);
@@ -130,8 +130,7 @@ typedef struct {
  struct sockaddr_storage address;
  socklen_t length;
 } webcurl_address;
-typedef bool (*address_policy)(const webcurl_url *url, const webcurl_address *address);
-webcurl_result webcurl_url_resolve(const webcurl_url *url, address_policy policy, webcurl_address *out, size_t capacity, size_t *count);
+webcurl_result webcurl_url_resolve(const webcurl_url *url, webcurl_address *out, size_t capacity, size_t *count);
 typedef struct ws_client_upgrade ws_client_upgrade;
 [[nodiscard]] ws_client_upgrade *upgrade_create(webcurl_stream *stream, webcurl_bytes host, webcurl_bytes target, size_t head_capacity, size_t read_capacity);
 void upgrade_free(ws_client_upgrade *upgrade);

@@ -11,9 +11,7 @@ void status_free(voicestore *store) {
 }
 void status_start_conn(voicestore *store) {
  mtx_lock(&store->mutex);
- uint64_t generation = store->snapshot.generation;
- if(generation != UINT64_MAX) ++generation;
- store->snapshot = (typeof(store->snapshot)){.generation = generation, .ping_ms = -1};
+ store->snapshot = (typeof(store->snapshot)){.generation = store->snapshot.generation + 1, .ping_ms = -1};
  atomic_fetch_add_explicit(&store->revision, 1, memory_order_release);
  mtx_unlock(&store->mutex);
 }

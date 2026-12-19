@@ -40,7 +40,7 @@ static bool payload_ipv4_ok(const char *address, size_t length) {
  return true;
 }
 static payload_status copy_payload(uint8_t *output, size_t capacity, size_t *length, const char *text, size_t size, int written) {
- if(written <= 0 || (size_t)written >= size) return payload_invalid_in;
+ if((size_t)written >= size) return payload_invalid_in;
  *length = (size_t)written;
  if(capacity < *length) return payload_too_small;
  memcpy(output, text, *length);

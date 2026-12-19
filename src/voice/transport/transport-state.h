@@ -114,11 +114,7 @@ static inline void reset_udp_timing(VoiceTransport *transport) {
  send_budget_reset(&transport->keepalive_budget);
  send_budget_reset(&transport->udp_send_budget);
 }
-static inline int64_t monotonic_ns(void) {
- uint64_t now;
- if(!mono_now_ns(&now)) return 0;
- return now > INT64_MAX ? INT64_MAX : (int64_t)now;
-}
+static inline int64_t monotonic_ns(void) { return (int64_t)mono_now_ns(); }
 bool voice_poll_open(VoiceTransport *transport);
 void voice_poll_close(VoiceTransport *transport);
 bool voice_poll_step(VoiceTransport *transport);

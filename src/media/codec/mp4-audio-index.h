@@ -15,7 +15,7 @@ typedef struct mp4_audio_index {
  uint64_t start;
  uint64_t length;
 } mp4_audio_index;
-mediastatus mp4_idx_read(const ioref *io, mp4_audio_index *index);
+mediastatus mp4_idx_read(const media_input *io, uint64_t file_size, mp4_audio_index *index);
 typedef struct mp4_fragment_config {
  uint32_t track_id;
  uint32_t default_duration;

@@ -2,7 +2,8 @@
 #pragma once
 #include "../media.h"
 typedef struct results_builder results_builder;
-[[nodiscard]] results_builder *results_create(uint32_t type);
+[[nodiscard]] results_builder *results_create(load_kind type);
+media_result results_single(results_builder **out, const trackref *track, media_error_view *error);
 bool results_set_collection(results_builder *result, strview name, const collection_view *collection);
 bool results_add_track(results_builder *result, const trackref *track);
 size_t results_count(const results_builder *result);

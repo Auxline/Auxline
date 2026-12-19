@@ -46,9 +46,8 @@ static unsigned remote(migration *job, enum method method, jsonreply *body, int6
                                   .body = method == patch ? bytes((strview){job->body.data, job->body.size}) : (webcurl_bytes){}};
  const media_web_check check = {.callback = check_stop, .context = job};
  web_transfer *http = nullptr;
- bool busy;
  webcurl_bytes chunk;
- webcurl_result rc = web_transfer_open(&job->url, &request, false, 256U * 1024U, &check, until, &busy, &http);
+ webcurl_result rc = web_transfer_open(&job->url, &request, false, &check, until, &http);
  while(rc == wc_ok) rc = web_transfer_step(http, &check, until, &chunk);
  unsigned code = rc == wc_headers ? web_transfer_head(http)->status : 0;
  if(body && code == 200) {
@@ -107,7 +106,7 @@ void migrate_stop(migration **active) {
  dispose(active);
 }
 static bool settings(jsonreply *b, const plr *p) {
- return lit(b, "{\"track\":{\"encoded\":") && string(b, p->encoded_track) && (!p->wanted_rendition.size || (lit(b, ",\"audioTrackId\":") && string(b, p->wanted_rendition))) &&
+ return lit(b, "{\"track\":{\"encoded\":") && string(b, p->track->encoded) && (!p->track->rendition.size || (lit(b, ",\"audioTrackId\":") && string(b, p->track->rendition))) &&
         (!p->user_data_json.size || (lit(b, ",\"userData\":") && append(b, p->user_data_json.data, p->user_data_json.size))) && lit(b, "},\"paused\":true,\"volume\":") &&
         signed_number(b, p->volume) && (!p->bitrate || (lit(b, ",\"bitrate\":") && signed_number(b, p->bitrate))) &&
         (p->filter_ramp < 0 || (lit(b, ",\"filterRamp\":") && signed_number(b, p->filter_ramp))) &&
@@ -118,17 +117,9 @@ static bool settings(jsonreply *b, const plr *p) {
         byte(b, '}');
 }
 static bool startup(jsonreply *b, const plr *p) {
- return lit(b, "{\"paused\":false,\"position\":") && signed_number(b, p->position_ms) && lit(b, ",\"voice\":{\"token\":") && string(b, p->voice.token) &&
-        lit(b, ",\"endpoint\":") && string(b, p->voice.endpoint) && lit(b, ",\"sessionId\":") && string(b, p->voice.session_id) && lit(b, ",\"channelId\":") &&
-        string(b, p->voice.channel_id) && lit(b, "}}");
-}
-static bool apply(Service *service, const migration *job, const char *method, const char *body) {
- const routerequest req = {
- .method = text_from(method), .path = text_from(job->route), .authorization = text_from(service->config->password), .body = body, .body_size = body ? strlen(body) : 0};
- route_reply res;
- const bool ok = service_http(service, &req, &res) && (res.status == 200 || res.status == 204);
- http_reply_free(&res);
- return ok;
+ const voicestate *voice = &p->voice->view;
+ return lit(b, "{\"paused\":false,\"position\":") && signed_number(b, p->position_ms) && lit(b, ",\"voice\":{\"token\":") && string(b, voice->token) && lit(b, ",\"endpoint\":") &&
+        string(b, voice->endpoint) && lit(b, ",\"sessionId\":") && string(b, voice->session_id) && lit(b, ",\"channelId\":") && string(b, voice->channel_id) && lit(b, "}}");
 }
 static void complete_migration(migration **active, unsigned code, const char *body) {
  status((*active)->reply, code, body);
@@ -150,12 +141,12 @@ void migrate_tick(migration **active, Service *service, uint64_t now) {
  const strview session = text_from(job->session), guild = text_from(job->guild);
  const plr *p = registry_peek(service->registry, session, guild, now);
  const bool cut = job->phase == detaching || job->phase == starting;
- if(!p || !p->has_track || p->src_rev != job->source_rev || p->seek_generation != job->seek || (cut ? p->has_voice : !p->has_voice || p->voice_gen != job->voice)) {
+ if(!p || !p->track || p->src_rev != job->source_rev || p->seek_generation != job->seek || (cut ? p->voice != nullptr : !p->voice || p->voice_gen != job->voice)) {
   complete_migration(active, 409, "{\"error\":\"source player changed during migration\"}");
   return;
  }
  if(job->phase == staging) {
-  if(!apply(service, job, "PATCH", "{\"paused\":true}")) {
+  if(service_update_player(service, session, guild, p, &(plrpatch){.set_paused = true, .paused = true}, now, nullptr).status) {
    complete_migration(active, 409, "{\"error\":\"could not pause source player\"}");
    return;
   }
@@ -165,7 +156,7 @@ void migrate_tick(migration **active, Service *service, uint64_t now) {
   if(p->playing && now < job->until) return;
   json_reply_free(&job->body);
   job->position = p->position_ms;
-  if(p->playing || !startup(&job->body, p) || !apply(service, job, "PATCH", "{\"voice\":null}")) {
+  if(p->playing || !startup(&job->body, p) || service_update_player(service, session, guild, p, &(plrpatch){.set_voice = true}, now, nullptr).status) {
    complete_migration(active, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
    return;
   }
@@ -177,7 +168,7 @@ void migrate_tick(migration **active, Service *service, uint64_t now) {
    if(now >= job->until) complete_migration(active, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
   } else if(!launch(job, starting)) complete_migration(active, 502, "{\"error\":\"could not start destination, source left paused\"}");
  } else {
-  if(!apply(service, job, "DELETE", nullptr)) {
+  if(!service_delete_player(service, session, guild, now)) {
    complete_migration(active, 409, "{\"error\":\"destination resumed. could not remove paused source\"}");
    return;
   }
@@ -206,19 +197,18 @@ bool migrate_route(migration **active, Service *service, const routerequest *req
  if(!route_player((strview){path.data + 3U, path.size - 3U - suffix}, &session, &guild)) return false;
  if(!authorize(service, req->authorization)) return status(reply, 401, "{\"error\":\"Unauthorized\"}");
  if(*active) return status(reply, 409, "{\"error\":\"migration in progress\"}");
+ if(atomic_load_explicit(&service->events_pending, memory_order_acquire)) deck_tick(service, now);
  const plr *p = registry_peek(service->registry, session, guild, now);
  if(!p) return status(reply, 404, "{\"error\":\"unknown player\"}");
- if(!p->has_track || !p->has_voice || p->paused || !p->playing || !p->track.seekable || p->track.stream)
-  return status(reply, 409, "{\"error\":\"player must be playing a seekable track\"}");
+ if(!p->track || !p->voice || p->paused || !p->playing || !p->track->view.seekable) return status(reply, 409, "{\"error\":\"player must be playing a seekable track\"}");
  migration *job = calloc(1, sizeof(*job));
  if(!job) return status(reply, 500, "{}");
  yyjson_doc *doc = yyjson_read(req->body, req->body_size, 0);
  yyjson_val *root = yyjson_doc_get_root(doc), *node = yyjson_obj_get(root, "node"), *target = yyjson_obj_get(root, "sessionId"), *password = yyjson_obj_get(root, "password");
  const char *node_text = yyjson_get_str(node), *target_text = yyjson_get_str(target), *pass_text = yyjson_get_str(password);
  const size_t node_size = yyjson_get_len(node), target_size = yyjson_get_len(target), pass_size = yyjson_get_len(password);
- bool valid = node_text && node_size < sizeof(job->node) && strlen(node_text) == node_size && webcurl_url_parse(bytes((strview){node_text, node_size}), &job->url) &&
-              job->url.tls && !strcmp(job->url.target, "/") && session_id_valid(target_text, target_size) && pass_text && pass_size < sizeof(job->password) &&
-              strcspn(pass_text, "\r\n") == pass_size;
+ bool valid = node_text && node_size < sizeof(job->node) && webcurl_url_parse(bytes((strview){node_text, node_size}), &job->url) && !strcmp(job->url.target, "/") &&
+              session_id_valid(target_text, target_size) && pass_text && pass_size < sizeof(job->password);
  if(valid) {
   memcpy(job->node, node_text, node_size);
   memcpy(job->target, target_text, target_size);
@@ -227,7 +217,7 @@ bool migrate_route(migration **active, Service *service, const routerequest *req
  yyjson_doc_free(doc);
  if(!valid) {
   free(job);
-  return status(reply, 400, "{\"error\":\"expected an https node, sessionId and password\"}");
+  return status(reply, 400, "{\"error\":\"expected a node, sessionId and password\"}");
  }
  memcpy(job->route, path.data, path.size - suffix);
  memcpy(job->session, session.data, session.size);

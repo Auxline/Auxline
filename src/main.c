@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "clock.h"
 #include "config/config.h"
 #include "log/log.h"
 #include "service/transport.h"
@@ -14,18 +15,10 @@
 #include <stdlib.h>
 static_assert(ATOMIC_BOOL_LOCK_FREE == 2);
 static atomic_bool quit_requested;
-typedef struct runtimer {
- ServiceAdapter *adapter;
- ws_server *server;
-} runtimer;
 static void request_stop(int) { atomic_store_explicit(&quit_requested, true, memory_order_relaxed); }
-static void runtime_tick(void *user_data) {
- runtimer *timer = user_data;
- if(atomic_load_explicit(&quit_requested, memory_order_relaxed)) {
-  ws_server_stop(timer->server);
-  return;
- }
- adapter_tick(timer->adapter);
+static void runtime_tick(ws_server *server, void *adapter) {
+ if(atomic_load_explicit(&quit_requested, memory_order_relaxed)) ws_server_stop(server);
+ else adapter_tick(adapter);
 }
 static const char *version_string(char out[16]) {
  if(relflag) return appver;
@@ -39,8 +32,6 @@ int main(void) {
  ServiceAdapter *adapter = nullptr;
  Service *service = nullptr;
  ws_server *server = nullptr;
- uint64_t timer_id = 0;
- runtimer timer_context = {};
  ws_callbacks callbacks;
  ws_result server_status;
  const char *error = nullptr;
@@ -90,12 +81,7 @@ int main(void) {
  }
  signal(SIGINT, request_stop);
  signal(SIGTERM, request_stop);
- timer_context = (runtimer){.adapter = adapter, .server = server};
- timer_id = timer_schedule(server, 250, 250, runtime_tick, &timer_context);
- if(!timer_id) {
-  log_line(log_error, "server", "startup failed · runtime timer");
-  goto cleanup;
- }
+ ws_server_set_tick(server, 250, runtime_tick);
  log_line(log_info, "server", "auxline %s · listening · %s:%u", shown_version, config->host, (unsigned int)config->port);
  char clients[64] = "";
  for(size_t i = 0, used = 0; i < config->client_count && used < sizeof(clients); ++i)
@@ -110,14 +96,11 @@ int main(void) {
  }
  exit_code = 0;
 cleanup:
- const int64_t stopping = log_clock_us();
- if(!stop_catalog(adapter)) return 1;
+ const uint64_t stopping = mono_now_ns();
+ stop_catalog(adapter);
  if(!service_free(service)) return 1;
  bind_service(adapter, nullptr);
- if(server) {
-  if(timer_id) (void)timer_cancel(server, timer_id);
-  ws_server_destroy(server);
- }
+ if(server) ws_server_destroy(server);
  if(!free_catalog(adapter)) return 1;
  free(adapter);
  free(stats);

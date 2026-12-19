@@ -32,7 +32,7 @@ static int compare_lines(const void *a, const void *b) {
 static bool parse_lines(lyrics_data *data, yyjson_val *value, int64_t duration) {
  strview rest = {yyjson_get_str(value), yyjson_get_len(value)};
  if(!rest.data) return true;
- size_t capacity = 0, bytes = 0;
+ size_t capacity = 0;
  while(rest.size) {
   const strview line = text_split(&rest, '\n');
   const char *content = line.data, *content_end = content + line.size;
@@ -40,17 +40,13 @@ static bool parse_lines(lyrics_data *data, yyjson_val *value, int64_t duration) 
   const size_t first = data->count;
   for(int64_t time; timestamp(&content, content_end, &time);) {
    if(data->count == capacity) {
-    lyricsline *lines = grow_array(data->lines, &capacity, data->count + 1U, 32, 4096, sizeof(*lines));
+    lyricsline *lines = grow_array(data->lines, &capacity, data->count + 1U, 32, SIZE_MAX, sizeof(*lines));
     if(!lines) return false;
     data->lines = lines;
    }
    data->lines[data->count++] = (lyricsline){.time = time};
   }
-  for(size_t i = first; i < data->count; ++i) {
-   data->lines[i].text = (strview){content, (size_t)(content_end - content)};
-   bytes += data->lines[i].text.size;
-   if(bytes > 512U * 1024U) return false;
-  }
+  for(size_t i = first; i < data->count; ++i) { data->lines[i].text = (strview){content, (size_t)(content_end - content)}; }
  }
  if(data->count > 1) qsort(data->lines, data->count, sizeof(*data->lines), compare_lines);
  while(data->count && data->lines[data->count - 1U].time > duration) --data->count;

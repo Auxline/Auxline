@@ -22,7 +22,6 @@ bool deck_drop_link(Deck *deck, uint64_t voice_gen) {
  mtx_unlock(&deck->state_mutex);
  deck->link_gen = 0;
  deck->has_last_voice = false;
- deck->ws_fail_gen = 0;
  pending_frame_set(deck, false);
  deck->frame_pos_head = 0;
  deck->frame_pos_count = 0;
@@ -43,58 +42,41 @@ void deck_link_error(Deck *deck, const char *detail) {
  deck_notify(deck);
 }
 void deck_new_link(Deck *deck, const plr *snapshot) {
- if(deck->transport && atomic_load_explicit(&deck->active_voice_gen, memory_order_acquire) == snapshot->voice_gen) return;
- if(!deck_drop_link(deck, snapshot->voice_gen)) {
-  deck_link_error(deck, "unable to safely destroy the previous voice transport");
-  return;
- }
- if(!deck_text_valid(snapshot->voice.token, SIZE_MAX) || !deck_text_valid(snapshot->voice.session_id, SIZE_MAX) || !deck_text_valid(snapshot->voice.endpoint, 1024) ||
-    !deck_text_valid(snapshot->voice.channel_id, guild_cap - 1U)) {
-  emit_link_error(deck, nullptr, "the voice credentials are incomplete");
-  deck->ws_fail_gen = snapshot->voice_gen;
-  return;
- }
- const voice_config config = {
- .wake_signal = deck->wake_signal,
- .stop_speaking = deck->stop_speaking,
- };
+ const voice_config config = {.wake_signal = deck->wake_signal, .stop_speaking = true};
  voice_error error = {error_bad_creds, nullptr};
  VoiceTransport *transport = voice_link_create(&config, &error);
  if(!transport) {
   emit_link_error(deck, &error, "unable to create the voice transport");
-  deck->ws_fail_gen = snapshot->voice_gen;
   return;
  }
  mtx_lock(&deck->transport_mutex);
  deck->transport = transport;
- atomic_store_explicit(&deck->active_voice_gen, snapshot->voice_gen, memory_order_release);
  mtx_unlock(&deck->transport_mutex);
- voice_creds credentials = {};
- credentials.bot_user_id = (strview){deck->bot_user_id, deck->bot_id_size};
- credentials.guild_id = (strview){deck->guild_id, deck->guild_id_size};
- credentials.token = snapshot->voice.token;
- credentials.endpoint = snapshot->voice.endpoint;
- credentials.discord_session = snapshot->voice.session_id;
- credentials.channel_id = snapshot->voice.channel_id;
+ const voicestate *voice = &snapshot->voice->view;
+ const voice_creds credentials = {
+ .bot_user_id = {deck->bot_user_id, deck->bot_id_size},
+ .guild_id = snapshot->guild_id,
+ .token = voice->token,
+ .endpoint = voice->endpoint,
+ .discord_session = voice->session_id,
+ .channel_id = voice->channel_id,
+ };
  const voice_result result = voice_link_connect(transport, &credentials, &error);
  if(result != voice_ok) {
   emit_link_error(deck, &error, "unable to connect the voice transport");
   if(!deck_drop_link(deck, snapshot->voice_gen)) deck_link_error(deck, "unable to safely destroy the failed voice transport");
-  else deck->ws_fail_gen = snapshot->voice_gen;
   return;
  }
  voice_set_paused(transport, snapshot->paused);
- deck->voice_wait_start = deck_now_ms();
+ deck->waiting_voice = true;
  deck_reset_frames(deck);
  deck_notify(deck);
 }
 bool deck_update_voice(Deck *deck) {
- if(!deck->transport || !deck->current_snapshot || !deck->current_snapshot->has_voice) return false;
  voice_status_snapshot snapshot;
  uint64_t revision = deck->has_last_voice ? deck->voice_revision : 0;
  if(!voice_snapshot(deck->transport, &snapshot, &revision)) return deck->has_last_voice && deck->last_voice_status.ready;
  if(!snapshot.generation) return false;
- const bool was_not_ready = deck->voice_wait_start != 0;
  if(deck->link_gen != snapshot.generation) {
   const bool reconnected = deck->link_gen != 0;
   if(reconnected) deck->start_since = 0;
@@ -125,11 +107,7 @@ bool deck_update_voice(Deck *deck) {
   }
   deck->voice_revision = revision;
  }
- if(status.ready) {
-  if(was_not_ready && deck->track_started) dog_note_frame(deck, deck_now_ms());
-  deck->voice_wait_start = 0;
- } else if(!deck->voice_wait_start) {
-  deck->voice_wait_start = deck_now_ms();
- }
+ if(status.ready && deck->waiting_voice && deck->track_started) dog_note_frame(deck, deck_now_ms());
+ deck->waiting_voice = !status.ready;
  return status.ready;
 }

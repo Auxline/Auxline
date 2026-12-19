@@ -38,14 +38,15 @@ media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handle
    *handled = true;
    return premature_end(p, error);
   }
-  if(media_status != media_ok) return demux_error(error, media_status, "media demuxing failed", false);
+  if(media_status != media_ok)
+   return demux_error(error, media_status, media_status == media_ioerr || media_status == media_timeout ? "media read failed" : "media demuxing failed", false);
   const int64_t start = packet.timestamp_samples;
   const int64_t target = (int64_t)p->target_sample;
   const int64_t sample = p->pass_started ? p->pass_next : start;
   const bool timed = start >= -(int64_t)65536 && start <= pipe_max_ms * (pcm_rate / 1000U);
   const int64_t diff = timed ? start - sample : 0;
-  const bool valid = timed && packet.format == codec_opus && packet.size_bytes > 0 && packet.size_bytes <= opus_enc_max && (((const uint8_t *)packet.data)[0] & 0x04u) &&
-                     packet.opus_samples == framesamples && diff >= -gap_tolerance && diff <= gap_tolerance && packet.trim_start + (uint64_t)packet.trim_end < framesamples &&
+  const bool valid = timed && packet.opus_bytes <= opus_enc_max && (((const uint8_t *)packet.data)[0] & 0x04u) && packet.frames == framesamples && diff >= -gap_tolerance &&
+                     diff <= gap_tolerance && packet.trim_start + (uint64_t)packet.trim_end < framesamples &&
                      (!packet.trim_start || (!p->pass_started && !target && start < 0 && (uint64_t)packet.trim_start <= (uint64_t)(-start)));
   if(!valid) {
    p->pass_blocked = true;
@@ -56,7 +57,7 @@ media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handle
   const int64_t end = sample + framesamples;
   if(!p->pass_started && (target == 0 ? end <= 0 : sample + packet.trim_start < target && end - packet.trim_end <= (int64_t)p->out_pos)) continue;
   frame->data = packet.data;
-  frame->size = packet.size_bytes;
+  frame->size = packet.opus_bytes;
   frame->sample_pos = p->out_pos;
   p->pass_next = end;
   p->out_pos += framesamples;

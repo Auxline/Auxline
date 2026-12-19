@@ -31,7 +31,7 @@ static void reset_frames(Deck *deck) {
    const size_t consumed = local_delta > deck->frame_pos_count ? deck->frame_pos_count : (size_t)local_delta;
    const size_t stale = consumed < deck->stale_frames ? consumed : deck->stale_frames;
    deck->stale_frames -= stale;
-   deck->levels_sent = deck_add_samples(deck->levels_sent, (uint64_t)(consumed - stale) * framesamples);
+   deck->levels_sent += (uint64_t)(consumed - stale) * framesamples;
    deck->frame_pos_head = (deck->frame_pos_head + consumed) % 8U;
    deck->frame_pos_count -= consumed;
   }
@@ -47,7 +47,7 @@ static void reset_frames(Deck *deck) {
  if(deck->stale_frames > deck->frame_pos_count) deck->stale_frames = deck->frame_pos_count;
  const size_t counted_frames = deck->frame_pos_count - deck->stale_frames;
  const uint64_t pending_samples = (uint64_t)counted_frames * framesamples;
- deck->levels_queued = deck_add_samples(deck->levels_sent, pending_samples);
+ deck->levels_queued = deck->levels_sent + pending_samples;
  deck->meter_ready = false;
 }
 void deck_reset_frames(Deck *deck) {
@@ -166,7 +166,7 @@ bool deck_send_pending(Deck *deck) {
   const size_t tail = (deck->frame_pos_head + deck->frame_pos_count) % 8U;
   deck->frame_ends[tail] = deck->pending_end_ms;
   ++deck->frame_pos_count;
-  deck->levels_queued = deck_add_samples(deck->levels_queued, framesamples);
+  deck->levels_queued += framesamples;
   pending_frame_set(deck, false);
   return true;
  }

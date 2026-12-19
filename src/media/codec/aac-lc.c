@@ -2,7 +2,6 @@
 #include "aac-lc.h"
 #include "aac-tables.h"
 #include <math.h>
-#include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <threads.h>
@@ -27,19 +26,17 @@ typedef enum elementtype : uint8_t {
 } elementtype;
 typedef struct channellayout {
  uint8_t element_count;
- elementtype elements[5];
- uint8_t output_index[8];
- uint32_t mask;
+ elementtype elements[4];
+ uint8_t output_index[aac_ch_max];
 } channellayout;
-static const channellayout layouts[8] = {
+static const channellayout layouts[aac_ch_max + 1] = {
 {},
-{1, {element_sce}, {0}, 0x4},
-{1, {element_cpe}, {0, 1}, 0x3},
-{2, {element_sce, element_cpe}, {2, 0, 1}, 0x7},
-{3, {element_sce, element_cpe, element_sce}, {2, 0, 1, 3}, 0x107},
-{3, {element_sce, element_cpe, element_cpe}, {2, 0, 1, 3, 4}, 0x37},
-{4, {element_sce, element_cpe, element_cpe, element_lfe}, {2, 0, 1, 4, 5, 3}, 0x3F},
-{5, {element_sce, element_cpe, element_cpe, element_cpe, element_lfe}, {2, 0, 1, 6, 7, 4, 5, 3}, 0x63F},
+{1, {element_sce}, {0}},
+{1, {element_cpe}, {0, 1}},
+{2, {element_sce, element_cpe}, {1, 0, 2}},
+{3, {element_sce, element_cpe, element_sce}, {2, 0, 1, 3}},
+{3, {element_sce, element_cpe, element_cpe}, {1, 0, 2, 3, 4}},
+{4, {element_sce, element_cpe, element_cpe, element_lfe}, {1, 0, 2, 3, 4, 5}},
 };
 typedef struct huffprefix {
  int16_t next;
@@ -731,49 +728,27 @@ static mediastatus decode_channel_pair(MediaAacLc *decoder, bit_read *reader, ch
  if(common_window) apply_stereo(left, right, ms_mask_present, ms_used);
  return media_ok;
 }
-mediastatus aac_lc_fields(uint32_t aac_object, uint32_t rate_index, uint32_t channel_config, aac_lc_config *parsed) {
- *parsed = (aac_lc_config){};
- if(aac_object != 2 || rate_index >= _Countof(aac_sample_rates) || !channel_config || channel_config > 7) return no_source;
- uint32_t channels = 0;
- for(uint32_t index = 0; index < layouts[channel_config].element_count; ++index) channels += layouts[channel_config].elements[index] == element_cpe ? 2 : 1;
- *parsed = (aac_lc_config){
- .rate_index = rate_index,
- .sample_rate = aac_sample_rates[rate_index],
- .channel_config = channel_config,
- .channels = channels,
- .channel_mask = layouts[channel_config].mask,
- };
- return media_ok;
-}
 mediastatus aac_lc_asc(const uint8_t *config, size_t config_size, aac_lc_config *parsed) {
  if(config_size < 2) return decode_failure;
  bit_read reader = {config, config_size * 8U, 0, false};
- uint32_t aac_object = read_bits(&reader, 5);
- if(aac_object == 31) aac_object = 32U + read_bits(&reader, 6);
+ if(read_bits(&reader, 5) != 2) return no_source;
  const uint32_t rate_index = read_bits(&reader, 4);
- if(rate_index == 15) return no_source;
- const uint32_t channel_config = read_bits(&reader, 4);
- if(aac_object != 2) return no_source;
+ const uint32_t channels = read_bits(&reader, 4);
+ if(rate_index >= _Countof(aac_sample_rates) || !channels || channels > aac_ch_max) return no_source;
  if(read_bits(&reader, 1) || read_bits(&reader, 1) || read_bits(&reader, 1)) return no_source;
  if(reader.overrun) return decode_failure;
- if(reader.size_bits - reader.position >= 16) {
-  const size_t mark = reader.position;
-  if(read_bits(&reader, 11) == 0x2B7 && read_bits(&reader, 5) == 5 && (reader.position == reader.size_bits || read_bits(&reader, 1))) return no_source;
-  reader.position = mark;
- }
- return aac_lc_fields(aac_object, rate_index, channel_config, parsed);
+ if(reader.size_bits - reader.position >= 16 && read_bits(&reader, 11) == 0x2B7 && read_bits(&reader, 5) == 5 && (reader.position == reader.size_bits || read_bits(&reader, 1)))
+  return no_source;
+ *parsed = (aac_lc_config){.rate_index = rate_index, .sample_rate = aac_sample_rates[rate_index], .channels = channels};
+ return media_ok;
 }
 const aac_lc_config *aac_lc_format(const MediaAacLc *decoder) { return &decoder->config; }
 MediaAacLc *aac_lc_create(const aac_lc_config *config) {
- if(!config->channels || config->channels > 8 || !config->channel_config || config->channel_config > 7) return nullptr;
- size_t channel_bytes;
- size_t alloc_size;
- if(ckd_mul(&channel_bytes, (size_t)config->channels, sizeof(chan)) || ckd_add(&alloc_size, sizeof(MediaAacLc), channel_bytes)) return nullptr;
  call_once(&tables_once, build_tables);
- MediaAacLc *decoder = calloc(1, alloc_size);
+ MediaAacLc *decoder = calloc(1, sizeof(MediaAacLc) + (size_t)config->channels * sizeof(chan));
  if(!decoder) return nullptr;
  decoder->config = *config;
- decoder->layout = &layouts[config->channel_config];
+ decoder->layout = &layouts[config->channels];
  decoder->random_state = 0x1F2E3D4C;
  return decoder;
 }
@@ -783,9 +758,7 @@ static void store_pcm(const float *frame, int16_t *pcm, uint32_t stride) {
   pcm[(size_t)sample * stride] = (int16_t)(value > 32767.0f ? 32767.0f : (value < -32768.0f ? -32768.0f : value));
  }
 }
-mediastatus aac_lc_decode(MediaAacLc *decoder, const uint8_t *payload, size_t payload_size, int16_t *pcm, size_t pcm_capacity) {
- size_t pcm_needed;
- if(ckd_mul(&pcm_needed, (size_t)decoder->config.channels, (size_t)aac_frame_samples) || pcm_capacity < pcm_needed || payload_size > SIZE_MAX / 8U) return decode_failure;
+mediastatus aac_lc_decode(MediaAacLc *decoder, const uint8_t *payload, size_t payload_size, int16_t pcm[static aac_frame_samples * aac_ch_max]) {
  bit_read reader = {payload, payload_size * 8U, 0, false};
  const channellayout *layout = decoder->layout;
  uint32_t element = 0;

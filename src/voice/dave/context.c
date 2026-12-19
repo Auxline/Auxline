@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
 #include "grow.h"
-#include "../gateway/gateway-limits.h"
 #include "context.h"
 #include "mls/key-package.h"
 #include "sender.h"
@@ -188,7 +187,7 @@ static int propose(dave_ctx *c, CBS data) {
           mls_make_commit(&c->current->epoch, &c->queue, &c->keys, c->user, &commit, &welcome, &s->leaf, &s->epoch, &s->context, &s->tree, s->media);
  if(ok) {
   SHA256(CBB_data(&commit), CBB_len(&commit), s->commit_hash);
-  ok = (!CBB_len(&welcome) || CBB_add_bytes(&commit, CBB_data(&welcome), CBB_len(&welcome))) && CBB_len(&commit) <= gateway_msg_max - 1U;
+  ok = (!CBB_len(&welcome) || CBB_add_bytes(&commit, CBB_data(&welcome), CBB_len(&welcome)));
  }
  if(ok) {
   if(c->npending == 16) {

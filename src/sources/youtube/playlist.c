@@ -2,10 +2,9 @@
 #include "shared.h"
 #include <stddefer.h>
 #include "catalog-limits.h"
-#include "embedded-json.h"
 #include <stdio.h>
 #include <stdlib.h>
-bool yt_playlist_id_ok(strview id) { return id.size >= 3 && id.size <= 128 && yt_id_chars(id, false); }
+bool yt_playlist_id_ok(strview id) { return id.size >= 3 && yt_id_chars(id, false); }
 bool yt_mix_id(strview id) { return text_starts(id, "RD") && !text_starts(id, "RDCL"); }
 typedef struct playlist_progress {
  sources_host *host;
@@ -20,25 +19,24 @@ typedef struct playlist_progress {
  char entry_ids[collection_cap][256];
  size_t entry_sizes[collection_cap];
 } playlist_progress;
-static bool continue_command(yyjson_val *command, strview *token) {
- if(!command) return true;
+static void continue_command(yyjson_val *command, strview *token) {
  yyjson_val *metadata = yyjson_obj_get(yyjson_obj_get(command, "commandMetadata"), "webCommandMetadata");
- if(!text_is(json_field(metadata, "apiUrl"), "/youtubei/v1/browse") || !yyjson_is_true(yyjson_obj_get(metadata, "sendPost"))) return true;
- return yt_capture_token(json_field(yyjson_obj_get(command, "continuationCommand"), "token"), token);
+ if(text_is(json_field(metadata, "apiUrl"), "/youtubei/v1/browse") && yyjson_is_true(yyjson_obj_get(metadata, "sendPost")))
+  yt_capture_token(json_field(yyjson_obj_get(command, "continuationCommand"), "token"), token);
 }
-static bool continue_item(yyjson_val *entry, strview *token) {
+static void continue_item(yyjson_val *entry, strview *token) {
  yyjson_val *item = yyjson_obj_get(entry, "continuationItemViewModel");
- if(item) return continue_command(yyjson_obj_get(yyjson_obj_get(item, "continuationCommand"), "innertubeCommand"), token);
+ if(item) {
+  continue_command(yyjson_obj_get(yyjson_obj_get(item, "continuationCommand"), "innertubeCommand"), token);
+  return;
+ }
  item = yyjson_obj_get(entry, "continuationItemRenderer");
- if(!item) return true;
  yyjson_val *commands[] = {yyjson_obj_get(item, "continuationEndpoint"), yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(item, "button"), "buttonRenderer"), "command")};
  for(size_t i = 0; i < _Countof(commands); ++i) {
-  if(!continue_command(commands[i], token)) return false;
+  continue_command(commands[i], token);
   yyjson_val *nested = yyjson_obj_get(yyjson_obj_get(commands[i], "commandExecutorCommand"), "commands");
-  for(size_t j = 0; j < yyjson_arr_size(nested); ++j)
-   if(!continue_command(yyjson_arr_get(nested, j), token)) return false;
+  for(size_t j = 0; j < yyjson_arr_size(nested); ++j) continue_command(yyjson_arr_get(nested, j), token);
  }
- return true;
 }
 static media_result playlist_entry(playlist_progress *progress, yyjson_val *entry, strview *token, media_error_view *error) {
  sources_host *host = progress->host;
@@ -47,8 +45,10 @@ static media_result playlist_entry(playlist_progress *progress, yyjson_val *entr
   progress->partial = true;
   return result_ok;
  }
- if(yyjson_obj_get(entry, "continuationItemRenderer") || yyjson_obj_get(entry, "continuationItemViewModel"))
-  return continue_item(entry, token) ? result_ok : error_bad_media(error, "ambiguous youtube continuation");
+ if(yyjson_obj_get(entry, "continuationItemRenderer") || yyjson_obj_get(entry, "continuationItemViewModel")) {
+  continue_item(entry, token);
+  return result_ok;
+ }
  trackref track;
  char title[1024], author[1024], uri[64];
  yyjson_val *node = yyjson_obj_get(entry, progress->mix ? "playlistPanelVideoRenderer" : "playlistVideoRenderer");
@@ -65,7 +65,6 @@ static media_result playlist_entry(playlist_progress *progress, yyjson_val *entr
   if(key.size != progress->entry_sizes[j]) continue;
   const bool same_video = !memcmp(progress->ids[j], track.identifier.data, 11);
   if(key.size ? memcmp(progress->entry_ids[j], key.data, key.size) != 0 : !same_video) continue;
-  if(!same_video) return error_bad_media(error, "conflicting playlist entry identity");
   return result_ok;
  }
  if(progress->selected < 0 && text_equal(progress->seed, track.identifier)) {
@@ -119,63 +118,31 @@ static media_result continue_entries(playlist_progress *progress, yyjson_val *ro
     } else if(yyjson_obj_get(entry, "playlistVideoRenderer") || yyjson_obj_get(entry, "lockupViewModel")) {
      media_result status = playlist_entry(progress, entry, token, error);
      if(status != result_ok) return status;
-    } else if(!continue_item(entry, token)) goto invalid;
+    } else continue_item(entry, token);
    }
   }
   if(matched) return result_ok;
  }
  yyjson_val *legacy = yyjson_obj_get(yyjson_obj_get(root, "continuationContents"), "playlistVideoListContinuation");
- if(legacy && yt_list_token(legacy, token, token_playlist)) return playlist_entries(progress, yyjson_obj_get(legacy, "contents"), token, error);
+ if(legacy) {
+  yt_list_token(legacy, token, token_playlist);
+  return playlist_entries(progress, yyjson_obj_get(legacy, "contents"), token, error);
+ }
 invalid:
  return error_bad_media(error, "invalid youtube response");
 }
-static media_result browse_next(sources_host *host, const char *version, const char *country, strview token, yyjson_doc **out, media_error_view *error) {
- *out = nullptr;
- strview body = {};
- HttpReply *owner = nullptr;
- {
-  char *payload = malloc(16384);
-  if(!payload) return error_oom(error);
-  defer free(payload);
-  const int n = snprintf(payload, 16384,
-                         "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"%s\","
-                         "\"hl\":\"en\",\"gl\":\"%s\"}},\"continuation\":\"%.*s\"}",
-                         version, country, (int)token.size, token.data);
-  if(n < 0 || (size_t)n >= 16384) return error_bad_media(error, "youtube continuation too large");
-  const strview headers[] = {text_from("Content-Type: application/json"), text_from("Accept-Language: en-US,en;q=0.9")};
-  sources_http request = {
-  .url = text_from("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"), .body = {payload, (size_t)n}, .headers = headers, .header_count = _Countof(headers)};
-  const media_result status = sources_get(host, &request, &body, &owner, error);
-  if(status != result_ok) return status;
- }
- defer reply_free(owner);
- if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- *out = read_object(body);
- return *out ? result_ok : error_bad_media(error, "invalid youtube response");
-}
 media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_position, int64_t position, media_error_view *error) {
- if(!yt_playlist_id_ok(id)) return error_set(error, result_bad_arg, bad_media_err, "invalid youtube request");
  const bool mix = yt_mix_id(id);
- if(mix && !yt_video_id_ok(seed)) return error_set(error, result_bad_arg, bad_media_err, "youtube mix requires a video");
- char uri[192], url[192];
+ char uri[192], browse[192];
  int n = mix ? snprintf(uri, sizeof(uri), "https://www.youtube.com/watch?v=%.*s&list=%.*s", (int)seed.size, seed.data, (int)id.size, id.data)
              : snprintf(uri, sizeof(uri), "https://www.youtube.com/playlist?list=%.*s", (int)id.size, id.data);
- int m = mix ? snprintf(url, sizeof(url), "https://www.youtube.com/watch?hl=en&v=%.*s&list=%.*s", (int)seed.size, seed.data, (int)id.size, id.data)
-             : snprintf(url, sizeof(url), "https://www.youtube.com/playlist?hl=en&list=%.*s", (int)id.size, id.data);
- if(n < 0 || (size_t)n >= sizeof(uri) || m < 0 || (size_t)m >= sizeof(url)) return error_set(error, result_bad_arg, bad_media_err, "invalid youtube request");
- strview body = {};
- HttpReply *owner = nullptr;
- media_result status = sources_get(host, &(sources_http){.url = text_from(url)}, &body, &owner, error);
+ if((size_t)n >= sizeof(uri)) return error_set(error, result_bad_arg, bad_media_err, "invalid youtube request");
+ snprintf(browse, sizeof(browse), "VL%.*s", (int)id.size, id.data);
+ yyjson_doc *doc = nullptr;
+ media_result status = mix ? yt_innertube(host, yt_web, "next", "playlistId", id, nullptr, seed, &doc, error)
+                           : yt_innertube(host, yt_web, "browse", "browseId", text_from(browse), nullptr, (strview){}, &doc, error);
  if(status != result_ok) return status;
- yyjson_doc *doc = yt_extract_page(host, body, "ytInitialData");
  defer yyjson_doc_free(doc);
- yyjson_doc *config = doc && !mix ? yt_extract_page(host, body, "ytcfg.set(") : nullptr;
- char version[65], country[3];
- const bool have_client = config && yt_browse_client(config, "WEB", version, country);
- yyjson_doc_free(config);
- reply_free(owner);
- if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- if(!doc) return error_bad_media(error, "youtube playlist data unavailable");
  yyjson_val *root = yyjson_doc_get_root(doc);
  yyjson_val *metadata = yyjson_obj_get(yyjson_obj_get(root, "metadata"), "playlistMetadataRenderer");
  yyjson_val *header = yyjson_obj_get(yyjson_obj_get(root, "header"), "playlistHeaderRenderer");
@@ -192,7 +159,7 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
   yyjson_val *panel = yyjson_obj_get(yyjson_obj_get(watch, "playlist"), "playlist");
   entries = yyjson_obj_get(panel, "contents");
   mix_name = json_field(panel, "title");
-  if(!label_valid(mix_name, 1024)) mix_name = yt_render_text(yyjson_obj_get(panel, "title"), name_buffer);
+  if(!mix_name.size) mix_name = yt_render_text(yyjson_obj_get(panel, "title"), name_buffer);
  } else {
   yyjson_val *tabs = yyjson_obj_get(yyjson_obj_get(contents, "twoColumnBrowseResultsRenderer"), "tabs");
   yyjson_val *selected = yt_selected_content(tabs, true);
@@ -201,20 +168,15 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
   if(!yt_find_renderer(selected, "playlistVideoListRenderer", SIZE_MAX, &list)) goto invalid;
   if(list) {
    entries = yyjson_obj_get(list, "contents");
-   if(!yt_list_token(list, &token, token_playlist)) goto invalid;
+   yt_list_token(list, &token, token_playlist);
   } else {
    yyjson_val *sections = yyjson_obj_get(yyjson_obj_get(selected, "sectionListRenderer"), "contents");
    if(!yyjson_is_arr(sections)) goto invalid;
    for(size_t i = 0; i < yyjson_arr_size(sections); ++i) {
     yyjson_val *section = yyjson_arr_get(sections, i);
     yyjson_val *item = yyjson_obj_get(section, "itemSectionRenderer");
-    if(text_equal(json_field(item, "targetId"), id)) {
-     if(entries) goto invalid;
-     entries = yyjson_obj_get(item, "contents");
-    }
-    if(entries && !outer_token.data && i > 0 && text_equal(json_field(yyjson_obj_get(yyjson_arr_get(sections, i - 1U), "itemSectionRenderer"), "targetId"), id) &&
-       !continue_item(section, &outer_token))
-     goto invalid;
+    if(!entries && text_equal(json_field(item, "targetId"), id)) entries = yyjson_obj_get(item, "contents");
+    if(entries && i > 0 && text_equal(json_field(yyjson_obj_get(yyjson_arr_get(sections, i - 1U), "itemSectionRenderer"), "targetId"), id)) continue_item(section, &outer_token);
    }
   }
  }
@@ -230,28 +192,26 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
  status = playlist_entries(progress, entries, &token, error);
  if(status != result_ok) return status;
  if(!token.data) token = outer_token;
- strview name = label_valid(mix_name, 1024) ? mix_name : json_field(metadata, "title");
+ strview name = mix_name.size ? mix_name : json_field(metadata, "title");
  char author_buffer[1024];
- if(!label_valid(name, 1024)) name = yt_render_text(yyjson_obj_get(header, "title"), name_buffer);
+ if(!name.size) name = yt_render_text(yyjson_obj_get(header, "title"), name_buffer);
  const strview fallback_name = text_from("youtube playlist");
- if(!label_valid(name, 1024)) name = fallback_name;
+ if(!name.size) name = fallback_name;
  strview author = yt_render_text(yyjson_obj_get(header, "ownerText"), author_buffer);
- if(!label_valid(author, 1024)) author = json_field(metadata, "ownerName");
- if(!label_valid(author, 1024)) author = (strview){};
- const bool will_continue = token.size && progress->count < collection_max && have_client;
+ if(!author.size) author = json_field(metadata, "ownerName");
+ if(!author.size) author = (strview){};
+ const bool will_continue = token.size && progress->count < collection_max;
  if(will_continue) {
   yt_save_label(&name, name_buffer);
   yt_save_label(&author, author_buffer);
  }
- for(size_t page = 0; token.size && progress->count < collection_max && page < continue_limit && have_client; ++page) {
+ for(size_t page = 0; token.size && progress->count < collection_max && page < continue_limit; ++page) {
   if(!yt_save_token(&seen[page], token)) return error_oom(error);
   yyjson_doc_free(doc);
-  status = browse_next(host, version, country, seen[page], &doc, error);
+  status = yt_innertube(host, yt_web, "browse", "continuation", seen[page], nullptr, (strview){}, &doc, error);
   if(status != result_ok) return status;
-  strview following = {};
-  status = continue_entries(progress, yyjson_doc_get_root(doc), id, &following, error);
-  if(status == result_ok && following.size && yt_saved_token(seen, page + 1, following)) status = error_bad_media(error, "repeated youtube continuation");
-  token = following;
+  token = (strview){};
+  status = continue_entries(progress, yyjson_doc_get_root(doc), id, &token, error);
   if(status != result_ok) return status;
  }
  if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");

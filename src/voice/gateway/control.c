@@ -33,7 +33,7 @@ const char *voice_close_reason(uint16_t code) {
  return "closed";
 }
 void handshake_begin(handshake_end *deadline, int64_t now_ns) {
- deadline->expires_at_ns = time_add_sat(now_ns, INT64_C(30'000'000'000));
+ deadline->expires_at_ns = now_ns + INT64_C(30'000'000'000);
  deadline->active = true;
 }
 void handshake_reset(handshake_end *deadline) {
@@ -43,8 +43,7 @@ void handshake_reset(handshake_end *deadline) {
 bool handshake_late(const handshake_end *deadline, int64_t now_ns) { return deadline->active && now_ns >= deadline->expires_at_ns; }
 bool heartbeat_ok(const heartbeat_watch *watchdog) { return watchdog->count < 2; }
 int64_t heartbeat_nonce(const heartbeat_watch *watchdog, int64_t now_ms) {
- if(!watchdog->has_last_sent) return now_ms < 0 ? 0 : now_ms;
- if(watchdog->last_sent == INT64_MAX) return INT64_MAX;
+ if(!watchdog->has_last_sent) return now_ms;
  const int64_t next = watchdog->last_sent + 1;
  return now_ms > next ? now_ms : next;
 }

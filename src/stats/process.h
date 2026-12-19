@@ -23,4 +23,4 @@ typedef struct statssnap {
  int64_t frames_deficit;
 } statssnap;
 [[nodiscard]] StatsCollector *stats_create(void);
-bool stats_sample(StatsCollector *collector, size_t players, size_t playing_players, statssnap *out);
+void stats_sample(StatsCollector *collector, size_t players, size_t playing_players, statssnap *out);

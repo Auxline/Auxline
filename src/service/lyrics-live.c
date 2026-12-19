@@ -101,7 +101,7 @@ void lyrics_tick(Service *service, uint64_t now_ms) {
   for(livelyrics *live = service->live_lyrics; live != nullptr; live = live->next) {
    if(live->request_id != completed) continue;
    const plr *player = registry_peek(service->registry, session(live), guild(live), now_ms);
-   if(player && player->has_track && player->src_rev == live->src_rev) {
+   if(player && player->track && player->src_rev == live->src_rev) {
     if(data.count) {
      live->data = data;
      data = (lyrics_data){};
@@ -121,15 +121,15 @@ void lyrics_tick(Service *service, uint64_t now_ms) {
    continue;
   }
   link = &live->next;
-  const uint64_t generation = player->has_track ? player->track_gen : 0;
-  const uint64_t revision = player->has_track ? player->src_rev : 0;
+  const uint64_t generation = player->track ? player->track_gen : 0;
+  const uint64_t revision = player->track ? player->src_rev : 0;
   if(live->src_rev != revision) {
    disarm(service, live);
    reset(live);
    live->src_rev = revision;
   }
   if(!generation) continue;
-  if(!live->request_id) live->request_id = lyrics_submit(service->lyrics, player->encoded_track);
+  if(!live->request_id) live->request_id = lyrics_submit(service->lyrics, &player->track->view);
   if(live->request_id != UINT64_MAX) continue;
   if(!session_up(service, session(live))) {
    unannounce(service, live);

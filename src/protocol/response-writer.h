@@ -12,13 +12,11 @@ bool append_filters(jsonreply *buffer, const plr *player);
 bool json_append_track(jsonreply *buffer, const trackref *track, strview encoded, bool options, strview user_data);
 bool json_text_list(jsonreply *buffer, const strview *values, size_t count);
 bool json_info_features(jsonreply *buffer, const infoview *info);
-static constexpr size_t max_reply_bytes = 128U * 1024U * 1024U;
 #define lit(b, s) append((b), (s), sizeof(s) - 1u)
 static inline bool append(jsonreply *buffer, const char *data, size_t size) {
- if(buffer->size > max_reply_bytes || size > max_reply_bytes - buffer->size) return false;
  const size_t required = buffer->size + size + 1U;
  if(required > buffer->capacity) {
-  char *next = grow_array(buffer->data, &buffer->capacity, required, 256, max_reply_bytes + 1U, 1);
+  char *next = grow_array(buffer->data, &buffer->capacity, required, 256, SIZE_MAX, 1);
   if(!next) return false;
   buffer->data = next;
  }
@@ -39,7 +37,7 @@ static inline bool finish(jsonreply *out, jsonreply *buffer, bool success) {
 }
 static inline bool string(jsonreply *buffer, strview value) {
  static const char hex[] = "0123456789abcdef";
- if(value.size > max_reply_bytes || !byte(buffer, '"')) return false;
+ if(!byte(buffer, '"')) return false;
  size_t i = 0, begin = 0;
  while(i < value.size) {
   unsigned char c = (unsigned char)value.data[i];

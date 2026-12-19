@@ -3,7 +3,6 @@
 #include "gateway-link.h"
 #include "send.h"
 #include "../gateway/control.h"
-#include "../gateway/gateway-limits.h"
 #include <stdio.h>
 #include <string.h>
 static bool queue_ws(VoiceTransport *transport, int opcode, const uint8_t *payload, size_t payload_length, gateway_control control) {
@@ -15,7 +14,7 @@ static bool queue_ws(VoiceTransport *transport, int opcode, const uint8_t *paylo
  return true;
 }
 bool queue_payload(VoiceTransport *transport, payload_status status, const uint8_t *payload, size_t payload_length, gateway_control control) {
- if(status != payload_ok || !payload_length || payload_length > gateway_msg_max - 1U) {
+ if(status != payload_ok || !payload_length) {
   request_retry(transport, retry_protocol_error);
   return false;
  }
@@ -23,7 +22,7 @@ bool queue_payload(VoiceTransport *transport, payload_status status, const uint8
 }
 static void dave_send_binary(void *user_data, uint8_t opcode, const uint8_t *data, size_t length) {
  VoiceTransport *transport = (VoiceTransport *)user_data;
- if(!length || length >= gateway_msg_max - 1U) return;
+ if(!length) return;
  queue_ws(transport, opcode, data, length, control_none);
 }
 static void dave_send_json(void *user_data, int opcode, int transition_id) {
@@ -201,7 +200,7 @@ void gateway_serve(VoiceTransport *transport, bool *drain_pending) {
  if(transport->upgrade) {
   const webcurl_result result = upgrade_step(transport->upgrade);
   if(result == wc_done) {
-   transport->client = upgrade_take(transport->upgrade, gateway_msg_max, gateway_msg_max + 139U, 16384);
+   transport->client = upgrade_take(transport->upgrade, 256U * 1024U, 256U * 1024U + 139U, 16384);
    upgrade_free(transport->upgrade);
    transport->upgrade = nullptr;
    if(!transport->client) goto failure;

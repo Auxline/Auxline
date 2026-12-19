@@ -28,7 +28,7 @@ static mediastatus audio_boxes(mp4_bytes trak, mp4_bytes *mdia, mp4_bytes *minf,
  if(*audio && (!mp4_find(*mdia, mp4_tag('m', 'i', 'n', 'f'), minf) || !mp4_find(*minf, mp4_tag('s', 't', 'b', 'l'), stbl))) return invalid_media;
  return media_ok;
 }
-static mediastatus mp4_read_top(const ioref *io, uint64_t start, uint64_t file_size, mp4_box *box) {
+static mediastatus mp4_read_top(const media_input *io, uint64_t start, uint64_t file_size, mp4_box *box) {
  uint8_t header[16] = {};
  size_t has_header = 8;
  mp4_box_header decoded = {};
@@ -64,8 +64,7 @@ static mediastatus mp4_read_desc(mp4_bytes stsd, mp4_bytes minf, mp4_audio_index
 }
 static mediastatus mp4_read_samples(const mp4_tables *tables, const mp4_data_range *media_data, size_t mdat_count, mp4_audio_index *index) {
  uint64_t count = 0;
- if(!mp4_uint(tables->sample_sizes, 8, 4, &count) || !count || count > mp4_sample_cap || !tables->sample_to_chunk.data || !tables->sample_timing.data || !media_data || !mdat_count)
-  return invalid_media;
+ if(!mp4_uint(tables->sample_sizes, 8, 4, &count) || !count || !tables->sample_to_chunk.data || !tables->sample_timing.data || !media_data || !mdat_count) return invalid_media;
  index->samples = calloc((size_t)count, sizeof(*index->samples));
  if(!index->samples) return media_oom;
  const mediastatus status = mp4_build_samples(tables, media_data, mdat_count, index->samples, (size_t)count, &index->length);
@@ -109,9 +108,7 @@ void mp4_idx_clear(mp4_audio_index *index) {
  free(index->samples);
  *index = (mp4_audio_index){};
 }
-mediastatus mp4_idx_read(const ioref *io, mp4_audio_index *index) {
- uint64_t file_size = 0;
- bool size_known = false;
+mediastatus mp4_idx_read(const media_input *io, uint64_t file_size, mp4_audio_index *index) {
  uint8_t *moov = nullptr;
  size_t moov_size = 0;
  mp4_data_range *media_data = nullptr;
@@ -120,9 +117,6 @@ mediastatus mp4_idx_read(const ioref *io, mp4_audio_index *index) {
  mediastatus status;
  int found_audio = 0;
  *index = (typeof(*index)){};
- status = io_media_status(io_view_size(io, &file_size, &size_known));
- if(status != media_ok) return status;
- if(!size_known) return no_source;
  status = io_media_status(io_view_seek(io, 0));
  defer {
   mp4_idx_clear(&parsed);
@@ -130,11 +124,10 @@ mediastatus mp4_idx_read(const ioref *io, mp4_audio_index *index) {
   free(media_data);
  }
  if(status != media_ok) return status;
- size_t count = 0;
  bool walked = false;
  size_t tried = 0;
 walk:
- for(;; ++count) {
+ for(;;) {
   uint64_t position = 0;
   mp4_box box = {};
   status = io_media_status(io_view_tell(io, &position));
@@ -143,12 +136,11 @@ walk:
    walked = true;
    break;
   }
-  if(count >= 4096) return invalid_media;
   status = mp4_read_top(io, position, file_size, &box);
   if(status != media_ok) return status;
   if(box.type == mp4_tag('m', 'o', 'o', 'v')) {
    const uint64_t payload_size = box.end - box.data;
-   if(moov || !payload_size || payload_size > 16U * 1024U * 1024U || payload_size > SIZE_MAX) return invalid_media;
+   if(moov || !payload_size) return invalid_media;
    moov_size = (size_t)payload_size;
    moov = malloc(moov_size);
    if(!moov) return media_oom;
@@ -156,7 +148,7 @@ walk:
    if(status != media_ok) return status;
   } else if(box.type == mp4_tag('m', 'd', 'a', 't')) {
    if(mdat_count == media_capacity) {
-    mp4_data_range *ranges = grow_array(media_data, &media_capacity, mdat_count + 1U, 4, 4096, sizeof(*ranges));
+    mp4_data_range *ranges = grow_array(media_data, &media_capacity, mdat_count + 1U, 4, SIZE_MAX, sizeof(*ranges));
     if(!ranges) return media_oom;
     media_data = ranges;
    }
@@ -166,10 +158,7 @@ walk:
   }
   status = io_media_status(io_view_seek(io, box.end));
   if(status != media_ok) return status;
-  if(moov && mdat_count > tried) {
-   ++count;
-   break;
-  }
+  if(moov && mdat_count > tried) { break; }
  }
  if(!moov || !mdat_count) return invalid_media;
  mp4_bytes moov_slice = {moov, moov_size};
@@ -178,12 +167,11 @@ walk:
  if(!mp4_find(moov_slice, mp4_tag('m', 'v', 'h', 'd'), &mvhd)) return invalid_media;
  if(!versioned_u32(mvhd, &movie_rate)) return invalid_media;
  size_t offset = 0;
- size_t budget = 100'000;
  while(offset < moov_slice.size) {
   mp4_box_header box;
   mp4_bytes trak;
   bool is_audio = false;
-  if(budget-- == 0 || !mp4_next_box(moov_slice, &offset, &box, &trak)) return invalid_media;
+  if(!mp4_next_box(moov_slice, &offset, &box, &trak)) return invalid_media;
   if(box.type == mp4_tag('t', 'r', 'a', 'k')) {
    status = mp4_read_audio(trak, movie_rate, media_data, mdat_count, &parsed, &is_audio);
    if(status == invalid_media && !walked) {
@@ -265,7 +253,7 @@ mediastatus mp4_fragment_index(const uint8_t *data, size_t size, const mp4_fragm
  if(((flags & 8U) && !next_u32(tfhd, &pos, &duration)) || ((flags & 16U) && !next_u32(tfhd, &pos, &sample_size))) return invalid_media;
  if(flags & 32U) pos += 4;
  if(pos != tfhd.size || !mp4_uint(tfdt, 0, 4, &value) || (value && value != 0x01000000) || tfdt.size != (value ? 12 : 8) || !mp4_uint(tfdt, 4, value ? 8 : 4, &decode_time) ||
-    decode_time != expected_start || !mp4_uint(trun, 0, 4, &flags) || (flags & ~UINT64_C(0x000705)) || !(flags & 1U) || !mp4_uint(trun, 4, 4, &count) || !count || count > 8192 ||
+    decode_time != expected_start || !mp4_uint(trun, 0, 4, &flags) || (flags & ~UINT64_C(0x000705)) || !(flags & 1U) || !mp4_uint(trun, 4, 4, &count) || !count ||
     !mp4_uint(trun, 8, 4, &offset) || offset > INT32_MAX || ckd_add(&offset, offset, moof_start))
   return invalid_media;
  const uint64_t media_start = (uint64_t)(mdat.data - data);
@@ -274,7 +262,6 @@ mediastatus mp4_fragment_index(const uint8_t *data, size_t size, const mp4_fragm
  pos = (flags & 4U) ? 16 : 12;
  const size_t stride = ((flags & 0x100U) ? 4 : 0) + ((flags & 0x200U) ? 4 : 0) + ((flags & 0x400U) ? 4 : 0);
  if(pos > trun.size || count * stride != trun.size - pos) return invalid_media;
- static_assert(SIZE_MAX / sizeof(mp4_sample) >= 8192);
  mp4_sample *samples = malloc((size_t)count * sizeof(*samples));
  if(!samples) return media_oom;
  defer free(samples);
@@ -282,7 +269,7 @@ mediastatus mp4_fragment_index(const uint8_t *data, size_t size, const mp4_fragm
   uint64_t d = duration, n = sample_size;
   if(((flags & 0x100U) && !next_u32(trun, &pos, &d)) || ((flags & 0x200U) && !next_u32(trun, &pos, &n))) return invalid_media;
   if(flags & 0x400U) pos += 4;
-  if(!n || n > 65536 || n > media_end - offset || !d || d > 1024 || (i + 1U < count && d != 1024) || d > end - decode_time) return invalid_media;
+  if(!n || n > media_end - offset || !d || d > 1024 || (i + 1U < count && d != 1024) || d > end - decode_time) return invalid_media;
   samples[i] = (mp4_sample){offset, (uint32_t)n};
   offset += n;
   decode_time += d;

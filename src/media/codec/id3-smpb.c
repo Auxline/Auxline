@@ -36,7 +36,7 @@ uint32_t id3_tag_size(const uint8_t header[static 10]) {
  if(!id3_syncsafe(header + 6, &body)) return 0;
  return 10U + body + (version == 4 && (header[5] & 0x10) ? 10 : 0);
 }
-static iorc id3_read_at(const ioref *view, uint64_t origin, uint64_t stream_size, uint64_t offset, uint8_t *buffer, size_t size, bool *seek_attempted) {
+static iorc id3_read_at(const media_input *view, uint64_t origin, uint64_t stream_size, uint64_t offset, uint8_t *buffer, size_t size, bool *seek_attempted) {
  uint64_t absolute = 0;
  if(offset > stream_size || (uint64_t)size > stream_size - offset || ckd_add(&absolute, origin, offset)) return io_bad_arg;
  *seek_attempted = true;
@@ -44,7 +44,7 @@ static iorc id3_read_at(const ioref *view, uint64_t origin, uint64_t stream_size
  if(status != io_ok) return status;
  return view_read_exact(view, buffer, size);
 }
-iorc id3_audio_end(const ioref *view, uint64_t origin, uint64_t stream_size, uint64_t *audio_end) {
+iorc id3_audio_end(const media_input *view, uint64_t origin, uint64_t stream_size, uint64_t *audio_end) {
  *audio_end = stream_size;
  uint64_t end = stream_size;
  bool seek_attempted = false;
@@ -168,7 +168,7 @@ static id3_text_result id3_text_frame(const uint8_t *payload, size_t payload_siz
 }
 int parse_id3_smpb(const uint8_t *raw, size_t raw_size, itunes_gapless *result) {
  *result = (itunes_gapless){};
- if(raw_size < 10 || raw_size > 256UL * 1024UL || raw[3] < 3 || (raw[5] & 0x80) || id3_tag_size(raw) != raw_size) return 0;
+ if(raw[5] & 0x80) return 0;
  const uint8_t version = raw[3];
  const uint8_t flags = raw[5];
  const bool footer = version == 4 && (flags & 0x10);

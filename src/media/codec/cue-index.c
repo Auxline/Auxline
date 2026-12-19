@@ -3,7 +3,7 @@
 #include "grow.h"
 mediastatus cue_append(observed_cue **entries, size_t *count, size_t *capacity, size_t initial, observed_cue cue) {
  if(*count == *capacity) {
-  observed_cue *grown = grow_array(*entries, capacity, *count + 1, initial, webm_max_cues, sizeof(*grown));
+  observed_cue *grown = grow_array(*entries, capacity, *count + 1, initial, SIZE_MAX, sizeof(*grown));
   if(!grown) return media_oom;
   *entries = grown;
  }
@@ -32,7 +32,7 @@ mediastatus cue_insert(cue_index *index, uint64_t time_ns, uint64_t position) {
   const bool duplicate = index->has_last && time_ns == index->last.time_ns;
   index->last = cue;
   index->has_last = true;
-  if(duplicate || index->size >= webm_max_cues) return media_ok;
+  if(duplicate) return media_ok;
   return cue_append(&index->entries, &index->size, &index->capacity, 8, cue);
  }
  if(position == index->last.position) return time_ns == index->last.time_ns ? media_ok : invalid_media;
@@ -45,8 +45,9 @@ mediastatus cue_insert(cue_index *index, uint64_t time_ns, uint64_t position) {
  }
  return media_ok;
 }
-bool cue_anchor(const cue_index *index, uint64_t time_ns, observed_cue *cue) {
- const size_t first = cue_bound(index->entries, index->size, time_ns, true);
- *cue = first ? index->entries[first - 1] : (observed_cue){};
- return first != 0;
+bool cue_anchor(const observed_cue *entries, size_t count, uint64_t time_ns, observed_cue *cue) {
+ const size_t first = cue_bound(entries, count, time_ns, true);
+ if(!first) return false;
+ *cue = entries[first - 1];
+ return true;
 }

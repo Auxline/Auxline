@@ -4,10 +4,9 @@
 #include "source-url.h"
 #include "utf8.h"
 #include "webcurl.h"
-#include <stdint.h>
 #include <string.h>
 bool source_id_valid(const char *value, size_t length) {
- if(!length || length > ref_max_bytes || !utf8_text(value, length, 0)) return false;
+ if(!utf8_text(value, length, 0)) return false;
  for(size_t index = 0; index < length; ++index)
   if(value[index] != ' ') return true;
  return false;
@@ -18,33 +17,8 @@ bool url_escapes_valid(const char *value, size_t length) {
   if(!url_byte((strview){value, length}, &index, &byte, false)) return false;
  return true;
 }
-static unsigned char url_percent_byte(strview value, size_t offset) {
- const unsigned high = (unsigned)ascii_hex((unsigned char)value.data[offset + 1]);
- const unsigned low = (unsigned)ascii_hex((unsigned char)value.data[offset + 2]);
- return (unsigned char)((high << 4) | low);
-}
-static bool url_has_control(strview value) {
- for(size_t index = 0; index + 2 < value.size; ++index) {
-  if(value.data[index] != '%') continue;
-  const unsigned char first = url_percent_byte(value, index);
-  if(first <= 0x1f || first == 0x7f) return true;
-  if(index + 5 >= value.size || value.data[index + 3] != '%') continue;
-  const unsigned char second = url_percent_byte(value, index + 3);
-  uint32_t codepoint = 0;
-  if(first == 0xc2 && second >= 0x80 && second <= 0x9f) codepoint = second;
-  else if(first == 0xd8 && second == 0x9c) codepoint = 0x061c;
-  else if(first == 0xe2 && (second == 0x80 || second == 0x81) && index + 8 < value.size && value.data[index + 6] == '%') {
-   const unsigned char third = url_percent_byte(value, index + 6);
-   if(third >= 0x80 && third <= 0xbf) codepoint = 0x2000U + ((uint32_t)(second & 0x3fU) << 6) + (uint32_t)(third & 0x3fU);
-  }
-  if(codepoint && utf8_control(codepoint)) return true;
- }
- return false;
-}
-static bool url_syntax_valid(const char *value, size_t length, size_t max_bytes) {
- if(!length || length > max_bytes || !url_text_ok((strview){value, length}, false) || !url_escapes_valid(value, length) || !utf8_text(value, length, 2 | 1)) return false;
- const strview reference = {value, length};
- if(url_has_control(reference)) return false;
+static bool url_syntax_valid(const char *value, size_t length) {
+ if(!length || length > ref_max_bytes || !url_text_ok((strview){value, length}, false) || !url_escapes_valid(value, length) || !utf8_text(value, length, 2 | 1)) return false;
  static const char allowed[] = "-._~:/?@!$&'()*+,;=%[]";
  for(size_t index = 0; index < length; ++index) {
   const unsigned char character = (unsigned char)value[index];
@@ -63,7 +37,6 @@ static bool url_has_scheme(strview value, size_t *colon_position) {
  return false;
 }
 bool url_http_authority(const char *value, size_t length, bool *https, uint16_t *port) {
- if(!length || memchr(value, '\0', length)) return false;
  size_t colon;
  if(!url_has_scheme((strview){value, length}, &colon) || length - colon < 3 || value[colon + 1U] != '/' || value[colon + 2U] != '/') return false;
  size_t end = colon + 3U;
@@ -76,8 +49,8 @@ bool url_http_authority(const char *value, size_t length, bool *https, uint16_t 
  }
  return valid;
 }
-source_url_status url_check_limit(const char *value, size_t length, size_t max_bytes) {
- if(!url_syntax_valid(value, length, max_bytes)) return url_bad_ref;
+source_url_status srcurl_check_ref(const char *value, size_t length) {
+ if(!url_syntax_valid(value, length)) return url_bad_ref;
  const strview reference = {value, length};
  size_t colon = 0;
  const bool has_scheme = url_has_scheme(reference, &colon);
@@ -89,7 +62,7 @@ source_url_status url_check_limit(const char *value, size_t length, size_t max_b
  if(network_path) {
   size_t end = 2;
   while(end < length && value[end] != '/' && value[end] != '?' && value[end] != '#') ++end;
-  char absolute[8192 + 6];
+  char absolute[ref_max_bytes + 6];
   memcpy(absolute, "https:", 6);
   memcpy(absolute + 6, value, end);
   valid = url_http_authority(absolute, end + 6, &https, &port) && (port == 80 || port == 443);
@@ -101,13 +74,11 @@ source_url_status url_check_limit(const char *value, size_t length, size_t max_b
  }
  return valid ? source_url_ok : url_bad_host;
 }
-source_url_status srcurl_check_ref(const char *value, size_t length) { return url_check_limit(value, length, ref_max_bytes); }
 static size_t url_prefix(strview url) {
  if(text_starts_ci(url, "https://")) return 8;
  return text_starts_ci(url, "http://") ? 7 : 0;
 }
 bool url_has_authority(const char *value, size_t length) {
- if(memchr(value, '\0', length)) return false;
  const size_t prefix_length = url_prefix((strview){value, length});
  if(!prefix_length) return false;
  size_t authority_end = prefix_length;
@@ -120,7 +91,6 @@ bool srcurl_matches_domain(const char *host, size_t host_length, const char *dom
 }
 bool url_catalog_path(const char *input, size_t input_length, const char *host, size_t host_length, strview *path) {
  *path = (strview){};
- if(memchr(input, '\0', input_length)) return false;
  const size_t prefix_length = url_prefix((strview){input, input_length});
  if(!prefix_length) return false;
  strview tail = {input + prefix_length, input_length - prefix_length};
@@ -131,7 +101,6 @@ bool url_catalog_path(const char *input, size_t input_length, const char *host, 
 }
 bool url_parts(const char *input, size_t input_length, char separator, strview *type, strview *id) {
  *type = *id = (strview){};
- if(memchr(input, '\0', input_length)) return false;
  strview tail = {input, input_length};
  const strview kind = text_split(&tail, separator);
  if(!tail.data || (!text_is(kind, "track") && !text_is(kind, "album") && !text_is(kind, "playlist") && !text_is(kind, "artist"))) return false;

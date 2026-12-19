@@ -202,7 +202,7 @@ static int packet_size(const uint8_t **q, const uint8_t *end) {
  if(*q == end) return -1;
  return (int)(byte + 4u * (*(*q)++));
 }
-static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *out, int *consumed) {
+int no_packet_parse(const uint8_t *packet, int length, struct no_packet *out, int *consumed) {
  if(!packet || length < 1) return -1;
  unsigned toc = packet[0], config = toc >> 3, code = toc & 3;
  int samples = config >= 16 ? 120 << (config & 3) : config >= 12 ? 480 << (config & 1) : (config & 3) == 3 ? 2880 : 480 << (config & 3);
@@ -211,11 +211,11 @@ static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *
  int count = code == 0 ? 1 : 2, vbr = code == 2;
  if(code == 3) {
   if(q == end) return -2;
-  unsigned byte = *q++;
-  count = (int)(byte & 63);
-  vbr = (byte & 128) != 0;
+  const unsigned control = *q++;
+  count = (int)(control & 63);
+  vbr = (control & 128) != 0;
   if(!count || count > 5760 / samples) return -2;
-  if(byte & 64) {
+  if(control & 64) {
    unsigned n;
    do {
     if(q == end) return -2;
@@ -226,14 +226,13 @@ static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *
    } while(n == 255);
   }
  }
- struct no_packet result;
- if(out) result = (struct no_packet){.config = (int)config, .channels = 1 + (int)((toc >> 2) & 1), .frame_samples = samples, .frames = count};
+ if(out) *out = (struct no_packet){.config = (int)config, .channels = 1 + (int)((toc >> 2) & 1), .frame_samples = samples, .frames = count};
  int total = 0;
  if(vbr) {
   for(int i = 0; i < count - 1; i++) {
    int n = packet_size(&q, end);
    if(n < 0) return -2;
-   if(out) result.length[i] = (uint16_t)n;
+   if(out) out->length[i] = (uint16_t)n;
    total += n;
   }
  }
@@ -250,17 +249,9 @@ static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *
   if(last < 0 || last > 1275) return -2;
  }
  if(out)
-  for(int i = vbr ? count - 1 : 0; i < count; i++) result.length[i] = (uint16_t)last;
- if(out) {
-  result.payload_offset = (int)(q - packet);
-  *out = result;
- }
+  for(int i = vbr ? count - 1 : 0; i < count; i++) out->length[i] = (uint16_t)last;
+ if(out) out->payload_offset = (int)(q - packet);
  return count * samples;
-}
-int no_packet_parse(const uint8_t *packet, int length, struct no_packet *out, int *consumed) { return packet_parse_ex(packet, length, out, consumed); }
-int opus_packet_samples(const unsigned char *data, opus_int32 len) {
- const int samples = packet_parse_ex(data, len, nullptr, nullptr);
- return samples < 0 ? opus_invalid_packet : samples;
 }
 struct prefix {
  struct coder r;

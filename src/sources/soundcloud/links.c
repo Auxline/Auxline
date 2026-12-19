@@ -6,7 +6,7 @@
 bool sc_urn_valid(strview value) {
  static const char prefix[] = "soundcloud:tracks:";
  const size_t prefix_length = sizeof(prefix) - 1;
- if(value.size <= prefix_length || value.size > prefix_length + 20 || memcmp(value.data, prefix, prefix_length) || value.data[prefix_length] == '0') return false;
+ if(value.size <= prefix_length || memcmp(value.data, prefix, prefix_length)) return false;
  for(size_t index = prefix_length; index < value.size; ++index)
   if(!ascii_digit((unsigned char)value.data[index])) return false;
  return true;

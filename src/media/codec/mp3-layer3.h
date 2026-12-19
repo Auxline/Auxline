@@ -2,6 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+static constexpr size_t mp3_frame_max = 1152;
 typedef struct l3_frame_info {
  int frame_bytes;
  int frame_offset;
