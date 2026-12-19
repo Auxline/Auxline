@@ -3,6 +3,7 @@
 #include "clock.h"
 #include <stddefer.h>
 #include "../search-internal.h"
+#include "parsing.h"
 #include "catalog-limits.h"
 #include "internal/error.h"
 #include <stdckdint.h>
@@ -24,7 +25,7 @@ static media_result spotify_token_get(const search_context *context, bool refres
  if(token_copy(&spotify_token, refresh, output)) return result_ok;
  HttpReply *page = nullptr;
  long code = 0;
- media_result status = search_get(context, text_from("https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT"), "open.spotify.com", nullptr, 0, false, &page, &code, error);
+ media_result status = search_get(context, text_from("https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT"), nullptr, 0, &page, &code, error);
  bool found = false;
  if(status == result_ok && code == 200) {
   const strview html = reply_text(page);
@@ -45,27 +46,13 @@ static media_result spotify_token_get(const search_context *context, bool refres
  if(status == result_ok && !found) status = error_set(error, media_rejected, error_network, "spotify anonymous token was not found");
  return status;
 }
-static bool spotify_gid(strview id, char hex[33]) {
- static const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
- static const char digits[] = "0123456789abcdef";
- if(id.size != 22) return false;
- unsigned char bytes[16] = {};
+static unsigned base62_digit(unsigned char c) { return ascii_digit(c) ? c - '0' : c >= 'a' ? c - 'a' + 10 : c - 'A' + 36; }
+static bool spotify_gid(strview id) {
+ if(!spotify_id_valid(id)) return false;
  for(size_t i = 0; i < id.size; ++i) {
-  const char *digit = memchr(alphabet, id.data[i], 62);
-  if(!digit) return false;
-  unsigned carry = (unsigned)(digit - alphabet);
-  for(size_t j = sizeof(bytes); j-- > 0;) {
-   carry += 62U * bytes[j];
-   bytes[j] = (unsigned char)carry;
-   carry >>= 8;
-  }
-  if(carry) return false;
+  const unsigned char c = (unsigned char)"7N42dgm5tFLK9N8MT7fHC7"[i];
+  if(id.data[i] != c) return base62_digit((unsigned char)id.data[i]) < base62_digit(c);
  }
- for(size_t i = 0; i < sizeof(bytes); ++i) {
-  hex[2U * i] = digits[bytes[i] >> 4U];
-  hex[2U * i + 1U] = digits[bytes[i] & 15U];
- }
- hex[32] = 0;
  return true;
 }
 static bool hex_run(strview text, size_t at, size_t length) {
@@ -85,7 +72,7 @@ static media_result hash_get(const search_context *context, bool refresh, char *
  long code = 0;
  char url[search_url_len];
  size_t url_length = 0;
- media_result status = search_get(context, text_from("https://open.spotify.com/"), "open.spotify.com", nullptr, 0, false, &page, &code, error);
+ media_result status = search_get(context, text_from("https://open.spotify.com/"), nullptr, 0, &page, &code, error);
  if(status == result_ok) {
   const strview html = code == 200 ? reply_text(page) : (strview){};
   for(size_t at = 0; !url_length; ++at) {
@@ -98,7 +85,7 @@ static media_result hash_get(const search_context *context, bool refresh, char *
  }
  reply_free(page);
  bool found = false;
- if(status == result_ok) status = search_get(context, (strview){url, url_length}, "open.spotifycdn.com", nullptr, 0, true, &player, &code, error);
+ if(status == result_ok) status = search_get(context, (strview){url, url_length}, nullptr, 0, &player, &code, error);
  const strview js = status == result_ok && code == 200 ? reply_text(player) : (strview){};
  const size_t name = search_find(js, 0, ":\"xpui-routes-search\"");
  size_t id_start = name;
@@ -122,7 +109,7 @@ static media_result hash_get(const search_context *context, bool refresh, char *
   HttpReply *script = nullptr;
   long chunk_code = 0;
   media_error_view ignored = {};
-  if(search_get(context, (strview){chunk, chunk_length}, "open.spotifycdn.com", nullptr, 0, false, &script, &chunk_code, &ignored) == result_ok && chunk_code == 200) {
+  if(search_get(context, (strview){chunk, chunk_length}, nullptr, 0, &script, &chunk_code, &ignored) == result_ok && chunk_code == 200) {
    const strview search_js = reply_text(script);
    const size_t query = search_find(search_js, 0, "\"searchTracks\",\"query\",\"");
    if(query != SIZE_MAX && hex_run(search_js, query + 24U, 64)) {
@@ -137,13 +124,14 @@ static media_result hash_get(const search_context *context, bool refresh, char *
  return status;
 }
 static bool spotify_track(results_builder *builder, yyjson_val *item) {
+ item = yyjson_obj_get(yyjson_obj_get(item, "item"), "data");
  strview id, title, artwork;
  int64_t length = 0;
- char authors[1024UL + 1U], uri[64], gid[33];
+ char authors[1024UL + 1U], uri[64];
  size_t author_length = 0, uri_length = 0;
  yyjson_val *artists = yyjson_obj_get(yyjson_obj_get(item, "artists"), "items");
- if(!yyjson_equals_strn(yyjson_obj_get(item, "__typename"), "Track", 5) || !json_string_view(yyjson_obj_get(item, "id"), &id) || !spotify_gid(id, gid) ||
-    !search_label(yyjson_obj_get(item, "name"), &title) || !json_integer(yyjson_obj_get(yyjson_obj_get(item, "duration"), "totalMilliseconds"), 1, INT64_C(8'640'000'000), &length))
+ if(!yyjson_equals_strn(yyjson_obj_get(item, "__typename"), "Track", 5) || !json_string_view(yyjson_obj_get(item, "id"), &id) || !spotify_gid(id) ||
+    !search_label(yyjson_obj_get(item, "name"), &title) || !json_integer(yyjson_obj_get(yyjson_obj_get(item, "duration"), "totalMilliseconds"), 1, INT64_MAX, &length))
   return true;
  for(size_t i = 0; i < yyjson_arr_size(artists); ++i) {
   strview name;
@@ -156,7 +144,7 @@ static bool spotify_track(results_builder *builder, yyjson_val *item) {
  trackref track = track_base("spotify", id, title, (strview){authors, author_length}, length);
  track.uri = (strview){uri, uri_length};
  yyjson_val *images = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(item, "albumOfTrack"), "coverArt"), "sources");
- if(yyjson_arr_size(images) && json_string_view(yyjson_obj_get(yyjson_arr_get(images, 0), "url"), &artwork)) search_set_artwork(&track, artwork, "https://i.scdn.co/");
+ if(yyjson_arr_size(images) && json_string_view(yyjson_obj_get(yyjson_arr_get(images, 0), "url"), &artwork)) search_set_artwork(&track, artwork);
  return results_add_track(builder, &track);
 }
 media_result spotify_search(const search_context *context, strview query, results_builder **out, media_error_view *error) {
@@ -187,17 +175,15 @@ media_result spotify_search(const search_context *context, strview query, result
                          "\"numberOfTopResults\":3,\"includeAudiobooks\":true,\"includePreReleases\":false},"
                          "\"extensions\":{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"%s\"}}}",
                          quoted, search_max, hash);
-  if(header_size <= 0 || (size_t)header_size >= sizeof(header) || n <= 0 || (size_t)n >= sizeof(payload)) {
+  if((size_t)header_size >= sizeof(header) || (size_t)n >= sizeof(payload)) {
    status = error_bad_media(error, "invalid spotify request");
    break;
   }
   headers[0] = (strview){header, (size_t)header_size};
   const fetch_request request = {.url = text_from("https://api-partner.spotify.com/pathfinder/v2/query"),
-                                 .allowed_host = text_from("api-partner.spotify.com"),
                                  .headers = headers,
                                  .header_count = _Countof(headers),
                                  .body = {payload, (size_t)n},
-                                 .response_limit = 4U * 1024U * 1024U,
                                  .method = fetch_post,
                                  .is_cancelled = context->is_cancelled,
                                  .cancel_context = context->cancel_context};
@@ -215,17 +201,7 @@ media_result spotify_search(const search_context *context, strview query, result
   doc = json_parse(reply_text(body));
   yyjson_val *items = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(doc), "data"), "searchV2"), "tracksV2"), "items");
   if(!doc || !yyjson_is_arr(items)) status = error_bad_media(error, "invalid spotify response");
-  else {
-   size_t count = yyjson_arr_size(items);
-   if(count > search_max) count = search_max;
-   builder = results_create(load_search);
-   for(size_t i = 0; builder && i < count; ++i)
-    if(!spotify_track(builder, yyjson_obj_get(yyjson_obj_get(yyjson_arr_get(items, i), "item"), "data"))) {
-     results_free(builder);
-     builder = nullptr;
-    }
-   if(!builder) status = result_oom;
-  }
+  else if(!(builder = search_tracks(items, spotify_track))) status = result_oom;
  }
  yyjson_doc_free(doc);
  reply_free(body);

@@ -15,11 +15,11 @@ static inline bool url_byte(strview input, size_t *index, unsigned char *out, bo
  *out = c;
  return true;
 }
-static inline bool url_decode(strview input, char *output, size_t cap, size_t *size, bool reject_nul, bool plus_space) {
+static inline bool url_decode(strview input, char *output, size_t cap, size_t *size, bool plus_space) {
  size_t used = 0;
  for(size_t i = 0; i < input.size; ++i) {
   unsigned char c;
-  if(!url_byte(input, &i, &c, plus_space) || (reject_nul && !c) || used == cap) return false;
+  if(!url_byte(input, &i, &c, plus_space) || used == cap) return false;
   output[used++] = (char)c;
  }
  *size = used;

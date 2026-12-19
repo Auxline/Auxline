@@ -2,10 +2,8 @@
 #include "byte-order.h"
 #include "gateway-link.h"
 #include "send.h"
-#include "../gateway/close-policy.h"
-#include "../gateway/gateway-limits.h"
+#include "../gateway/control.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 static bool queue_ws(VoiceTransport *transport, int opcode, const uint8_t *payload, size_t payload_length, gateway_control control) {
  if(!transport->gateway_up || !transport->client) return false;
@@ -16,7 +14,7 @@ static bool queue_ws(VoiceTransport *transport, int opcode, const uint8_t *paylo
  return true;
 }
 bool queue_payload(VoiceTransport *transport, payload_status status, const uint8_t *payload, size_t payload_length, gateway_control control) {
- if(status != payload_ok || !payload_length || payload_length > gateway_msg_max - 1U) {
+ if(status != payload_ok || !payload_length) {
   request_retry(transport, retry_protocol_error);
   return false;
  }
@@ -24,7 +22,7 @@ bool queue_payload(VoiceTransport *transport, payload_status status, const uint8
 }
 static void dave_send_binary(void *user_data, uint8_t opcode, const uint8_t *data, size_t length) {
  VoiceTransport *transport = (VoiceTransport *)user_data;
- if(!length || length >= gateway_msg_max - 1U) return;
+ if(!length) return;
  queue_ws(transport, opcode, data, length, control_none);
 }
 static void dave_send_json(void *user_data, int opcode, int transition_id) {
@@ -32,11 +30,7 @@ static void dave_send_json(void *user_data, int opcode, int transition_id) {
  if(transition_id < 0 || transition_id > UINT16_MAX || opcode < 0 || opcode > 255) return;
  uint8_t payload[128];
  const int length = snprintf((char *)payload, sizeof(payload), "{\"op\":%d,\"d\":{\"transition_id\":%d}}", opcode, transition_id);
- if(length <= 0 || (size_t)length >= sizeof(payload)) {
-  request_retry(transport, retry_protocol_error);
-  return;
- }
- queue_ws(transport, -1, payload, (size_t)length, control_none);
+ queue_payload(transport, length > 0 && (size_t)length < sizeof(payload) ? payload_ok : payload_invalid_in, payload, (size_t)length, control_none);
 }
 static void queue_identify(VoiceTransport *transport) {
  if(!transport->dave) return;
@@ -130,18 +124,12 @@ static void serve_resolve(VoiceTransport *transport) {
  size_t count;
  const webcurl_result resolved = resolve_poll(transport->resolution, &addresses, &count);
  if(resolved == wc_more) return;
- if(resolved != wc_ok) {
-  gateway_failed(transport, retry_gateway_conn);
-  return;
- }
+ if(resolved != wc_ok) goto fail;
  webcurl_url url = {.port = (uint16_t)transport->credentials.endpoint.port, .tls = true};
  memcpy(url.host, transport->credentials.endpoint.host, transport->credentials.endpoint.host_length + 1U);
  char authority[url_host_max + 8U];
  size_t auth_len;
- if(webcurl_url_authority(&url, authority, sizeof(authority), &auth_len) != wc_ok) {
-  gateway_failed(transport, retry_gateway_conn);
-  return;
- }
+ if(webcurl_url_authority(&url, authority, sizeof(authority), &auth_len) != wc_ok) goto fail;
  const gateway_endpoint *endpoint = &transport->credentials.endpoint;
  const webcurl_bytes target = {(const uint8_t *)endpoint->target, endpoint->target_length};
  for(size_t i = 0; i < count; ++i) {
@@ -156,10 +144,7 @@ static void serve_resolve(VoiceTransport *transport) {
  }
  resolve_release(transport->resolution);
  transport->resolution = nullptr;
- if(!transport->upgrade) {
-  gateway_failed(transport, retry_gateway_conn);
-  return;
- }
+ if(!transport->upgrade) goto fail;
  const int fd = upgrade_fd(transport->upgrade);
  const uint32_t interest = wc_readable | wc_writable;
  if(webcurl_loop_add(transport->context, fd, 1, interest) != wc_ok) {
@@ -169,6 +154,9 @@ static void serve_resolve(VoiceTransport *transport) {
  transport->gateway_fd = fd;
  transport->gateway_interest = interest;
  voice_publish(transport);
+ return;
+fail:
+ gateway_failed(transport, retry_gateway_conn);
 }
 static bool wait_interest(webcurl_result result, uint32_t *interest) {
  switch(result) {
@@ -212,7 +200,7 @@ void gateway_serve(VoiceTransport *transport, bool *drain_pending) {
  if(transport->upgrade) {
   const webcurl_result result = upgrade_step(transport->upgrade);
   if(result == wc_done) {
-   transport->client = upgrade_take(transport->upgrade, gateway_msg_max, gateway_msg_max + 139U, 16384);
+   transport->client = upgrade_take(transport->upgrade, 256U * 1024U, 256U * 1024U + 139U, 16384);
    upgrade_free(transport->upgrade);
    transport->upgrade = nullptr;
    if(!transport->client) goto failure;

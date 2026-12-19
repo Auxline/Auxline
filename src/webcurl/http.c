@@ -2,8 +2,6 @@
 #include "grow.h"
 #include "internal.h"
 #include "http-syntax.h"
-#include <openssl/crypto.h>
-#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -189,15 +187,9 @@ static bool valid_trailer(webcurl_bytes line) {
 }
 static bool reserve_head(webcurl_http *p, size_t needed) {
  if(needed <= p->allocated) return true;
- const size_t capacity = grow_count(p->allocated, needed, 1024, p->cap);
- uint8_t *buf = malloc(capacity);
+ uint8_t *buf = grow_array(p->buf, &p->allocated, needed, 1024, p->cap, 1);
  if(!buf) return false;
- if(p->buf) {
-  memcpy(buf, p->buf, p->len);
-  free(p->buf);
- }
  p->buf = buf;
- p->allocated = capacity;
  return true;
 }
 webcurl_result webcurl_http_feed(webcurl_http *p, webcurl_bytes in, size_t *used, webcurl_bytes *body) {
@@ -215,7 +207,6 @@ webcurl_result webcurl_http_feed(webcurl_http *p, webcurl_bytes in, size_t *used
    const uint8_t *src = in.data + *used;
    const uint8_t *lf = memchr(src, '\n', available);
    size_t count = lf ? (size_t)(lf - src) + 1 : available;
-   if(memchr(src, 0, count)) return fail(p, wc_invalid);
    if(p->len && p->buf[p->len - 1] == '\r' && src[0] != '\n') return fail(p, wc_invalid);
    const uint8_t *cr = memchr(src, '\r', count);
    if(cr && ((size_t)(cr - src) + 1 < count && (cr[1] != '\n' || cr + 2 != src + count))) return fail(p, wc_invalid);
@@ -306,7 +297,7 @@ webcurl_result webcurl_http_format(bool request, webcurl_bytes method, webcurl_b
   if(status < 100 || status > 599 || !http_value(reason) || (add_length && (status < 200 || status == 204))) return wc_invalid;
   char code[16];
   int n = snprintf(code, sizeof(code), "HTTP/1.1 %03u ", status);
-  if(n < 0 || (size_t)n >= sizeof(code)) return wc_invalid;
+  if((size_t)n >= sizeof(code)) return wc_invalid;
   put(web_bytes(code, (size_t)n));
   put(reason);
   put(web_literal("\r\n"));
@@ -321,7 +312,7 @@ webcurl_result webcurl_http_format(bool request, webcurl_bytes method, webcurl_b
  if(add_length) {
   char line[64];
   int n = snprintf(line, sizeof(line), "Content-Length: %llu\r\n", (unsigned long long)length);
-  if(n < 0 || (size_t)n >= sizeof(line)) return wc_invalid;
+  if((size_t)n >= sizeof(line)) return wc_invalid;
   put(web_bytes(line, (size_t)n));
  }
  put(web_literal("\r\n"));
@@ -330,8 +321,7 @@ webcurl_result webcurl_http_format(bool request, webcurl_bytes method, webcurl_b
  return wc_ok;
 }
 void *http_peer_create(webcurl_stream *stream, bool request, size_t max_head, uint64_t max_body, size_t fixed, size_t read, size_t write) {
- size_t allocation;
- http_peer *peer = ckd_add(&allocation, fixed, read) || ckd_add(&allocation, allocation, write) ? nullptr : malloc(allocation);
+ http_peer *peer = malloc(fixed + read + write);
  if(!peer) {
   stream_free(stream);
   return nullptr;
@@ -359,15 +349,15 @@ void http_peer_free(http_peer *peer) {
  free(peer->parser.buf);
  free(peer);
 }
-webcurl_result http_events(http_peer *peer, webcurl_bytes *body, unsigned *interim, bool reply_to_head, bool upgrade) {
+webcurl_result http_events(http_peer *peer, webcurl_bytes *body, bool upgrade) {
  for(unsigned i = 0; i < 8; ++i) {
   const webcurl_result result = http_read(peer, body);
   if(result == wc_ok) continue;
-  if(result == wc_headers && interim) {
+  if(result == wc_headers && !peer->parser.head.request) {
    const unsigned status = http_get_head(&peer->parser)->status;
    if(status < 200 && status != 101) {
-    if(++*interim > 8) return wc_invalid;
-    webcurl_http_reset(&peer->parser, reply_to_head);
+    if(++peer->interim > 8) return wc_invalid;
+    webcurl_http_reset(&peer->parser, peer->parser.reply_to_head);
     continue;
    }
    if(status == 101 && !upgrade) return wc_invalid;

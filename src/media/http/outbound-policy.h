@@ -13,6 +13,5 @@ typedef struct outbound_url {
  bool https;
 } outbound_url;
 bool out_numeric_addr(const webcurl_url *url, webcurl_address *address);
-bool out_addr_allowed(const struct sockaddr *address, size_t length, uint16_t port);
 bool out_parse_url(const char *value, size_t length, outbound_url *output);
 bool resolve_redirect(const char *base, size_t base_length, const char *location, size_t location_len, outbound_url *output);

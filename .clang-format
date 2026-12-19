@@ -12,3 +12,5 @@ AllowShortBlocksOnASingleLine: Always
 SpaceBeforeParens: Never
 ContinuationIndentWidth: 0
 AlignEscapedNewlines: DontAlign
+InsertNewlineAtEOF: true
+RemoveParentheses: ReturnStatement

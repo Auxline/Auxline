@@ -5,17 +5,7 @@
 #include <stddef.h>
 #include <stddefer.h>
 #include <stdlib.h>
-#include <string.h>
 #include <threads.h>
-static atomic_uint slots_used;
-static bool take_slot(void) {
- unsigned current = atomic_load_explicit(&slots_used, memory_order_relaxed);
- while(current < 1024) {
-  if(atomic_compare_exchange_weak_explicit(&slots_used, &current, current + 1U, memory_order_acq_rel, memory_order_relaxed)) return true;
- }
- return false;
-}
-static void release_slot(void) { atomic_fetch_sub_explicit(&slots_used, 1, memory_order_release); }
 typedef struct web_resolution {
  atomic_uint references;
  atomic_bool done;
@@ -32,50 +22,38 @@ struct ssl_ctx_st *web_tls_context(void) {
  call_once(&tls_once, init_tls);
  return tls_context;
 }
-static web_resolution *web_res_create(const webcurl_url *url) {
- web_resolution *resolution = calloc(1, sizeof(*resolution));
- if(!resolution) {
-  release_slot();
-  return nullptr;
- }
- atomic_init(&resolution->references, 1);
- atomic_init(&resolution->done, false);
- resolution->url = *url;
- return resolution;
-}
 webcurl_result web_check_deadline(const media_web_check *check, int64_t deadline) {
  if(check->callback) {
   const webcurl_result result = check->callback(check->context);
   if(result != wc_ok) return result;
  }
- const int64_t now = webcurl_now_ms();
- if(now < 0) return wc_io_error;
- return now >= deadline ? wc_timeout : wc_ok;
+ return webcurl_now_ms() >= deadline ? wc_timeout : wc_ok;
 }
 static void web_res_release(web_resolution *resolution) {
  if(atomic_fetch_sub_explicit(&resolution->references, 1, memory_order_acq_rel) == 1) {
   webcurl_loop_free(resolution->completion);
   free(resolution);
-  release_slot();
  }
-}
-static bool addr_allowed(const webcurl_url *url, const webcurl_address *address) {
- return out_addr_allowed((const struct sockaddr *)&address->address, (size_t)address->length, url->port);
 }
 static int resolution_main(void *context) {
  web_resolution *resolution = context;
- resolution->result = webcurl_url_resolve(&resolution->url, addr_allowed, resolution->addresses, _Countof(resolution->addresses), &resolution->count);
+ resolution->result = webcurl_url_resolve(&resolution->url, resolution->addresses, _Countof(resolution->addresses), &resolution->count);
  atomic_store_explicit(&resolution->done, true, memory_order_release);
  webcurl_loop_wake(resolution->completion);
  web_res_release(resolution);
  return 0;
+}
+static webcurl_result wait_event(webcurl_loop *loop, int64_t deadline, int64_t slice) {
+ const int64_t now = webcurl_now_ms();
+ webcurl_event event;
+ size_t count;
+ return webcurl_loop_wait(loop, &event, 1, &count, deadline - now > slice ? now + slice : deadline);
 }
 static webcurl_result web_resolve(const media_web_check *check, web_resolution *resolution, int64_t deadline) {
  const webcurl_result initial_check = web_check_deadline(check, deadline);
  if(initial_check != wc_ok) return initial_check;
  webcurl_address address;
  if(out_numeric_addr(&resolution->url, &address)) {
-  if(!addr_allowed(&resolution->url, &address)) return wc_invalid;
   resolution->addresses[0] = address;
   resolution->count = 1;
   return web_check_deadline(check, deadline);
@@ -92,11 +70,7 @@ static webcurl_result web_resolve(const media_web_check *check, web_resolution *
  while(!atomic_load_explicit(&resolution->done, memory_order_acquire)) {
   const webcurl_result checked = web_check_deadline(check, deadline);
   if(checked != wc_ok) return checked;
-  const int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
-  webcurl_event event;
-  size_t count;
-  const webcurl_result waited = webcurl_loop_wait(resolution->completion, &event, 1, &count, deadline - now > 10 ? now + 10 : deadline);
+  const webcurl_result waited = wait_event(resolution->completion, deadline, 10);
   if(waited != wc_ok && waited != wc_timeout) return waited;
  }
  const webcurl_result checked = web_check_deadline(check, deadline);
@@ -107,7 +81,6 @@ static webcurl_result wait_stream(const media_web_check *check, webcurl_stream *
   webcurl_result result = web_check_deadline(check, deadline);
   if(result != wc_ok) return result;
   const int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
   const int64_t until = deadline - now > 50 ? now + 50 : deadline;
   result = webcurl_stream_wait(stream, interest, until);
   if(result != wc_timeout) return result;
@@ -148,7 +121,6 @@ struct web_transfer {
  webcurl_http_client *client;
  webcurl_loop *loop;
  uint32_t interest;
- bool has_slot;
 };
 void web_transfer_free(web_transfer *transfer) {
  if(!transfer) return;
@@ -157,57 +129,32 @@ void web_transfer_free(web_transfer *transfer) {
  web_transfer_finish(transfer);
  free(transfer);
 }
-bool web_take_slot(web_transfer *transfer) {
- if(!transfer || transfer->resolution || transfer->has_slot) return false;
- transfer->has_slot = take_slot();
- return transfer->has_slot;
-}
 void web_transfer_finish(web_transfer *transfer) {
  if(transfer->resolution) {
   web_res_release(transfer->resolution);
   transfer->resolution = nullptr;
  }
- if(transfer->has_slot) {
-  release_slot();
-  transfer->has_slot = false;
- }
 }
 bool web_reusable(const web_transfer *transfer) { return transfer && http_client_reusable(transfer->client); }
-webcurl_result web_transfer_restart(web_transfer *transfer, const webcurl_request *request, const media_web_check *check, int64_t deadline, bool *busy) {
- *busy = false;
- if(!web_reusable(transfer) || transfer->resolution || transfer->has_slot) return wc_invalid;
+webcurl_result web_transfer_restart(web_transfer *transfer, const webcurl_request *request, const media_web_check *check, int64_t deadline) {
+ if(transfer->resolution) return wc_invalid;
  const webcurl_result checked = web_check_deadline(check, deadline);
  if(checked != wc_ok) return checked;
- if(!take_slot()) {
-  *busy = true;
-  return wc_limit;
- }
- transfer->has_slot = true;
- const webcurl_result result = http_client_begin(transfer->client, request);
- if(result != wc_ok) web_transfer_finish(transfer);
- return result;
+ return http_client_begin(transfer->client, request);
 }
-webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *request, bool allow_icy, uint64_t body_limit, const media_web_check *check, int64_t connect_by,
-                                 bool *busy, web_transfer **out) {
+webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *request, bool allow_icy, const media_web_check *check, int64_t connect_by, web_transfer **out) {
  *out = nullptr;
- *busy = false;
  webcurl_result result = web_check_deadline(check, connect_by);
  if(result != wc_ok) return result;
- if(!take_slot()) {
-  *busy = true;
-  return wc_limit;
- }
  web_transfer *transfer = calloc(1, sizeof(*transfer));
- if(!transfer) {
-  release_slot();
-  return wc_nomem;
- }
- transfer->resolution = web_res_create(url);
- if(!transfer->resolution) {
-  free(transfer);
-  return wc_nomem;
- }
+ if(!transfer) return wc_nomem;
  defer web_transfer_free(transfer);
+ web_resolution *resolution = calloc(1, sizeof(*resolution));
+ if(!resolution) return wc_nomem;
+ atomic_init(&resolution->references, 1);
+ atomic_init(&resolution->done, false);
+ resolution->url = *url;
+ transfer->resolution = resolution;
  webcurl_stream *stream = nullptr;
  defer stream_free(stream);
  struct ssl_ctx_st *tls = nullptr;
@@ -219,7 +166,7 @@ webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *
  }
  result = web_connect(check, transfer->resolution, tls, connect_by, &stream);
  if(result != wc_ok) return result;
- transfer->client = http_client_create(stream, http_max_head, body_limit, http_max_head, 16384);
+ transfer->client = http_client_create(stream, http_max_head, http_max_head, 16384);
  stream = nullptr;
  if(!transfer->client) return wc_nomem;
  if(allow_icy) {
@@ -251,11 +198,7 @@ webcurl_result web_transfer_step(web_transfer *transfer, const media_web_check *
    if(result != wc_ok) return result;
    transfer->interest = wanted;
   }
-  const int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
-  webcurl_event event;
-  size_t count;
-  result = webcurl_loop_wait(transfer->loop, &event, 1, &count, deadline - now > 50 ? now + 50 : deadline);
+  result = wait_event(transfer->loop, deadline, 50);
   if(result != wc_ok && result != wc_timeout) return result;
  }
 }

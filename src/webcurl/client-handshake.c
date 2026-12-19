@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "internal.h"
-#include <openssl/crypto.h>
-#include <stdlib.h>
-#include <string.h>
 enum phase { conn, tx, receive, ready, failed };
 struct ws_client_upgrade {
  http_peer peer;
  size_t head_len, sent;
  char key[25];
  enum phase phase;
- unsigned interim;
  uint8_t storage[];
 };
 ws_client_upgrade *upgrade_create(webcurl_stream *stream, webcurl_bytes host, webcurl_bytes target, size_t head_capacity, size_t read_capacity) {
@@ -43,7 +39,7 @@ webcurl_result upgrade_step(ws_client_upgrade *u) {
   u->phase = receive;
  }
  webcurl_bytes body;
- const webcurl_result r = http_events(&u->peer, &body, &u->interim, false, true);
+ const webcurl_result r = http_events(&u->peer, &body, true);
  if(r != wc_headers) return r == wc_more || web_pending(r) ? r : fail(u, r);
  if(!ws_client_handshake(http_get_head(&u->peer.parser), web_bytes(u->key, 24))) return fail(u, wc_invalid);
  u->phase = ready;

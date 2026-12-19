@@ -10,19 +10,16 @@ typedef struct spotify_ref {
  strview identifier;
 } spotify_ref;
 static bool parse_resource(strview input, spotify_ref *resource) {
- if(!input.size || memchr(input.data, '\0', input.size)) return false;
  strview path = input;
  char separator = ':';
  if(!text_take(&path, "spotify:")) {
   static const char host[] = "open.spotify.com";
   if(input.size <= sizeof("https://") - 1u || !ascii_eq(input.data, "https://", sizeof("https://") - 1u) || srcurl_check_ref(input.data, input.size) != source_url_ok) return false;
   if(!url_catalog_path(input.data, input.size, host, sizeof(host) - 1u, &path)) return false;
-  if(path.size >= 5 && !memcmp(path.data, "intl-", 5)) {
-   const char *slash = memchr(path.data, '/', path.size);
-   if(!slash || (size_t)(slash - path.data) != 7) return false;
-   if(!ascii_alpha((unsigned char)path.data[5]) || !ascii_alpha((unsigned char)path.data[6])) return false;
-   path.size -= 8;
-   path.data = slash + 1;
+  if(text_starts(path, "intl-")) {
+   const strview locale = text_split(&path, '/');
+   if(!path.data || locale.size != 7) return false;
+   if(!ascii_alpha((unsigned char)locale.data[5]) || !ascii_alpha((unsigned char)locale.data[6])) return false;
   }
   separator = '/';
  }
@@ -43,15 +40,9 @@ media_result spotify_client_load(strview identifier, cancel_check is_cancelled, 
  if(!parse_resource(identifier, &resource)) return error_set(error, media_unsupported, error_no_source, "unsupported spotify resource");
  char url[96];
  const int length = snprintf(url, sizeof(url), "https://open.spotify.com/embed/%s/%.*s", resource.kind, (int)resource.identifier.size, resource.identifier.data);
- if(length <= 0 || (size_t)length >= sizeof(url)) return result_bad_arg;
+ if((size_t)length >= sizeof(url)) return result_bad_arg;
  static const sources_html_part metadata = {"<script id=\"__NEXT_DATA__\" type=\"application/json\">", "</script>"};
- const fetch_request request = {.url = {url, (size_t)length},
-                                .allowed_host = {"open.spotify.com", 16},
-                                .response_limit = 1024U * 1024U,
-                                .is_cancelled = is_cancelled,
-                                .cancel_context = cancel_context,
-                                .html_parts = &metadata,
-                                .html_part_count = 1};
+ const fetch_request request = {.url = {url, (size_t)length}, .is_cancelled = is_cancelled, .cancel_context = cancel_context, .html_parts = &metadata, .html_part_count = 1};
  HttpReply *body = nullptr;
  long code = 0;
  media_result status = sources_fetch(&request, &body, &code, error);

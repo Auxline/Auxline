@@ -3,43 +3,27 @@
 #include <stddefer.h>
 #include "clock.h"
 #include "deck-events.h"
-#include "deck-filters.h"
 #include "deck-frames.h"
 #include "deck-media.h"
 #include "deck-timeline.h"
 #include "deck-update.h"
 #include "deck-voice.h"
 #include "audio-levels.h"
-#include "track.h"
 #include "../audio.h"
 #include "../voice/transport/wake-signal.h"
-#include "timeline.h"
+#include "track.h"
 #include <threads.h>
 #include <stdatomic.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 static_assert(pcm_rate == 48000 && framesamples == 960, "playback requires 48 kHz, 20 ms opus frames");
 static_assert(pcm_channels == 2, "playback requires stereo opus frames");
 static_assert(frame_ms == 20, "playback requires 20 ms opus frames");
-static atomic_uint deck_retained;
 static bool deck_step(Deck *deck);
-static bool reserve_held_slot(void) {
- unsigned int current = atomic_load_explicit(&deck_retained, memory_order_relaxed);
- for(;;) {
-  if(current >= max_players) return false;
-  if(atomic_compare_exchange_weak_explicit(&deck_retained, &current, current + 1U, memory_order_acq_rel, memory_order_relaxed)) return true;
- }
-}
-static void free_held_slot(Deck *deck) {
- if(!deck->slot_counted) return;
- deck->slot_counted = false;
- atomic_fetch_sub_explicit(&deck_retained, 1, memory_order_release);
-}
 void deck_dog_publish(Deck *deck, bool force, bool resume) {
  const plr *snapshot = deck->current_snapshot;
- const bool active = snapshot != nullptr && snapshot->has_track && snapshot->has_voice && !snapshot->paused && !deck->track_completed && !deck->pipeline_eof &&
+ const bool active = snapshot != nullptr && snapshot->track && snapshot->voice && !snapshot->paused && !deck->track_completed && !deck->pipeline_eof &&
                      (!deck->track_started || deck->pipeline_loaded) && !atomic_load_explicit(&deck->stop_requested, memory_order_acquire);
  if(!force && atomic_load_explicit(&deck->watchdog.active, memory_order_acquire) == active) return;
  const uint64_t track_gen = snapshot != nullptr ? snapshot->track_gen : 0;
@@ -47,57 +31,40 @@ void deck_dog_publish(Deck *deck, bool force, bool resume) {
  mtx_lock(&deck->state_mutex);
  defer mtx_unlock(&deck->state_mutex);
  if(deck->watchdog.suspended && !resume) return;
- watchdog_publish_locked(&deck->watchdog, active, track_gen, voice_gen, &deck->active_range, snapshot != nullptr ? &snapshot->source_range : nullptr, deck_now_ms());
+ watchdog_publish_locked(&deck->watchdog, active, track_gen, voice_gen, deck_now_ms());
 }
-static void deck_dog_suspend(Deck *deck) {
- mtx_lock(&deck->state_mutex);
- watchdog_suspend_locked(&deck->watchdog, deck_now_ms());
- mtx_unlock(&deck->state_mutex);
+static bool deck_stuck(const Deck *deck) {
+ return atomic_load_explicit(&deck->watchdog.active, memory_order_acquire) && atomic_load_explicit(&deck->watchdog.track_started, memory_order_acquire);
 }
-bool deck_stuck(const Deck *deck) { return deck_dog_active(&deck->watchdog); }
 static bool stuck_blocked(Deck *deck) {
  return atomic_load_explicit(&deck->stop_requested, memory_order_acquire) || atomic_load_explicit(&deck->finished, memory_order_acquire) || deck->watchdog.suspended ||
         deck_has_pending(deck) || !deck_stuck(deck);
 }
-bool deck_stuck_tick(Deck *deck, uint64_t now_ms) {
+void deck_stuck_tick(Deck *deck, uint64_t now_ms) {
  if(!deck_stuck(deck) || atomic_load_explicit(&deck->stop_requested, memory_order_acquire) || atomic_load_explicit(&deck->finished, memory_order_acquire) ||
     mtx_trylock(&deck->transport_mutex) != thrd_success)
-  return false;
+  return;
  defer mtx_unlock(&deck->transport_mutex);
  VoiceTransport *const transport = deck->transport;
- if(!transport || mtx_trylock(&deck->state_mutex) != thrd_success) return false;
+ if(!transport || mtx_trylock(&deck->state_mutex) != thrd_success) return;
  if(stuck_blocked(deck)) {
   mtx_unlock(&deck->state_mutex);
-  return false;
+  return;
  }
  const uint64_t track_gen = deck->watchdog.track_gen;
  const uint64_t voice_gen = deck->watchdog.voice_gen;
  mtx_unlock(&deck->state_mutex);
- voice_status_snapshot status = {.ping_ms = -1};
- const bool status_valid = voice_snapshot(transport, &status, nullptr);
+ voice_status_snapshot status;
+ voice_snapshot(transport, &status, nullptr);
  queuestate buffer = {};
- if(status_valid && status.generation && status.connected && status.ready && !status.awaiting_dave && !status.reconnecting) buffer = voice_link_queue(transport);
- if(mtx_trylock(&deck->state_mutex) != thrd_success) return false;
+ if(status.generation && status.connected && status.ready && !status.awaiting_dave && !status.reconnecting) buffer = voice_link_queue(transport);
+ if(mtx_trylock(&deck->state_mutex) != thrd_success) return;
  defer mtx_unlock(&deck->state_mutex);
- if(stuck_blocked(deck) || deck->watchdog.track_gen != track_gen || deck->watchdog.voice_gen != voice_gen) return false;
+ if(stuck_blocked(deck) || deck->watchdog.track_gen != track_gen || deck->watchdog.voice_gen != voice_gen) return;
  const uint64_t active_voice_gen = atomic_load_explicit(&deck->active_voice_gen, memory_order_acquire);
  deckevent stuck;
- if(!watchdog_check_locked(&deck->watchdog, now_ms, active_voice_gen, voice_gen, status_valid, &status, &buffer, &stuck) || !deck_event_push(deck, &stuck)) return false;
+ if(!watchdog_check_locked(&deck->watchdog, now_ms, active_voice_gen, voice_gen, &status, &buffer, &stuck) || !deck_event_push(deck, &stuck)) return;
  deck->watchdog.event_emitted = true;
- return true;
-}
-static void deck_cleanup(Deck *deck) {
- deck_drop_pipe(deck);
- release_identity(deck);
- if(!deck_drop_link(deck, 0)) deck_link_error(deck, "unable to safely destroy the voice transport");
- deck_drop_cancel(deck, &deck->media_cancel);
- mtx_lock(&deck->state_mutex);
- plr *pending = atomic_load_explicit(&deck->pending_snapshot, memory_order_relaxed);
- atomic_store_explicit(&deck->pending_snapshot, nullptr, memory_order_relaxed);
- mtx_unlock(&deck->state_mutex);
- player_free(deck->current_snapshot);
- deck->current_snapshot = nullptr;
- player_free(pending);
 }
 typedef struct {
  Deck *head;
@@ -122,18 +89,19 @@ static void deck_finish(Deck *deck) {
  mtx_lock(&deck->state_mutex);
  const bool explicit_stop = deck->explicit_stop;
  mtx_unlock(&deck->state_mutex);
- plr terminal_snapshot = {};
- if(explicit_stop && !deck->track_completed && deck->current_snapshot && deck->current_snapshot->has_track) {
-  terminal_snapshot.has_track = true;
-  terminal_snapshot.track_gen = deck->current_snapshot->track_gen;
-  terminal_snapshot.voice_gen = deck->current_snapshot->voice_gen;
-  terminal_snapshot.source_range = deck->current_snapshot->source_range;
- }
- deck_cleanup(deck);
- if(terminal_snapshot.has_track) deck_emit_end(deck, end_stopped, &terminal_snapshot);
+ deck_drop_pipe(deck);
+ release_identity(deck);
+ if(!deck_drop_link(deck, 0)) deck_link_error(deck, "unable to safely destroy the voice transport");
+ deck_drop_cancel(deck);
+ mtx_lock(&deck->state_mutex);
+ plr *pending = atomic_exchange_explicit(&deck->pending_snapshot, nullptr, memory_order_relaxed);
+ mtx_unlock(&deck->state_mutex);
+ if(explicit_stop) deck_emit_end(deck, end_stopped, deck->current_snapshot);
+ player_free(deck->current_snapshot);
+ deck->current_snapshot = nullptr;
+ player_free(pending);
  deck_flush_error(deck);
- release_terminal(deck, 0);
- atomic_store_explicit(&deck->stopped_available, true, memory_order_release);
+ release_terminal(deck);
  deck_schedule_ready(deck);
 }
 static void deck_queue_locked(Deck *deck) {
@@ -171,13 +139,7 @@ static bool wait_work_locked(void) {
    cnd_wait(&deck_has_work, &deck_work_mutex);
    continue;
   }
-  const uint64_t remain = 5000UL - idle;
-  deadline.tv_sec += (time_t)(remain / 1000U);
-  deadline.tv_nsec += (long)(remain % 1000U) * 1'000'000L;
-  if(deadline.tv_nsec >= 1'000'000'000) {
-   ++deadline.tv_sec;
-   deadline.tv_nsec -= 1'000'000'000L;
-  }
+  timespec_add_ms(&deadline, 5000UL - idle);
   cnd_timedwait(&deck_has_work, &deck_work_mutex, &deadline);
  }
  return true;
@@ -208,7 +170,9 @@ static int deck_worker(void *) {
    observed = wake_gen(deck->wake_signal);
    plr *snapshot = deck_take_snapshot(deck);
    if(snapshot) {
-    deck_dog_suspend(deck);
+    mtx_lock(&deck->state_mutex);
+    watchdog_suspend_locked(&deck->watchdog, deck_now_ms());
+    mtx_unlock(&deck->state_mutex);
     deck_process(deck, snapshot);
     deck_dog_publish(deck, true, true);
     deck_flush_error(deck);
@@ -256,7 +220,6 @@ static void deck_destroy(Deck *deck) {
  mtx_destroy(&deck->event_mutex);
  mtx_destroy(&deck->transport_mutex);
  mtx_destroy(&deck->state_mutex);
- free_held_slot(deck);
  free(deck);
 }
 deckstatus deck_create(const deckcfg *config, plr *initial_snapshot, Deck **out) {
@@ -278,11 +241,11 @@ deckstatus deck_create(const deckcfg *config, plr *initial_snapshot, Deck **out)
   return deck_nomem;
  }
  deck->catalog = config->borrowed_catalog;
+ deck->recover_pos_ms = -1;
  deck->opus_bitrate = config->opus_bitrate;
  deck->fade_frames = config->fade_frames;
  deck->seek_ramp_ms = config->seek_ramp_ms;
  deck->pause_ramp_ms = config->pause_ramp_ms;
- deck->stop_speaking = config->stop_speaking;
  deck->ready_notice = config->notify_event_ready;
  deck->event_context = config->event_context;
  deck->bot_id_size = config->bot_user_id.size;
@@ -291,22 +254,13 @@ deckstatus deck_create(const deckcfg *config, plr *initial_snapshot, Deck **out)
  atomic_init(&deck->stop_requested, false);
  atomic_init(&deck->finished, false);
  atomic_init(&deck->ready_pending, false);
- atomic_init(&deck->stopped_available, false);
  atomic_init(&deck->lyrics_next_ms, UINT64_MAX);
  atomic_init(&deck->levels_ready, false);
  atomic_init(&deck->stats_sent, 0);
  atomic_init(&deck->stats_nulled, 0);
  atomic_init(&deck->stats_valid, false);
- atomic_init(&deck->event_gen, 0);
- atomic_init(&deck->event_revision, 0);
- atomic_init(&deck->event_track, false);
  atomic_init(&deck->active_voice_gen, 0);
  deck_watchdog_init(&deck->watchdog);
- if(!reserve_held_slot()) {
-  deck_destroy(deck);
-  return deck_full;
- }
- deck->slot_counted = true;
  mtx_lock(&deck_work_mutex);
  deck_queue_locked(deck);
  mtx_unlock(&deck_work_mutex);
@@ -333,8 +287,8 @@ deckstatus deck_free(Deck *deck) {
  if(!deck_drop_link(deck, 0)) return deck_thread;
  if(deck->terminal_pending) return deck_unready;
  mtx_lock(&deck->event_mutex);
- const bool has_events =
- queue_pending(&deck->event_queue) || atomic_load_explicit(&deck->levels_ready, memory_order_relaxed) || atomic_load_explicit(&deck->stopped_available, memory_order_acquire);
+ const deck_queue *queue = &deck->event_queue;
+ const bool has_events = queue->event_count || queue->overflow.count || queue->terminal_gen || atomic_load_explicit(&deck->levels_ready, memory_order_relaxed);
  mtx_unlock(&deck->event_mutex);
  if(has_events) return deck_unready;
  deck_destroy(deck);
@@ -344,31 +298,25 @@ static bool fail_track(Deck *deck) {
  deck_fail_pipe(deck);
  return true;
 }
+static bool fail_frame(Deck *deck, const media_error_view *error, const char *detail) {
+ deck_emit_error(deck, error, detail);
+ return fail_track(deck);
+}
 static bool deck_step(Deck *deck) {
  if(!deck->current_snapshot || deck_is_stopping(deck)) return false;
- bool ready = false;
- if(deck->current_snapshot->has_voice) {
-  if(!deck->transport) {
-   if(deck->ws_fail_gen == deck->current_snapshot->voice_gen) return false;
-   deck_new_link(deck, deck->current_snapshot);
-   return true;
-  }
-  ready = deck_update_voice(deck);
- } else if(deck->transport) {
-  if(!deck_drop_link(deck, 0)) deck_link_error(deck, "unable to safely destroy the inactive voice transport");
- }
- if(deck->pause_pending && (!ready || !deck->pipeline_loaded || deck->track_completed || !deck->current_snapshot->has_track)) {
+ if(deck->current_snapshot->voice && !deck->transport) return false;
+ const bool ready = deck->transport && deck_update_voice(deck);
+ if(deck->pause_pending && (!ready || !deck->pipeline_loaded || deck->track_completed || !deck->current_snapshot->track)) {
   deck->pause_pending = false;
   if(deck->pipeline) pipeline_pause_ramp(deck->pipeline, 0, false);
   voice_set_paused(deck->transport, true);
   return true;
  }
  if(deck->current_snapshot->paused || !ready) deck->start_since = 0;
- if(!deck->current_snapshot->has_track || deck->track_completed || (deck->current_snapshot->paused && !deck->pause_pending) || !ready) return false;
+ if(!deck->current_snapshot->track || deck->track_completed || (deck->current_snapshot->paused && !deck->pause_pending) || !ready) return false;
  if(!deck->track_started && !deck->start_since && !deck->current_snapshot->paused) deck->start_since = deck_now_ms();
- VoiceTransport *measured_link;
  size_t buffered;
- if(deck_frame_outcome(deck, &measured_link, &buffered)) return true;
+ if(deck_frame_outcome(deck, &buffered)) return true;
  const bool seek_faded = deck->seek_pending && (!deck->pipeline_loaded || deck->pipeline_eof || pipeline_seek_faded(deck->pipeline));
  if(seek_faded || (deck->pause_pending && (!deck->pipeline_loaded || deck->pipeline_eof || pipeline_pause_faded(deck->pipeline)))) {
   if(deck->has_pending_frame) return deck_send_pending(deck);
@@ -386,55 +334,38 @@ static bool deck_step(Deck *deck) {
  if(deck->pipeline_eof) return deck_finish_pipe(deck);
  if(!deck->pipeline_loaded) {
   if(deck_load_track(deck) || deck_is_stopping(deck) || deck_has_pending(deck)) return true;
-  if(deck->media_cancel && !deck_renew_cancel(deck, &deck->media_cancel)) deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
+  if(deck->media_cancel && !deck_renew_cancel(deck)) deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
   return fail_track(deck);
  }
- const size_t buffered_frames = measured_link != nullptr && deck->transport == measured_link ? buffered : voice_link_queue(deck->transport).buffered;
+ const size_t buffered_frames = buffered != SIZE_MAX ? buffered : voice_link_queue(deck->transport).buffered;
  if(buffered_frames >= 8) return false;
  if(deck->has_pending_frame) return deck_send_pending(deck);
- if(!deck->media_cancel) {
-  deck->media_cancel = deck_new_cancel(deck);
-  if(!deck->media_cancel) {
-   deck_emit_error(deck, nullptr, "unable to create a media cancellation token");
-   return fail_track(deck);
-  }
- }
+ if(!deck_require_cancel(deck)) return fail_track(deck);
  media_frame_view frame;
  media_error_view error;
  const media_result status = pipeline_next_frame(deck->pipeline, &frame, &error);
  if(status == result_cancelled) {
-  if(!deck_is_stopping(deck) && deck->current_snapshot->track.seekable && !deck->current_snapshot->track.stream) {
-   deck->recover_pos_ms = resume_pos(deck);
-   deck->recovery_active = true;
-  }
+  if(!deck_is_stopping(deck) && deck->current_snapshot->track->view.seekable) { deck->recover_pos_ms = resume_pos(deck); }
   deck_close_audio(deck);
-  deck_drop_cancel(deck, &deck->media_cancel);
+  deck_drop_cancel(deck);
   return true;
  }
- if(status != result_ok) {
-  deck_emit_error(deck, &error, "the pipeline failed while producing an audio frame");
-  return fail_track(deck);
- }
+ if(status != result_ok) return fail_frame(deck, &error, "the pipeline failed while producing an audio frame");
  if(!frame.data && !frame.size) {
   deck->pipeline_eof = true;
   return true;
  }
- if(!frame.size) {
-  deck_emit_error(deck, nullptr, "the pipeline returned an invalid opus frame");
-  return fail_track(deck);
- }
+ if(!frame.size) return fail_frame(deck, nullptr, "the pipeline returned an invalid opus frame");
  const int64_t frame_position_ms = (int64_t)(frame.sample_pos / (pcm_rate / 1000U));
- if(frame_position_ms < deck->last_frame_ms || !deck_in_range(deck, frame_position_ms)) {
-  deck_emit_error(deck, nullptr, "the pipeline returned a non-monotonic or out-of-range frame");
-  return fail_track(deck);
- }
- int64_t eff_end_time = 0;
- const bool has_eff_end = resolve_end_time(deck->current_snapshot->end_time_ms, deck->active_range.present, deck->active_range.end_ms, &eff_end_time);
+ if(frame_position_ms < deck->last_frame_ms || !track_in_range(&deck->current_snapshot->track->view, frame_position_ms))
+  return fail_frame(deck, nullptr, "the pipeline returned a non-monotonic or out-of-range frame");
+ const int64_t eff_end_time = deck_end_time(deck->current_snapshot);
  deck->last_frame_ms = frame_position_ms;
  dog_note_frame(deck, deck_now_ms());
  deck->pending_frame = frame;
  pending_frame_set(deck, true);
- deck->pending_end_ms = advance_position(frame_position_ms, (int64_t)frame_ms, has_eff_end, eff_end_time);
+ deck->pending_end_ms = frame_position_ms + (int64_t)frame_ms;
+ if(eff_end_time && deck->pending_end_ms > eff_end_time) deck->pending_end_ms = eff_end_time;
  if(deck->current_snapshot->audio_levels) {
   const metersnap *levels = pipeline_take_levels(deck->pipeline);
   if(levels) deck_stage_levels(deck, levels);

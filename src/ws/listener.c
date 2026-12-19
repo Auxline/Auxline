@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "listener.h"
-#include "connection-state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,14 +15,14 @@ void ws_close_listener(struct ws_server *server) {
  socket_close(server->listener);
  server->listener = bad_socket;
 }
-static bool accept_any_addr(const webcurl_url *, const webcurl_address *) { return true; }
-static bool ws_open_listener(struct ws_server *server, char *error, size_t error_capacity) {
- webcurl_url url = {.port = server->config.port, .ipv6 = strchr(server->config.bind_address, ':') != nullptr};
+static bool ws_open_listener(struct ws_server *server, const char *host, uint16_t port, char *error, size_t error_capacity) {
+ webcurl_url url = {.port = port, .ipv6 = strchr(host, ':') != nullptr};
  webcurl_address address;
  size_t count = 0;
  webcurl_result result;
- memcpy(url.host, server->config.bind_address, strlen(server->config.bind_address) + 1U);
- if(webcurl_url_resolve(&url, accept_any_addr, &address, 1, &count) != wc_ok || !count) {
+ const size_t length = strlen(host);
+ if(length <= url_host_max) memcpy(url.host, host, length + 1U);
+ if(length > url_host_max || webcurl_url_resolve(&url, &address, 1, &count) != wc_ok || !count) {
   ws_set_error(error, error_capacity, "unable to resolve bind address");
   return false;
  }
@@ -44,14 +43,14 @@ static void ws_server_dispose(struct ws_server *server) {
  webcurl_loop_free(server->loop);
  ws_server_free(server);
 }
-ws_result ws_server_create(const ws_server_config *config, const ws_callbacks *callbacks, void *user_data, ws_server **out_server, char *error, size_t error_capacity) {
+ws_result ws_server_create(const char *host, uint16_t port, const ws_callbacks *callbacks, void *user_data, ws_server **out_server, char *error, size_t error_capacity) {
  *out_server = nullptr;
  struct ws_server *server = calloc(1, sizeof(*server));
  if(!server) {
   ws_set_error(error, error_capacity, "unable to allocate server state");
   return ws_oom;
  }
- *server = (struct ws_server){.config = *config, .callbacks = *callbacks, .user_data = user_data, .listener = bad_socket, .references = 1, .next_conn_id = 1, .next_timer_id = 1};
+ *server = (struct ws_server){.callbacks = *callbacks, .user_data = user_data, .listener = bad_socket, .references = 1, .next_conn_id = 1};
  mtx_init(&server->lock, mtx_plain);
  server->loop = webcurl_loop_create();
  if(!server->loop) {
@@ -59,7 +58,7 @@ ws_result ws_server_create(const ws_server_config *config, const ws_callbacks *c
   ws_server_dispose(server);
   return ws_io_error;
  }
- if(!ws_open_listener(server, error, error_capacity)) {
+ if(!ws_open_listener(server, host, port, error, error_capacity)) {
   ws_server_dispose(server);
   return ws_io_error;
  }

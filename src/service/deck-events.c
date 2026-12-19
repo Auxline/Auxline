@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "audio.h"
 #include "clock.h"
 #include "deck-state.h"
 #include "metrics.h"
 #include "log/log.h"
-#include "voice/gateway/close-policy.h"
-#include <inttypes.h>
+#include "voice/gateway/control.h"
 #include <stdio.h>
 #include <string.h>
-#include <stdlib.h>
 void deck_send_reply(Service *service, strview session_id, jsonreply *response) {
  if(response->data && response->size) deliver_event(service, session_id, &response->data, response->size);
  json_reply_free(response);
@@ -38,17 +37,17 @@ strview end_reason_of(endreason reason) {
  case end_replaced: return (strview){"replaced", sizeof("replaced") - 1U};
  case end_stopped: return (strview){"stopped", sizeof("stopped") - 1U};
  case end_failed: return (strview){"loadFailed", sizeof("loadFailed") - 1U};
- case end_cleanup: return (strview){"cleanup", sizeof("cleanup") - 1U};
+ case end_cleanup:
+ default: return text_from("cleanup");
  }
- return (strview){"cleanup", sizeof("cleanup") - 1U};
 }
 static strview error_severity(errorseverity severity) {
  switch(severity) {
- case error_common: return (strview){"common", sizeof("common") - 1U};
  case error_suspicious: return (strview){"suspicious", sizeof("suspicious") - 1U};
  case error_fault: return (strview){"fault", sizeof("fault") - 1U};
+ case error_common:
+ default: return text_from("common");
  }
- return (strview){"common", sizeof("common") - 1U};
 }
 static const char *voice_error_of(uint32_t failure) {
  switch(failure) {
@@ -66,26 +65,22 @@ static const char *voice_error_of(uint32_t failure) {
  default: return nullptr;
  }
 }
-static void deck_log_track(loglevel level, const char *action, strview guild_id, strview encoded, strview detail, int64_t ms) {
+static void deck_log_track(loglevel level, const char *action, strview guild_id, const trackref *track, strview detail, int64_t ms) {
  if(!log_enabled(level)) return;
- DecodedTrack *decoded = nullptr;
- const trackref *track = track_decode(encoded, &decoded) == codec_ok ? decoded_view(decoded) : nullptr;
- const strview title = track ? track->title : text_from("unknown track");
- if(!detail.data) detail = track ? track->source_name : text_from("unknown");
+ const strview title = track->title;
+ if(!detail.data) detail = track->source_name;
  log_line(level, "player", "%s · %.*s · %.*s%s%.*s%s%s", action, (int)guild_id.size, guild_id.data, (int)title.size, title.data, detail.size ? " · " : "", (int)detail.size,
           detail.data, ms ? " · " : "", ms ? log_ms(ms).text : "");
- free(decoded);
 }
 static bool deck_on_event(Service *service, struct ServiceDeck *entry, const deckevent *event, uint64_t now_ms, bool deliver_events) {
  const strview session_id = {entry->session_id, session_id_len}, guild_id = {entry->guild_id, entry->guild_id_size};
- track_hist *history = event->kind != voice_event && event->kind != deck_stopped && event->kind != track_replaced ? history_find(entry, event->track_gen) : nullptr;
+ track_hist *history = event->kind != voice_event && event->kind != track_replaced ? history_find(entry, event->track_gen) : nullptr;
  jsonreply response = {};
  switch(event->kind) {
  case track_replaced: history_remove(entry, event->track_gen); return true;
  case track_start:
   if(!history) return true;
-  registry_started(service->registry, session_id, guild_id, history->snapshot.encoded_track, event->track_gen, event->source_range, now_ms);
-  history->snapshot.position_ms = event->position_ms;
+  registry_started(service->registry, session_id, guild_id, event->track_gen, now_ms);
   entry->sent_at_ms = event->sent_at_ms;
   if(history->snapshot.src_rev > entry->played_rev) {
    entry->played_rev = history->snapshot.src_rev;
@@ -93,9 +88,9 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
    if(history->play_ms && now_ms >= history->play_ms) metric_time(metric_first_audio, now_ms - history->play_ms);
   }
   const bool slow = event->start_ms >= 2000;
-  deck_log_track(slow ? log_warn : log_info, slow ? "slow start" : "started", guild_id, history->snapshot.encoded_track, (strview){}, slow ? (int64_t)event->start_ms : 0);
-  if(deliver_events && track_start_event(guild_id, history->snapshot.track_gen, history->snapshot.encoded_track, event->position_ms, history->snapshot.user_data_json, &response))
-   deck_send_reply(service, session_id, &response);
+  deck_log_track(slow ? log_warn : log_info, slow ? "slow start" : "started", guild_id, &history->snapshot.track->view, (strview){}, slow ? (int64_t)event->start_ms : 0);
+  if(deliver_events && track_start_event(guild_id, &history->snapshot, &response)) deck_send_reply(service, session_id, &response);
+  history->snapshot.position_ms = event->position_ms;
   return true;
  case trackend:
   if(!history) return true;
@@ -103,28 +98,24 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
    history_remove(entry, event->track_gen);
    return true;
   }
-  clear_finished(service->registry, session_id, guild_id, history->snapshot.encoded_track, event->track_gen, now_ms);
+  if(clear_finished(service->registry, session_id, guild_id, event->track_gen, now_ms) && event->end_reason == end_finished && deliver_events) entry->advance_pending = true;
   history->snapshot.position_ms = event->position_ms;
   metric_end(event->end_reason);
   const strview end = end_reason_of(event->end_reason);
-  deck_log_track(log_info, "ended", guild_id, history->snapshot.encoded_track,
+  deck_log_track(log_info, "ended", guild_id, &history->snapshot.track->view,
                  event->end_reason == end_finished ? text_from("")
                  : event->end_reason == end_failed ? text_from("load failed")
                                                    : end,
                  0);
-  if(deliver_events &&
-     reply_track_end(guild_id, history->snapshot.track_gen, history->snapshot.encoded_track, end, event->position_ms, history->snapshot.user_data_json, &response))
-   deck_send_reply(service, session_id, &response);
+  if(deliver_events && reply_track_end(guild_id, &history->snapshot, end, &response)) deck_send_reply(service, session_id, &response);
   history_remove(entry, event->track_gen);
-  if(event->end_reason == end_finished && deliver_events) entry->advance_pending = true;
   return true;
  case track_stuck:
   if(!history) return true;
   history->snapshot.position_ms = event->position_ms;
-  deck_log_track(log_warn, "stuck", guild_id, history->snapshot.encoded_track, text_from("no audio for 10s"), 0);
-  if(deliver_events &&
-     track_stuck_event(guild_id, history->snapshot.track_gen, history->snapshot.encoded_track, event->position_ms, 10000, history->snapshot.user_data_json, &response)) {
-   registry_stuck(service->registry, session_id, guild_id, history->snapshot.encoded_track, event->track_gen, event->source_range, event->position_ms, now_ms);
+  deck_log_track(log_warn, "stuck", guild_id, &history->snapshot.track->view, text_from("no audio for 10s"), 0);
+  if(deliver_events && track_stuck_event(guild_id, &history->snapshot, 10000, &response)) {
+   registry_stuck(service->registry, session_id, guild_id, event->track_gen, event->position_ms, now_ms);
    deck_send_reply(service, session_id, &response);
    send_update(service, entry, now_ms);
   }
@@ -135,9 +126,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
    entry->sent_at_ms = event->sent_at_ms;
   }
   const regupdate update = {
-  .encoded = history != nullptr ? history->snapshot.encoded_track : (strview){},
-  .track_gen = event->track_gen,
-  .source_range = event->source_range,
+  .track_gen = history ? event->track_gen : 0,
   .position_ms = event->position_ms,
   .playing = event->playing,
   .voice_gen = event->voice_gen,
@@ -154,11 +143,13 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   }
   if(history) {
    history->snapshot.position_ms = event->position_ms;
-   registry_set_position(service->registry, session_id, guild_id, history->snapshot.encoded_track, event->track_gen, event->position_ms, now_ms);
+   registry_set_position(service->registry, session_id, guild_id, event->track_gen, event->position_ms, now_ms);
   }
   if(deliver_events) send_update(service, entry, now_ms);
   return true;
- case voice_event:
+ case voice_event: {
+  const plr *player = registry_set_voice(service->registry, session_id, guild_id, event->voice_gen, &event->voice_status, now_ms);
+  if(!player) return true;
   if(event->voice_status.ready && !entry->voice_ready) {
    if(!entry->voice_lost)
     log_line(log_debug, "voice", "ready · %.*s%s%s", (int)guild_id.size, guild_id.data, event->voice_status.ping_ms >= 0 ? " · " : "",
@@ -181,9 +172,9 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
    entry->voice_lost_ms = event->voice_ms;
   }
   entry->voice_ready = event->voice_status.ready;
-  registry_set_voice(service->registry, session_id, guild_id, event->voice_gen, &event->voice_status, now_ms);
-  if(deliver_events) send_update(service, entry, now_ms);
+  if(deliver_events) push_update(service, entry, player);
   return true;
+ }
  case track_error:
  case event_overflow: {
   const bool overflow = event->kind == event_overflow;
@@ -196,9 +187,9 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
      metric_fault(event->error_domain, event->error_code);
      snapshot->position_ms = event->position_ms;
     }
-    registry_claim_end_error(service->registry, session_id, guild_id, event->track_gen, now_ms);
+    registry_prune(service->registry, now_ms);
     const strview detail = overflow && !deliver_events ? (strview){} : (strview){event->error_detail, strnlen(event->error_detail, sizeof(event->error_detail))};
-    if(!overflow) deck_log_track(log_error, "failed", guild_id, snapshot->encoded_track, detail.size ? detail : (strview){}, 0);
+    if(!overflow) deck_log_track(log_error, "failed", guild_id, &snapshot->track->view, detail.size ? detail : (strview){}, 0);
     if(deliver_events) {
      const char *domain = overflow || event->error_domain == deck_error_deck ? "Worker"
                           : event->error_domain == deck_error_pipe           ? "pipe"
@@ -207,8 +198,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
      char cause[96];
      snprintf(cause, sizeof(cause), "%s error code %u", domain, event->error_code);
      const strview message = detail.size ? detail : text_from(overflow ? "playback worker lost terminal events" : "playback failed");
-     if(track_error_event(guild_id, snapshot->track_gen, snapshot->encoded_track, snapshot->position_ms, message, error_severity(overflow ? error_fault : event->fault_severity),
-                          text_from(cause), snapshot->user_data_json, &response))
+     if(track_error_event(guild_id, snapshot, message, error_severity(overflow ? error_fault : event->fault_severity), text_from(cause), &response))
       deck_send_reply(service, session_id, &response);
     }
    }
@@ -222,7 +212,6 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   deck_request_stop(entry->deck, false);
   return false;
  }
- case deck_stopped: return true;
  }
  return true;
 }
@@ -231,12 +220,12 @@ static void handle_levels(Service *service, struct ServiceDeck *entry, const dec
  const strview session_id = {entry->session_id, session_id_len}, guild_id = {entry->guild_id, entry->guild_id_size};
  if(!session_up(service, session_id)) return;
  const plr *player = registry_peek(service->registry, session_id, guild_id, now_ms);
- const bool current = player != nullptr && player->has_track && player->has_voice && player->audio_levels && player->track_gen == audio_levels->track_gen &&
+ const bool current = player != nullptr && player->track && player->voice && player->audio_levels && player->track_gen == audio_levels->track_gen &&
                       player->voice_gen == audio_levels->voice_gen && player->levels_gen == audio_levels->levels_gen;
  if(!current) return;
  const bool new_stream = entry->levels_track != audio_levels->track_gen || entry->levels_voice != audio_levels->voice_gen || entry->levels_version != audio_levels->levels_gen;
  const uint64_t prev_window_end = new_stream ? 0 : entry->levels_end;
- if(audio_levels->win_start < prev_window_end) return;
+ if(audio_levels->win_end - meterring < prev_window_end) return;
  jsonreply response = {};
  if(reply_levels(&audio_levels->snapshot, guild_id, audio_levels->position_ms, &response)) {
   entry->levels_track = audio_levels->track_gen;
@@ -251,5 +240,5 @@ void deck_drain(Service *service, struct ServiceDeck *entry, uint64_t now_ms, bo
  while(deck_take_event(entry->deck, &event))
   if(!deck_on_event(service, entry, &event, now_ms, deliver_events)) return;
  decklevels audio_levels;
- while(deck_has_levels(entry->deck) && deck_take_levels(entry->deck, &audio_levels)) handle_levels(service, entry, &audio_levels, now_ms, deliver_events);
+ while(deck_take_levels(entry->deck, &audio_levels)) handle_levels(service, entry, &audio_levels, now_ms, deliver_events);
 }

@@ -5,7 +5,6 @@
 #include "shared.h"
 #include "webcurl.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <threads.h>
 static constexpr char client_id[] = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
 static constexpr char client_secret[] = "SboVhoG9s0rNafixCSGGKXAT";
@@ -17,14 +16,8 @@ static int64_t access_until;
 static char access_header[yt_auth_cap];
 static media_result post(const char *url, const char *form, yyjson_doc **doc, media_error_view *error) {
  const strview headers[] = {text_from("Content-Type: application/x-www-form-urlencoded")};
- const fetch_request request = {.url = text_from(url),
-                                .allowed_host = text_from("oauth2.googleapis.com"),
-                                .user_agent = text_from("Mozilla/5.0"),
-                                .body = text_from(form),
-                                .headers = headers,
-                                .header_count = _Countof(headers),
-                                .response_limit = 65536,
-                                .method = fetch_post};
+ const fetch_request request = {
+ .url = text_from(url), .user_agent = text_from("Mozilla/5.0"), .body = text_from(form), .headers = headers, .header_count = _Countof(headers), .method = fetch_post};
  HttpReply *body = nullptr;
  long code = 0;
  const media_result status = sources_fetch(&request, &body, &code, error);
@@ -55,7 +48,7 @@ media_result yt_login(char **token, media_error_view *error) {
                         "client_id=%s&client_secret=%s&device_code=%.*s"
                         "&grant_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Agrant-type%%3Adevice_code",
                         client_id, client_secret, (int)device.size, device.data);
- if(!device.size || !code.size || !url.size || n <= 0 || (size_t)n >= sizeof(form)) {
+ if(!device.size || !code.size || !url.size || (size_t)n >= sizeof(form)) {
   yyjson_doc_free(doc);
   return error_set(error, media_rejected, access_err, "youtube device login unavailable");
  }
@@ -80,8 +73,7 @@ media_result yt_login(char **token, media_error_view *error) {
 }
 bool yt_set_token(strview token) {
  if(token.size >= sizeof(refresh_token)) return false;
- memcpy(refresh_token, token.data, token.size);
- refresh_token[token.size] = 0;
+ text_copyz(refresh_token, token);
  return true;
 }
 static void access_init(void) { mtx_init(&access_mutex, mtx_plain); }
@@ -100,8 +92,7 @@ static media_result refresh(int64_t now, media_error_view *error) {
  const bool valid = access.size && access.size < sizeof(access_header) - sizeof(bearer_prefix) && expires > 60;
  if(valid) {
   memcpy(access_header, bearer_prefix, sizeof(bearer_prefix) - 1);
-  memcpy(access_header + sizeof(bearer_prefix) - 1, access.data, access.size);
-  access_header[sizeof(bearer_prefix) - 1 + access.size] = 0;
+  text_copyz(access_header + sizeof(bearer_prefix) - 1, access);
   access_until = now + (expires - 60) * 1000;
  }
  const strview reason = json_field(root, "error");

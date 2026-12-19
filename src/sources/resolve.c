@@ -10,7 +10,7 @@
 #include "fetch.h"
 #include "internal/error.h"
 #include "internal/source-url.h"
-#include "search.h"
+#include "lookup.h"
 #include "soundcloud/api.h"
 #include "soundcloud/client.h"
 #include "spotify/client.h"
@@ -27,17 +27,11 @@ media_result sources_get(sources_host *r, const sources_http *input, strview *bo
  const int64_t remaining = r->deadline - webcurl_now_ms();
  if(remaining <= 0) return error_set(error, result_timeout, error_timeout, "resolution deadline expired");
  const fetch_request request = {.url = input->url,
-                                .allowed_host = text_starts(input->url, "https://cipher.kikkia.dev/")         ? text_from("cipher.kikkia.dev")
-                                                : text_starts(input->url, "https://youtubei.googleapis.com/") ? text_from("youtubei.googleapis.com")
-                                                  : text_starts(input->url, "https://music.youtube.com/")     ? text_from("music.youtube.com")
-                                                                                                              : text_from("www.youtube.com"),
                                 .user_agent = input->user_agent,
                                 .body = input->body,
                                 .headers = input->headers,
                                 .header_count = input->header_count,
-                                .response_limit = 4U * 1024U * 1024U,
                                 .timeout_ms = remaining < 9000 ? (uint32_t)remaining : 9000,
-                                .connect_timeout_ms = 5000,
                                 .method = input->body.size ? fetch_post : fetch_get,
                                 .is_cancelled = sources_cancelled,
                                 .cancel_context = r,
@@ -72,42 +66,27 @@ static media_result provider_load(sources_host *r, const sources_entry *entry, s
 }
 media_result sources_resolve(const sources_entry *entry, strview id, bool search, cancel_token *cancel, int64_t deadline, results_builder **result, media_error_view *error) {
  sources_host r = {.cancel = cancel, .deadline = deadline};
- media_result status;
- if(text_is(entry->name, "youtube")) {
-  char query[522];
-  if(search) {
-   if(!id.size || id.size > 512) return error_set(error, result_bad_arg, bad_media_err, "invalid search");
-   memcpy(query, "ytmsearch:", 10);
-   memcpy(query + 10, id.data, id.size);
-   id = (strview){query, id.size + 10};
-  }
-  uint32_t type;
-  if(!sources_matches(id, &type)) return error_set(error, media_unsupported, error_no_source, "unsupported identifier");
-  r.builder = results_create(type);
-  if(!r.builder) return error_oom(error);
-  status = sources_load(&r, id, error);
- } else status = provider_load(&r, entry, id, search, error);
+ media_result status = text_is(entry->name, "youtube") ? sources_load(&r, id, search, error) : provider_load(&r, entry, id, search, error);
  fetch_close(&r.session);
  if(webcurl_now_ms() >= deadline && !cancel_wanted(cancel)) status = error_set(error, result_timeout, error_timeout, "resolution deadline expired");
- if(status == result_ok) *result = r.builder;
- else results_free(r.builder);
- return status;
+ return results_finish(result, r.builder, status);
 }
-media_result resolve_media(const sources_entry *entry, strview id, uint32_t attempt, strview rendition, cancel_token *cancel, int64_t deadline, media_sink sink, void *context,
+bool publish_media(sources_host *host, ref_view media) {
+ char *url = malloc(media.url.size + 1U);
+ if(!url) return false;
+ media.url = text_copyz(url, media.url);
+ *host->media = media;
+ return true;
+}
+media_result resolve_media(const sources_entry *entry, strview id, uint32_t attempt, strview rendition, cancel_token *cancel, int64_t deadline, ref_view *out,
                            media_error_view *error) {
  const strview source = entry->name;
- const bool debug = !text_is(source, "youtube") && log_enabled(log_debug);
+ const bool youtube = entry->media == sources_media;
+ if(!youtube && rendition.size) return error_set(error, media_unsupported, error_no_source, "unsupported media rendition");
+ const bool debug = !youtube && log_enabled(log_debug);
  const int64_t started = debug ? webcurl_now_ms() : 0;
- sources_host r = {.cancel = cancel, .deadline = deadline, .sink = sink, .sink_context = context};
- media_result status;
- if(text_is(source, "audius") || text_is(source, "bandcamp")) {
-  if(rendition.size) return error_set(error, media_unsupported, error_no_source, "unsupported media rendition");
-  status = text_is(source, "audius") ? audius_media(id, sources_cancelled, &r, sink, context, error) : bc_media(id, sources_cancelled, &r, sink, context, error);
- } else if(text_is(source, "soundcloud")) {
-  if(rendition.size) return error_set(error, media_unsupported, error_no_source, "unsupported media rendition");
-  status = sc_media(id, &r.session, sources_cancelled, &r, sink, context, error);
- } else if(text_is(source, "youtube")) status = sources_media(&r, id, attempt, rendition, error);
- else return error_set(error, media_unsupported, error_no_source, "unsupported media");
+ sources_host r = {.cancel = cancel, .deadline = deadline, .media = out};
+ const media_result status = entry->media(&r, id, attempt, rendition, error);
  fetch_close(&r.session);
  if(webcurl_now_ms() >= deadline && !cancel_wanted(cancel)) return error_set(error, result_timeout, error_timeout, "resolution deadline expired");
  if(debug && status == result_ok) {
@@ -118,12 +97,11 @@ media_result resolve_media(const sources_entry *entry, strview id, uint32_t atte
  }
  return status;
 }
-size_t search_max = 20;
-size_t collection_max = 100;
-static size_t clamp_limit(size_t value, size_t maximum) { return value == 0 || value > maximum ? maximum : value; }
+size_t search_max;
+size_t collection_max;
 media_result sources_initialize(const config *cfg) {
- search_max = clamp_limit(cfg->search_limit, search_cap);
- collection_max = clamp_limit(cfg->playlist_limit, collection_cap);
+ search_max = cfg->search_limit;
+ collection_max = cfg->playlist_limit;
  const strview token = cfg->oauth && cfg->token ? text_from(cfg->token) : (strview){};
  const media_result status = yt_configure(cfg->clients, cfg->client_count, token);
  if(status != result_ok || !cfg->source_count) return status;
@@ -133,17 +111,22 @@ const sources_entry sources_entries[sources_len] = {
 {{"youtube", 7},
  (const char *const[]){"youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com", nullptr},
  {"ytsearch:", "ytmsearch:", "ytmartist:", "ytmradio:", "ytrec:", "ytmrec:"},
- true,
+ sources_media,
  nullptr,
  nullptr},
-{{"spotify", 7}, (const char *const[]){"open.spotify.com", nullptr}, {"spsearch:", "spotify:"}, false, spotify_client_load, nullptr},
-{{"applemusic", 10}, (const char *const[]){"music.apple.com", nullptr}, {"apsearch:"}, false, apple_client_load, nullptr},
-{{"soundcloud", 10}, (const char *const[]){"soundcloud.com", "on.soundcloud.com", nullptr}, {"scsearch:"}, true, sc_client_load, nullptr},
-{{"deezer", 6}, (const char *const[]){"deezer.com", nullptr}, {"dzsearch:", "deezer:"}, false, deezer_client_load, deezer_client_search},
-{{"amazonmusic", 11}, amazon_domains, {"amsearch:"}, false, amazon_load, amazon_search},
-{{"audius", 6}, (const char *const[]){"audius.co", nullptr}, {"audius:", "ausearch:"}, true, nullptr, nullptr},
-{{"bandcamp", 8}, (const char *const[]){"bandcamp.com", nullptr}, {"bandcamp:", "bcsearch:"}, true, nullptr, nullptr},
+{{"spotify", 7}, (const char *const[]){"open.spotify.com", nullptr}, {"spsearch:", "spotify:"}, nullptr, spotify_client_load, nullptr},
+{{"applemusic", 10}, (const char *const[]){"music.apple.com", nullptr}, {"apsearch:"}, nullptr, apple_client_load, nullptr},
+{{"soundcloud", 10}, (const char *const[]){"soundcloud.com", "on.soundcloud.com", nullptr}, {"scsearch:"}, sc_media, sc_client_load, nullptr},
+{{"deezer", 6}, (const char *const[]){"deezer.com", nullptr}, {"dzsearch:", "deezer:"}, nullptr, deezer_client_load, deezer_client_search},
+{{"amazonmusic", 11}, amazon_domains, {"amsearch:"}, nullptr, amazon_load, amazon_search},
+{{"audius", 6}, (const char *const[]){"audius.co", nullptr}, {"audius:", "ausearch:"}, audius_media, nullptr, nullptr},
+{{"bandcamp", 8}, (const char *const[]){"bandcamp.com", nullptr}, {"bandcamp:", "bcsearch:"}, bc_media, nullptr, nullptr},
 };
+size_t source_index(strview name) {
+ for(size_t i = 0; i < sources_len; ++i)
+  if(text_equal(sources_entries[i].name, name)) return i;
+ return sources_len;
+}
 bool source_domain(const sources_entry *source, strview host) {
  for(const char *const *domain = source->domains; *domain; ++domain)
   if(srcurl_matches_domain(host.data, host.size, *domain, strlen(*domain))) return true;

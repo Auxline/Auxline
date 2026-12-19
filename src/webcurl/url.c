@@ -87,7 +87,7 @@ webcurl_result webcurl_url_authority(const webcurl_url *u, char *out, size_t cap
  int n;
  if(u->ipv6) n = port ? snprintf(out, cap, "[%s]:%u", u->host, (unsigned)u->port) : snprintf(out, cap, "[%s]", u->host);
  else n = port ? snprintf(out, cap, "%s:%u", u->host, (unsigned)u->port) : snprintf(out, cap, "%s", u->host);
- if(n < 0 || (size_t)n >= cap) return wc_limit;
+ if((size_t)n >= cap) return wc_limit;
  *written = (size_t)n;
  return wc_ok;
 }
@@ -149,12 +149,12 @@ bool url_redirect(const webcurl_url *base, webcurl_bytes loc, webcurl_url *out) 
  *out = u;
  return true;
 }
-webcurl_result webcurl_url_resolve(const webcurl_url *u, address_policy policy, webcurl_address *out, size_t cap, size_t *count) {
+webcurl_result webcurl_url_resolve(const webcurl_url *u, webcurl_address *out, size_t cap, size_t *count) {
  *count = 0;
  if(!u->port || !u->host[0]) return wc_invalid;
  char port[6];
  int n = snprintf(port, sizeof(port), "%u", (unsigned)u->port);
- if(n < 0 || (size_t)n >= sizeof(port)) return wc_invalid;
+ if((size_t)n >= sizeof(port)) return wc_invalid;
  struct addrinfo hint = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM, .ai_protocol = IPPROTO_TCP, .ai_flags = AI_NUMERICSERV};
  if(u->ipv6) hint.ai_flags |= AI_NUMERICHOST;
  struct addrinfo *addresses = nullptr;
@@ -163,7 +163,7 @@ webcurl_result webcurl_url_resolve(const webcurl_url *u, address_policy policy, 
   if(!a->ai_addr || (a->ai_family != AF_INET && a->ai_family != AF_INET6) || a->ai_addrlen > sizeof(struct sockaddr_storage)) continue;
   webcurl_address addr = {.length = (socklen_t)a->ai_addrlen};
   memcpy(&addr.address, a->ai_addr, a->ai_addrlen);
-  if(policy(u, &addr)) out[(*count)++] = addr;
+  out[(*count)++] = addr;
  }
  freeaddrinfo(addresses);
  return *count ? wc_ok : wc_invalid;

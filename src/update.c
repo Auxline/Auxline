@@ -8,7 +8,7 @@
 #include <threads.h>
 static constexpr char revision[] = git_rev;
 static HttpReply *github(strview url, strview accept) {
- const fetch_request request = {.url = url, .allowed_host = {"api.github.com", 14}, .headers = &accept, .header_count = 1, .response_limit = 65536};
+ const fetch_request request = {.url = url, .headers = &accept, .header_count = 1};
  HttpReply *body = nullptr;
  long code = 0;
  media_error_view error = {};

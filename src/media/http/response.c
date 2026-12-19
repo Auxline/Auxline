@@ -10,9 +10,8 @@
  return response;
 }
 http_reply_status reply_append_sized(HttpReply *response, const void *data, size_t size, size_t hint) {
- if(!response) return reply_bad_arg;
  if(!size) return http_reply_ok;
- if(response->size > response->body_limit || size > response->body_limit - response->size) return reply_body_limit;
+ if(size > response->body_limit - response->size) return reply_body_limit;
  const size_t required = response->size + size;
  if(required > response->capacity) {
   const size_t initial = hint >= required && hint <= response->body_limit ? hint : 4096;

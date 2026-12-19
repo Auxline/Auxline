@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp3-layer3.h"
 #include <stddef.h>
-#include <stdlib.h>
 #include <string.h>
 static constexpr int max_reservoir_bytes = 511;
 static constexpr int hdrsize = 4;
@@ -530,7 +529,7 @@ static void l3_stereo(float *left, const uint8_t *ist_pos, const uint8_t *sfb, c
     }
    }
    l3_intensity_band(left, sfb[i], kl * s, kr * s);
-  } else if(((hdr[3]) & 0x20)) {
+  } else if((hdr[3]) & 0x20) {
    l3_midside(left, sfb[i]);
   }
   left += sfb[i];
@@ -734,9 +733,9 @@ static void l3_decode_granule(mp3_layer3 *h, mp3_scratch *s, granule *gr_info, i
   l3_decode_scales(h->header, s->ist_pos[ch], &s->bs, gr_info + ch, s->scf, ch);
   l3_huffman(s->grbuf[ch], &s->bs, gr_info + ch, s->scf, layer3gr_limit);
  }
- if(((h->header[3]) & 0x10)) {
+ if((h->header[3]) & 0x10) {
   l3_intensity(s->grbuf[0], s->ist_pos[1], gr_info, h->header);
- } else if((((h->header[3]) & 0xE0) == 0x60)) {
+ } else if(((h->header[3]) & 0xE0) == 0x60) {
   l3_midside(s->grbuf[0], 576);
  }
  for(ch = 0; ch < nch; ch++, gr_info++) {
@@ -750,6 +749,23 @@ static void l3_decode_granule(mp3_layer3 *h, mp3_scratch *s, granule *gr_info, i
   l3_imdct(s->grbuf[ch], h->mdct_overlap[ch], gr_info->block_kind, (unsigned)n_long_bands);
   l3_flip_sign(s->grbuf[ch]);
  }
+}
+[[gnu::always_inline]] static inline void dct_store(float *p, f4 v, bool narrow) {
+ if(narrow) vstore2(p, v);
+ else vstore(p, v);
+}
+[[gnu::always_inline]] static inline void dct_output(float *y, const f4 t[4][8], bool narrow) {
+ for(int i = 0; i < 7; ++i, y += 72) {
+  const f4 s = vadd(t[3][i], t[3][i + 1]);
+  dct_store(y, t[0][i], narrow);
+  dct_store(y + 18, vadd(t[2][i], s), narrow);
+  dct_store(y + 36, vadd(t[1][i], t[1][i + 1]), narrow);
+  dct_store(y + 54, vadd(t[2][i + 1], s), narrow);
+ }
+ dct_store(y, t[0][7], narrow);
+ dct_store(y + 18, vadd(t[2][7], t[3][7]), narrow);
+ dct_store(y + 36, t[1][7], narrow);
+ dct_store(y + 54, t[3][7], narrow);
 }
 static void mp3_dct2(float *grbuf, int n) {
  static const float sec_table[24] = {10.19000816f, 0.50060302f, 0.50241929f, 3.40760851f, 0.50547093f, 0.52249861f, 2.05778098f, 0.51544732f,
@@ -805,33 +821,8 @@ static void mp3_dct2(float *grbuf, int n) {
    x[6] = vmul_s(vsub(x4, x3), 1.30656302f);
    x[7] = vmul_s(vsub(xt, x7), 2.56291556f);
   }
-  if(k > n - 3) {
-#define vsave2(i, v) vstore2(&y[i * 18], v)
-   for(i = 0; i < 7; i++, y += 4 * 18) {
-    f4 s = vadd(t[3][i], t[3][i + 1]);
-    vsave2(0, t[0][i]);
-    vsave2(1, vadd(t[2][i], s));
-    vsave2(2, vadd(t[1][i], t[1][i + 1]));
-    vsave2(3, vadd(t[2][1 + i], s));
-   }
-   vsave2(0, t[0][7]);
-   vsave2(1, vadd(t[2][7], t[3][7]));
-   vsave2(2, t[1][7]);
-   vsave2(3, t[3][7]);
-  } else {
-#define vsave4(i, v) vstore(&y[i * 18], v)
-   for(i = 0; i < 7; i++, y += 4 * 18) {
-    f4 s = vadd(t[3][i], t[3][i + 1]);
-    vsave4(0, t[0][i]);
-    vsave4(1, vadd(t[2][i], s));
-    vsave4(2, vadd(t[1][i], t[1][i + 1]));
-    vsave4(3, vadd(t[2][1 + i], s));
-   }
-   vsave4(0, t[0][7]);
-   vsave4(1, vadd(t[2][7], t[3][7]));
-   vsave4(2, t[1][7]);
-   vsave4(3, t[3][7]);
-  }
+  if(k > n - 3) dct_output(y, t, true);
+  else dct_output(y, t, false);
  }
 }
 static float mp3_scale_pcm(float sample) { return sample * (1.f / 32768.f); }
@@ -1037,7 +1028,7 @@ int l3_decode(mp3_layer3 *dec, const uint8_t *mp3, int mp3_bytes, float *pcm, l3
  info->layer = 4 - head_layer(hdr);
  if(!pcm) return (int)head_samples(hdr);
  bs_init(bs_frame, hdr + hdrsize, frame_size - hdrsize);
- if((!((hdr[1]) & 1))) { get_bits(bs_frame, 16); }
+ if(!((hdr[1]) & 1)) { get_bits(bs_frame, 16); }
  if(info->layer == 3) {
   int main_data_begin = l3_side_info(bs_frame, scratch.gr_info, hdr);
   if(main_data_begin < 0 || bs_frame->pos > bs_frame->limit) {

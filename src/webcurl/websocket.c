@@ -93,7 +93,7 @@ static webcurl_result begin(webcurl_ws *p) {
    p->message_opcode = p->opcode;
    p->len = 0;
   }
-  if(n > SIZE_MAX || (size_t)n > p->limit - p->len) return wc_limit;
+  if((size_t)n > p->limit - p->len) return wc_limit;
  }
  p->left = n;
  p->offset = 0;
@@ -181,7 +181,6 @@ webcurl_result webcurl_ws_frame(webcurl_ws_role role, uint8_t opcode, webcurl_by
  if(!opcode || !opcode_ok(opcode) || (opcode >= 8 && data.len > 125) || (opcode == 8 && !close_payload(data)) || (opcode == 1 && !utf8_valid(data.data, data.len)))
   return wc_invalid;
  uint64_t len = data.len;
- if(len > INT64_MAX) return wc_limit;
  bool masked = role == wc_ws_client;
  size_t head = 2U + (len < 126 ? 0 : len <= 65535 ? 2 : 8) + (masked ? 4 : 0);
  if(head > cap || data.len > cap - head) return wc_limit;

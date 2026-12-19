@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
 #include "grow.h"
-#include "../gateway/gateway-limits.h"
 #include "context.h"
 #include "mls/key-package.h"
 #include "sender.h"
@@ -100,12 +99,7 @@ void dave_session(dave_ctx *c, uint16_t version) {
  c->version = version;
  c->failure = version > 1;
  if(!version || c->failure) return;
- c->has_package = CBB_init(&c->package, 512) && key_package(&c->package, &c->keys, c->user);
- if(c->has_package) {
-  CBS data;
-  CBS_init(&data, CBB_data(&c->package), CBB_len(&c->package));
-  c->has_package = mls_key_package(data, &c->own_leaf, c->ref) != 0;
- }
+ c->has_package = CBB_init(&c->package, 512) && key_package(&c->package, &c->keys, c->user) && mls_key_package(cbb_view(&c->package), &c->own_leaf, c->ref);
  if(!c->has_package) {
   c->failure = true;
   return;
@@ -176,8 +170,7 @@ static int establish(dave_ctx *c) {
  if(c->current) return 1;
  if(!c->has_package || !c->has_external) return 0;
  c->current = snapshot_new();
- CBS extensions;
- CBS_init(&extensions, CBB_data(&c->extension), CBB_len(&c->extension));
+ const CBS extensions = cbb_view(&c->extension);
  if(c->current && mls_local_group(c->own_leaf, extensions, c->channel, &c->current->epoch, &c->current->context, &c->current->tree)) return 1;
  snapshot_free(c->current);
  c->current = nullptr;
@@ -194,7 +187,7 @@ static int propose(dave_ctx *c, CBS data) {
           mls_make_commit(&c->current->epoch, &c->queue, &c->keys, c->user, &commit, &welcome, &s->leaf, &s->epoch, &s->context, &s->tree, s->media);
  if(ok) {
   SHA256(CBB_data(&commit), CBB_len(&commit), s->commit_hash);
-  ok = (!CBB_len(&welcome) || CBB_add_bytes(&commit, CBB_data(&welcome), CBB_len(&welcome))) && CBB_len(&commit) <= gateway_msg_max - 1U;
+  ok = (!CBB_len(&welcome) || CBB_add_bytes(&commit, CBB_data(&welcome), CBB_len(&welcome)));
  }
  if(ok) {
   if(c->npending == 16) {
@@ -216,11 +209,8 @@ static struct snapshot *join(dave_ctx *c, CBS wire) {
  const bool allocated = CBB_init(&secrets, 128) != 0;
  int ok = s && allocated && mls_welcome_open(wire, &c->keys, c->ref, &secrets, &s->context);
  if(ok) {
-  CBS info, gs, ext;
-  CBS_init(&info, CBB_data(&s->context), CBB_len(&s->context));
-  CBS_init(&gs, CBB_data(&secrets), CBB_len(&secrets));
-  CBS_init(&ext, CBB_data(&c->extension), CBB_len(&c->extension));
-  ok = mls_admit_welcome(gs, info, &c->keys, c->channel, c->user, c->own_leaf, ext, c->known, c->nknown, s->media, &s->epoch);
+  const CBS ext = cbb_view(&c->extension);
+  ok = mls_admit_welcome(cbb_view(&secrets), cbb_view(&s->context), &c->keys, c->channel, c->user, c->own_leaf, ext, c->known, c->nknown, s->media, &s->epoch);
   if(ok) s->epoch.extensions = ext;
  }
  if(allocated && CBB_len(&secrets)) OPENSSL_cleanse((void *)CBB_data(&secrets), CBB_len(&secrets));

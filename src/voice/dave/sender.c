@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "byte-order.h"
 #include "sender.h"
 #include <openssl/aead.h>
 #include <openssl/crypto.h>
@@ -20,11 +22,8 @@ static int derive(const struct sender *s, const char *name, uint32_t g, uint8_t 
  memcpy(info + 11, name, name_n);
  size_t p = 11 + name_n;
  info[p++] = 4;
- info[p++] = (uint8_t)(g >> 24);
- info[p++] = (uint8_t)(g >> 16);
- info[p++] = (uint8_t)(g >> 8);
- info[p++] = (uint8_t)g;
- return HKDF_expand(out, n, EVP_sha256(), s->secret, s->secret_n, info, p);
+ write_be32(info + p, g);
+ return HKDF_expand(out, n, EVP_sha256(), s->secret, s->secret_n, info, p + 4);
 }
 struct sender *sender_new(const uint8_t base[16]) {
  struct sender *s = calloc(1, sizeof(*s));

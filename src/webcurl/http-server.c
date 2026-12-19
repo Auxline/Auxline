@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "internal.h"
-#include <openssl/crypto.h>
-#include <stdlib.h>
-#include <string.h>
-enum server_state { conn, receive, request_done, sendhead, send_body, upgraded, closed, failed };
+enum server_state { conn, receive, request_done, sendhead, send_upgrade, send_body, upgraded, closed, failed };
 struct http_server_conn {
  http_peer peer;
  size_t response_cap, response_len, sent;
  webcurl_bytes body;
  enum server_state state;
- bool keep, upgrade;
+ bool keep;
  uint8_t storage[];
 };
 static webcurl_result fail(http_server_conn *c, webcurl_result r) {
@@ -36,7 +33,7 @@ webcurl_result http_receive(http_server_conn *c, webcurl_bytes *body) {
   c->state = receive;
  }
  if(c->state != receive) return wc_invalid;
- const webcurl_result r = http_events(&c->peer, body, nullptr, false, false);
+ const webcurl_result r = http_events(&c->peer, body, false);
  if(r == wc_done) c->state = request_done;
  return r == wc_headers || r == wc_body || r == wc_done || r == wc_more || web_pending(r) ? r : fail(c, r);
 }
@@ -44,9 +41,8 @@ static void start_reply(http_server_conn *c, size_t length, webcurl_bytes body, 
  c->response_len = length;
  c->body = body;
  c->keep = keep;
- c->upgrade = upgrade;
  c->sent = 0;
- c->state = sendhead;
+ c->state = upgrade ? send_upgrade : sendhead;
 }
 webcurl_result http_respond(http_server_conn *c, unsigned status, webcurl_bytes reason, webcurl_bytes mime, webcurl_bytes body, bool close) {
  if((c->state != request_done && c->state != receive) || status < 200 || status > 599) return wc_invalid;
@@ -76,11 +72,11 @@ webcurl_result http_upgrade(http_server_conn *c, webcurl_bytes protocol) {
 }
 webcurl_result http_server_flush(http_server_conn *c) {
  if(c->state == upgraded || c->state == closed) return wc_done;
- if(c->state == sendhead) {
+ if(c->state == sendhead || c->state == send_upgrade) {
   webcurl_result r = http_send(c->peer.stream, web_bytes(c->storage, c->response_len), &c->sent);
   if(r != wc_done) return web_pending(r) || r == wc_more ? r : fail(c, r);
   c->response_len = c->sent = 0;
-  if(c->upgrade) {
+  if(c->state == send_upgrade) {
    c->state = upgraded;
    return wc_done;
   }

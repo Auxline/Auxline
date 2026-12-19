@@ -1,11 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
 #include <openssl/bytestring.h>
 #include <openssl/digest.h>
 #include <openssl/ec_key.h>
 #include <openssl/evp.h>
 #include <openssl/hpke.h>
-#include <openssl/mem.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 #include "key-package.h"
 static int varint(CBB *out, size_t n) {

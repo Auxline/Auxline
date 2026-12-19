@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "internal.h"
-#include <openssl/crypto.h>
 #include <stdlib.h>
-#include <string.h>
 enum client_state { idle, conn, sendhead, send_body, receive, httpdone, failed };
 struct webcurl_http_client {
  http_peer peer;
@@ -10,8 +8,7 @@ struct webcurl_http_client {
  size_t request_cap, request_len, sent;
  webcurl_bytes body;
  enum client_state state;
- bool head_request, reusable, request_close;
- unsigned informational;
+ bool reusable, request_close;
  uint8_t storage[];
 };
 static webcurl_result fail(webcurl_http_client *c, webcurl_result r) {
@@ -20,8 +17,8 @@ static webcurl_result fail(webcurl_http_client *c, webcurl_result r) {
  c->body = (webcurl_bytes){};
  return r;
 }
-webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head, uint64_t max_body, size_t max_request, size_t read_capacity) {
- webcurl_http_client *c = http_peer_create(stream, false, max_head, max_body, sizeof(*c), read_capacity, 0);
+webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head, size_t max_request, size_t read_capacity) {
+ webcurl_http_client *c = http_peer_create(stream, false, max_head, UINT64_MAX, sizeof(*c), read_capacity, 0);
  if(c) c->request_cap = max_request;
  return c;
 }
@@ -71,11 +68,10 @@ webcurl_result http_client_begin(webcurl_http_client *c, const webcurl_request *
  }
  c->sent = 0;
  c->body = r->body;
- c->head_request = head_request;
  c->request_close = close;
- c->informational = 0;
+ c->peer.interim = 0;
  c->reusable = false;
- webcurl_http_reset(&c->peer.parser, c->head_request);
+ webcurl_http_reset(&c->peer.parser, head_request);
  c->state = conn;
  return wc_ok;
 }
@@ -103,7 +99,7 @@ webcurl_result http_client_step(webcurl_http_client *c, webcurl_bytes *body) {
   c->peer.pos = c->peer.len = 0;
   c->state = receive;
  }
- const webcurl_result r = http_events(&c->peer, body, &c->informational, c->head_request, false);
+ const webcurl_result r = http_events(&c->peer, body, false);
  if(r == wc_headers) {
   const webcurl_http_head *h = http_get_head(&c->peer.parser);
   c->reusable = !c->request_close && !h->icy && !h->close_delimited && http_keep(h);
@@ -121,6 +117,6 @@ webcurl_result http_client_step(webcurl_http_client *c, webcurl_bytes *body) {
  }
  return r == wc_body || r == wc_more || web_pending(r) ? r : fail(c, r);
 }
-const webcurl_http_head *http_client_head(const webcurl_http_client *c) { return c ? http_get_head(&c->peer.parser) : nullptr; }
+const webcurl_http_head *http_client_head(const webcurl_http_client *c) { return http_get_head(&c->peer.parser); }
 bool http_client_reusable(const webcurl_http_client *c) { return c->state == httpdone && c->reusable; }
 int http_client_fd(const webcurl_http_client *c) { return webcurl_stream_fd(c->peer.stream); }

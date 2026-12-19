@@ -2,17 +2,10 @@
 #include "sources.h"
 #include <stddefer.h>
 #include "ascii.h"
-#include "catalog-limits.h"
-#include "youtube/artist.h"
-#include "youtube/formats.h"
-#include "youtube/music.h"
-#include "youtube/page.h"
-#include "youtube/player-api.h"
-#include "youtube/playlist.h"
-#include "youtube/route.h"
-#include "youtube/search.h"
 #include "youtube/shared.h"
-#include "embedded-json.h"
+#include "youtube/music.h"
+#include "youtube/player-api.h"
+#include "youtube/route.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,12 +18,7 @@ bool yt_id_chars(strview id, bool token) {
 }
 bool yt_video_id_ok(strview id) { return id.size == 11 && yt_id_chars(id, false); }
 void yt_free_continues(strview seen[continue_limit]) {
- for(size_t i = 0; i < continue_limit; ++i) free((void *)seen[i].data);
-}
-bool yt_saved_token(const strview *seen, size_t count, strview token) {
- for(size_t i = 0; i < count; ++i)
-  if(text_equal(seen[i], token)) return true;
- return false;
+ for(size_t i = 0; i < continue_limit; ++i) text_free(seen[i]);
 }
 bool yt_save_token(strview *slot, strview token) {
  char *copy = malloc(token.size);
@@ -75,28 +63,11 @@ media_result yt_add_unique(sources_host *host, const trackref *track, char seen[
  return result_ok;
 }
 static media_result related(sources_host *host, strview seed, media_error_view *error) {
- char url[64];
- snprintf(url, sizeof(url), "https://www.youtube.com/watch?hl=en&v=%.*s", (int)seed.size, seed.data);
- strview body = {};
- HttpReply *owner = nullptr;
- media_result status = sources_get(host, &(sources_http){.url = text_from(url)}, &body, &owner, error);
+ yyjson_doc *doc = nullptr;
+ media_result status = yt_innertube(host, yt_web, "next", "videoId", seed, nullptr, (strview){}, &doc, error);
  if(status != result_ok) return status;
- yyjson_doc *player_doc = yt_extract_page(host, body, "ytInitialPlayerResponse");
- yyjson_doc *doc = yt_extract_page(host, body, "ytInitialData");
- reply_free(owner);
- yyjson_val *player_root = yyjson_doc_get_root(player_doc);
+ defer yyjson_doc_free(doc);
  yyjson_val *root = yyjson_doc_get_root(doc);
- defer {
-  yyjson_doc_free(player_doc);
-  yyjson_doc_free(doc);
- }
- if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- if(!player_doc || !doc || !text_equal(json_field(yyjson_obj_get(player_root, "videoDetails"), "videoId"), seed) ||
-    !yt_endpoint_matches(yyjson_obj_get(root, "currentVideoEndpoint"), seed)) {
-  return error_set(error, media_rejected, bad_media_err, "invalid recommendation response");
- }
- if(!text_is(json_field(yyjson_obj_get(player_root, "playabilityStatus"), "status"), "OK"))
-  return error_set(error, media_rejected, access_err, "youtube recommendation seed denied");
  yyjson_val *watch = yyjson_obj_get(yyjson_obj_get(root, "contents"), "twoColumnWatchNextResults");
  yyjson_val *secondary = yyjson_obj_get(yyjson_obj_get(watch, "secondaryResults"), "secondaryResults");
  yyjson_val *results = yyjson_is_arr(secondary) ? secondary : yyjson_obj_get(secondary, "results");
@@ -107,7 +78,6 @@ static media_result related(sources_host *host, strview seed, media_error_view *
   yyjson_val *entry = yyjson_arr_get(results, i);
   yyjson_val *section = yyjson_obj_get(entry, "itemSectionRenderer");
   yyjson_val *items = yyjson_obj_get(section, "contents");
-  if(section && !yyjson_is_arr(items)) return error_set(error, media_rejected, bad_media_err, "invalid recommendation section");
   const size_t count = section ? yyjson_arr_size(items) : 1;
   for(size_t j = 0; j < count && found < _Countof(seen); ++j) {
    yyjson_val *item = section ? yyjson_arr_get(items, j) : entry;
@@ -123,42 +93,33 @@ static media_result related(sources_host *host, strview seed, media_error_view *
  }
  return found ? result_ok : error_set(error, media_unsupported, error_no_matches, "no supported recommendations");
 }
-bool yt_capture_token(strview candidate, strview *token) {
- if(!candidate.size || candidate.size > 15000 || !yt_id_chars(candidate, true) || (token->data && !text_equal(candidate, *token))) return false;
- *token = candidate;
- return true;
+void yt_capture_token(strview candidate, strview *token) {
+ if(!token->size && candidate.size) *token = candidate;
 }
-bool yt_legacy_token(yyjson_val *list, strview *token) {
- yyjson_val *items = yyjson_obj_get(list, "continuations");
- if(!items) return true;
- if(!yyjson_is_arr(items)) return false;
+static void continuation_entries(yyjson_val *items, strview *token, const char *key, bool nested) {
  for(size_t i = 0; i < yyjson_arr_size(items); ++i) {
-  yyjson_val *next = yyjson_obj_get(yyjson_arr_get(items, i), "nextContinuationData");
-  if(next && !yt_capture_token(json_field(next, "continuation"), token)) return false;
+  yyjson_val *entry = yyjson_arr_get(items, i);
+  if(nested) entry = yyjson_obj_get(entry, "continuation");
+  yt_capture_token(json_field(yyjson_obj_get(entry, key), "continuation"), token);
  }
- return true;
 }
-bool yt_browse_client(yyjson_doc *config, const char *name, char version[65], char country[3]) {
- yyjson_val *client = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(config), "INNERTUBE_CONTEXT"), "client");
- strview v = json_field(client, "clientVersion"), gl = json_field(client, "gl");
- if(!text_is(json_field(client, "clientName"), name) || v.size < 3 || v.size > 64 || gl.size != 2 || gl.data[0] < 'A' || gl.data[0] > 'Z' || gl.data[1] < 'A' || gl.data[1] > 'Z')
-  return false;
- unsigned dots = 0;
- bool digit = false;
- for(size_t i = 0; i < v.size; ++i) {
-  char c = v.data[i];
-  if(c == '.' && digit) {
-   digit = false;
-   ++dots;
-  } else if(ascii_digit((unsigned char)c)) digit = true;
-  else return false;
- }
- if(!digit || !dots || dots > 5) return false;
- text_copyz(version, v);
- memcpy(country, gl.data, 2);
- country[2] = 0;
- return true;
+void yt_list_token(yyjson_val *list, strview *token, yt_token_kind kind) {
+ const bool radio = kind == token_radio;
+ if(radio) *token = (strview){};
+ yyjson_val *items = yyjson_obj_get(list, "continuations");
+ continuation_entries(items, token, radio ? "nextRadioContinuationData" : "nextContinuationData", false);
+ if(kind == token_album) continuation_entries(items, token, "reloadContinuationData", true);
 }
+strview yt_bullet(strview *rest) {
+ strview part = *rest;
+ const char *mark = part.size >= 3 ? memmem(part.data, part.size, "\xe2\x80\xa2", 3) : nullptr;
+ if(mark) {
+  part.size = (size_t)(mark - part.data);
+  *rest = (strview){mark + 3, rest->size - part.size - 3};
+ } else *rest = (strview){};
+ return yt_trim(part);
+}
+static bool script_space(unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'; }
 strview yt_trim(strview value) {
  while(value.size && script_space((unsigned char)value.data[0])) {
   ++value.data;
@@ -167,9 +128,12 @@ strview yt_trim(strview value) {
  while(value.size && script_space((unsigned char)value.data[value.size - 1])) --value.size;
  return value;
 }
-media_result sources_load(sources_host *host, strview id, media_error_view *error) {
- sources_route r;
- if(!route_parse(id, &r) || !r.valid) return error_set(error, media_unsupported, error_no_source, "unsupported youtube identifier");
+media_result sources_load(sources_host *host, strview id, bool search, media_error_view *error) {
+ sources_route r = {.type = load_search, .query = id, .music = true, .valid = true};
+ if(!search && !route_parse(id, &r)) return error_set(error, media_unsupported, error_no_source, "unsupported identifier");
+ if(!r.valid) return error_set(error, media_unsupported, error_no_source, "unsupported youtube identifier");
+ host->builder = results_create(r.type);
+ if(!host->builder) return error_oom(error);
  if(r.artist) return yt_artist_load(host, r.artist_id, r.radio, error);
  if(r.related) return r.music ? yt_music_related(host, r.video, error) : related(host, r.video, error);
  if(r.type == load_search) {
@@ -188,7 +152,7 @@ media_result sources_load(sources_host *host, strview id, media_error_view *erro
  yyjson_val *details = yyjson_obj_get(root, "videoDetails");
  const strview title = json_field(details, "title"), author = json_field(details, "author");
  const int64_t duration = yt_seconds_ms(json_field(details, "lengthSeconds"));
- if(!label_valid(title, 1024) || !label_valid(author, 1024) || !duration || !yt_finite_renderer(details)) {
+ if(!title.size || !author.size || !duration || !yt_finite_renderer(details)) {
   status = error_set(error, media_unsupported, error_no_source, "unsupported youtube video metadata");
  } else if(r.has_position && r.position >= duration) {
   status = error_set(error, media_rejected, bad_media_err, "youtube start timestamp is outside the track");

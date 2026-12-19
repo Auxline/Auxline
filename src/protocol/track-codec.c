@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "ascii.h"
 #include "track-codec.h"
-#include <openssl/evp.h>
+#include <stddefer.h>
+#include <openssl/base64.h>
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>
-static constexpr size_t max_track_bytes = encoded_limit / 4U * 3U;
 struct DecodedTrack {
  trackref view;
  char storage[];
 };
-bool track_range_ok(const trackref *track) { return text_fits(track->identifier, max_track_bytes) && text_fits(track->uri, max_track_bytes) && track_bounds(track); }
 static bool track_valid(const trackref *track) {
- return track_range_ok(track) && text_fits(track->title, max_track_bytes) && track->title.size && text_fits(track->author, max_track_bytes) && track->identifier.size &&
-        text_fits(track->source_name, max_track_bytes) && track->source_name.size && (!track->has_artwork_url || text_fits(track->artwork_url, max_track_bytes)) &&
-        (!track->has_isrc || text_fits(track->isrc, max_track_bytes)) && track->length_ms >= 0 && track->position_ms >= 0 &&
+ return track_bounds(track) && track->title.size && track->identifier.size && track->source_name.size && track->length_ms >= 0 && track->position_ms >= 0 &&
         track->seekable == (!track->stream && track->length_ms > 0);
 }
 static bool add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, strview text) {
@@ -41,42 +37,15 @@ codecrc track_encode(const trackref *track, char **out, size_t *out_size) {
  char *json = ok ? yyjson_mut_write_opts(doc, 0, nullptr, &json_size, nullptr) : nullptr;
  yyjson_mut_doc_free(doc);
  if(!json) return codec_nomem;
- if(json_size > max_track_bytes) {
-  free(json);
-  return codec_invalid;
- }
+ defer free(json);
+ if(json_size > encoded_limit / 4U * 3U) return codec_invalid;
  const size_t length = (json_size + 2U) / 3U * 4U;
  char *encoded = malloc(length + 1U);
- if(!encoded) {
-  free(json);
-  return codec_nomem;
- }
+ if(!encoded) return codec_nomem;
  EVP_EncodeBlock((unsigned char *)encoded, (const unsigned char *)json, json_size);
- free(json);
  *out = encoded;
  *out_size = length;
  return codec_ok;
-}
-static unsigned int base64_value(unsigned char c) {
- if(c >= 'A' && c <= 'Z') return (unsigned int)(c - 'A');
- if(c >= 'a' && c <= 'z') return (unsigned int)(c - 'a' + 26);
- if(ascii_digit(c)) return (unsigned int)(c - '0' + 52);
- if(c == '+') return 62;
- if(c == '/') return 63;
- return 64;
-}
-static bool decode_base64(strview encoded, unsigned char *binary, size_t *size) {
- size_t padding = (encoded.data[encoded.size - 1] == '=' ? 1 : 0) + (encoded.data[encoded.size - 2] == '=' ? 1 : 0);
- const size_t content = encoded.size - padding;
- const size_t expected_size = encoded.size / 4U * 3U;
- if(base64_value((unsigned char)encoded.data[0]) >= 64) return false;
- const unsigned int last = base64_value((unsigned char)encoded.data[content - 1]);
- if(last >= 64 || (padding == 1 && (last & 3u)) || (padding == 2 && (last & 15u))) return false;
- int decoded = EVP_DecodeBlock(binary, (const unsigned char *)encoded.data, encoded.size);
- if(decoded < 0 || (size_t)decoded != expected_size) return false;
- if(memchr(encoded.data, '=', content)) return false;
- *size = expected_size - padding;
- return true;
 }
 static bool read_text(yyjson_val *root, const char *key, bool required, bool *present, strview *out) {
  yyjson_val *value = yyjson_obj_get(root, key);
@@ -84,7 +53,6 @@ static bool read_text(yyjson_val *root, const char *key, bool required, bool *pr
  if(!value) return !required;
  if(!yyjson_is_str(value)) return false;
  const strview text = {yyjson_get_str(value), yyjson_get_len(value)};
- if(memchr(text.data, 0, text.size)) return false;
  *out = text;
  return true;
 }
@@ -98,23 +66,19 @@ static bool read_int(yyjson_val *root, const char *key, bool required, bool *pre
 }
 codecrc track_decode(strview encoded, DecodedTrack **out) {
  *out = nullptr;
- if(!encoded.size || encoded.size > encoded_limit || encoded.size % 4 != 0) return codec_invalid;
+ if(!encoded.size || encoded.size % 4 != 0) return codec_invalid;
  const size_t capacity = encoded.size / 4 * 3 + YYJSON_PADDING_SIZE;
  DecodedTrack *track = calloc(1, sizeof(*track) + capacity);
  if(!track) return codec_nomem;
- size_t size = 0;
- if(!decode_base64(encoded, (unsigned char *)track->storage, &size)) {
-  free(track);
-  return codec_invalid;
+ defer {
+  if(!*out) free(track);
  }
- memset(track->storage + size, 0, YYJSON_PADDING_SIZE);
+ size_t size = 0;
+ if(!EVP_DecodeBase64((unsigned char *)track->storage, &size, encoded.size / 4U * 3U, (const unsigned char *)encoded.data, encoded.size)) return codec_invalid;
  yyjson_doc *doc = yyjson_read_opts(track->storage, size, YYJSON_READ_INSITU, nullptr, nullptr);
  yyjson_val *root = yyjson_doc_get_root(doc);
- if(!yyjson_is_obj(root)) {
-  yyjson_doc_free(doc);
-  free(track);
-  return codec_invalid;
- }
+ defer yyjson_doc_free(doc);
+ if(!yyjson_is_obj(root)) return codec_invalid;
  trackref *view = &track->view;
  yyjson_val *stream = yyjson_obj_get(root, "isStream");
  bool has_end = false;
@@ -129,11 +93,7 @@ codecrc track_decode(strview encoded, DecodedTrack **out) {
   view->seekable = !view->stream && view->length_ms > 0;
   view->duration_verified = view->seekable && yyjson_get_bool(yyjson_obj_get(root, "verified"));
  }
- yyjson_doc_free(doc);
- if(!ok || view->has_source_range != has_end || !track_valid(view)) {
-  free(track);
-  return codec_invalid;
- }
+ if(!ok || view->has_source_range != has_end || !track_valid(view)) return codec_invalid;
  *out = track;
  return codec_ok;
 }

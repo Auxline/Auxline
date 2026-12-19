@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "search.h"
 #include "catalog-limits.h"
-#include "../../media/fetch/labels.h"
 #include "../public-streams.h"
 #include "text-pack.h"
 #include <stdlib.h>
 #include <threads.h>
 media_result bc_search_page(strview id, cancel_check cancelled, void *context, yyjson_doc **doc, media_error_view *error) {
- if(!label_valid(id, 512)) return error_bad_media(error, "invalid bandcamp request");
+ if(!id.size) return error_bad_media(error, "invalid bandcamp request");
  yyjson_mut_doc *payload = yyjson_mut_doc_new(nullptr);
  if(!payload) return result_oom;
  yyjson_mut_val *object = yyjson_mut_obj(payload);
@@ -22,7 +21,7 @@ media_result bc_search_page(strview id, cancel_check cancelled, void *context, y
  if(!json) return result_oom;
  media_result status = public_json(text_from("https://bandcamp.com/api/bcsearch_public_api/1/"
                                              "autocomplete_elastic"),
-                                   text_from("bandcamp.com"), (strview){json, length}, cancelled, context, nullptr, doc, error);
+                                   (strview){json, length}, cancelled, context, nullptr, doc, error);
  free(json);
  return status;
 }
@@ -44,9 +43,8 @@ static int bc_search_fetch(void *opaque) {
   yyjson_doc *doc = nullptr;
   item->status = bc_details(item->band_id, item->track_id, &session, lane->cancelled, lane->context, &doc, &item->error);
   if(item->status == result_ok && bc_search_parse(item, doc)) {
-   char *owner;
    strview *fields[] = {&item->title, &item->author};
-   if(!pack_text(&owner, fields, _Countof(fields), false, false)) {
+   if(!pack_text(0, fields, _Countof(fields), false)) {
     item->title = item->author = (strview){};
     item->status = result_oom;
    }
@@ -73,10 +71,10 @@ media_result bc_results(results_builder *builder, yyjson_doc *doc, cancel_check 
  }
  strview *fields[search_cap];
  for(size_t i = 0; i < used; ++i) fields[i] = &items[i].canonical;
- char *owner_canon;
- const bool copied = pack_text(&owner_canon, fields, used, false, false);
+ char *owner_canon = pack_text(0, fields, used, false);
  yyjson_doc_free(doc);
- if(!copied) return result_oom;
+ if(!used) return result_ok;
+ if(!owner_canon) return result_oom;
  const size_t lanes_count = used < parallel ? used : parallel;
  bc_search_lane lanes[parallel] = {};
  thrd_t threads[parallel - 1U];
@@ -102,7 +100,7 @@ media_result bc_results(results_builder *builder, yyjson_doc *doc, cancel_check 
     detail = item->error;
    }
   }
-  free((void *)item->title.data);
+  text_free(item->title);
  }
  free(owner_canon);
  if(status == result_ok && !resolved && last_error != result_ok) {

@@ -22,6 +22,5 @@ typedef struct [[gnu::packed]] {
  uint64_t offset;
  uint32_t size;
 } mp4_sample;
-static constexpr size_t mp4_sample_cap = 1'000'000;
 int mp4_tables_parse(const uint8_t *bytes, size_t size, mp4_tables *tables);
 mediastatus mp4_build_samples(const mp4_tables *tables, const mp4_data_range *media, size_t regions, mp4_sample *samples, size_t sample_count, uint64_t *length);

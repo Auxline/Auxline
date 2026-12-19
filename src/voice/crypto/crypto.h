@@ -11,6 +11,5 @@ typedef struct crypto_aead_ctx VoiceAead;
 [[nodiscard]] VoiceAead *aead_create(void);
 bool aead_set_key(VoiceAead *context, bool xchacha, const uint8_t *key, size_t key_length);
 void aead_free(VoiceAead *context);
-bool has_aesgcm(void);
 bool aead_encrypt(VoiceAead *context, uint8_t *ciphertext, size_t cipher_cap, size_t *ciphertext_size, const uint8_t *message, size_t message_length,
                   const uint8_t *additional_data, size_t aad_length, const uint8_t *nonce, size_t nonce_length);

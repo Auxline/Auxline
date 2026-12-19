@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "grow.h"
 #include "html-parts.h"
-#include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
 static size_t find_marker(const uint8_t *bytes, size_t size, const char *marker, size_t length, size_t *matched) {
@@ -22,13 +21,11 @@ static size_t find_marker(const uint8_t *bytes, size_t size, const char *marker,
  }
  return 0;
 }
-static webcurl_result capture_bytes(html_capture *capture, const void *data, size_t size, size_t limit) {
- size_t total;
- if(ckd_add(&total, capture->used, size) || total > limit) return wc_limit;
+static webcurl_result capture_bytes(html_capture *capture, const void *data, size_t size) {
+ const size_t total = capture->used + size;
  if(total > capture->capacity) {
-  const size_t initial = capture->capacity ? capture->capacity : 256;
-  const size_t capacity = grow_count(initial, total, initial, limit);
-  char *buffer = realloc(capture->data, capacity);
+  size_t capacity = capture->capacity ? capture->capacity : 256;
+  char *buffer = grow_array(capture->data, &capacity, total, 256, SIZE_MAX, 1);
   if(!buffer) return wc_nomem;
   capture->data = buffer;
   capture->capacity = capacity;
@@ -37,20 +34,12 @@ static webcurl_result capture_bytes(html_capture *capture, const void *data, siz
  capture->used = total;
  return wc_ok;
 }
-webcurl_result append_bytes(HttpReply *response, const void *data, size_t size) {
- switch(reply_append_sized(response, data, size, 0)) {
- case http_reply_ok: return wc_ok;
- case reply_nomem: return wc_nomem;
- case reply_body_limit: return wc_limit;
- default: return wc_invalid;
- }
-}
+webcurl_result append_bytes(HttpReply *response, const void *data, size_t size) { return reply_append_sized(response, data, size, 0) == http_reply_ok ? wc_ok : wc_nomem; }
 static webcurl_result save_part(html_reader *reader, HttpReply *response, html_capture *capture, const void *data, size_t size) {
- return reader->count == 1 ? append_bytes(response, data, size) : capture_bytes(capture, data, size, reader->limit);
+ return reader->count == 1 ? append_bytes(response, data, size) : capture_bytes(capture, data, size);
 }
 webcurl_result html_read(html_reader *reader, HttpReply *response, webcurl_bytes chunk) {
- size_t offset;
- if(ckd_add(&offset, reader->offset, chunk.len) || offset > reader->limit) return wc_limit;
+ const size_t offset = reader->offset + chunk.len;
  bool done = true;
  for(size_t i = 0; i < reader->count; ++i) {
   html_capture *capture = &reader->captures[i];

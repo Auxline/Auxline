@@ -2,7 +2,6 @@
 #include "aac-lc.h"
 #include "aac-tables.h"
 #include <math.h>
-#include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <threads.h>
@@ -27,19 +26,17 @@ typedef enum elementtype : uint8_t {
 } elementtype;
 typedef struct channellayout {
  uint8_t element_count;
- elementtype elements[5];
- uint8_t output_index[8];
- uint32_t mask;
+ elementtype elements[4];
+ uint8_t output_index[aac_ch_max];
 } channellayout;
-static const channellayout layouts[8] = {
+static const channellayout layouts[aac_ch_max + 1] = {
 {},
-{1, {element_sce}, {0}, 0x4},
-{1, {element_cpe}, {0, 1}, 0x3},
-{2, {element_sce, element_cpe}, {2, 0, 1}, 0x7},
-{3, {element_sce, element_cpe, element_sce}, {2, 0, 1, 3}, 0x107},
-{3, {element_sce, element_cpe, element_cpe}, {2, 0, 1, 3, 4}, 0x37},
-{4, {element_sce, element_cpe, element_cpe, element_lfe}, {2, 0, 1, 4, 5, 3}, 0x3F},
-{5, {element_sce, element_cpe, element_cpe, element_cpe, element_lfe}, {2, 0, 1, 6, 7, 4, 5, 3}, 0x63F},
+{1, {element_sce}, {0}},
+{1, {element_cpe}, {0, 1}},
+{2, {element_sce, element_cpe}, {1, 0, 2}},
+{3, {element_sce, element_cpe, element_sce}, {2, 0, 1, 3}},
+{3, {element_sce, element_cpe, element_cpe}, {1, 0, 2, 3, 4}},
+{4, {element_sce, element_cpe, element_cpe, element_lfe}, {1, 0, 2, 3, 4, 5}},
 };
 typedef struct huffprefix {
  int16_t next;
@@ -192,32 +189,24 @@ static void build_huff_prefixes(huffprefix *prefixes, const int16_t *tree) {
   prefixes[prefix] = (huffprefix){node, bits};
  }
 }
+static void build_windows(uint32_t size, double alpha, float *sine, float *kbd, float pre[][2], float post[][2], float twiddle[][2], uint16_t *bitrev) {
+ for(uint32_t index = 0; index < size; ++index) sine[index] = (float)sin(aac_pi / (2.0 * size) * ((double)index + 0.5));
+ kbd_window(kbd, size, alpha);
+ for(uint32_t index = 0; index < size / 2; ++index) {
+  const double a = -aac_pi * ((double)index + 0.25) / size, b = -aac_pi * (double)index / size;
+  pre[index][0] = (float)cos(a);
+  pre[index][1] = (float)sin(a);
+  post[index][0] = (float)cos(b);
+  post[index][1] = (float)sin(b);
+ }
+ fft_tables(size / 2, twiddle, bitrev);
+}
 static void build_tables(void) {
  build_huff_prefixes(tables.huffman[0], aac_sf_tree);
- for(size_t index = 0; index < 11; ++index) build_huff_prefixes(tables.huffman[index + 1U], aac_spectral_trees[index]);
- for(size_t index = 0; index < ((1U << (12U + 1U)) + aac_max_pulses * ((1U << 4U) - 1U)); ++index) tables.pow43[index] = (float)pow((double)index, 4.0 / 3.0);
- for(uint32_t index = 0; index < 1024; ++index) tables.sine_long[index] = (float)sin(aac_pi / 2048.0 * ((double)index + 0.5));
- for(uint32_t index = 0; index < 128; ++index) tables.sine_short[index] = (float)sin(aac_pi / 256.0 * ((double)index + 0.5));
- kbd_window(tables.kbd_long, 1024, 4.0);
- kbd_window(tables.kbd_short, 128, 6.0);
- for(uint32_t index = 0; index < 512; ++index) {
-  const double pre = -aac_pi * ((double)index + 0.25) / 1024.0;
-  const double post = -aac_pi * (double)index / 1024.0;
-  tables.pre_long[index][0] = (float)cos(pre);
-  tables.pre_long[index][1] = (float)sin(pre);
-  tables.post_long[index][0] = (float)cos(post);
-  tables.post_long[index][1] = (float)sin(post);
- }
- for(uint32_t index = 0; index < 64; ++index) {
-  const double pre = -aac_pi * ((double)index + 0.25) / 128.0;
-  const double post = -aac_pi * (double)index / 128.0;
-  tables.pre_short[index][0] = (float)cos(pre);
-  tables.pre_short[index][1] = (float)sin(pre);
-  tables.post_short[index][0] = (float)cos(post);
-  tables.post_short[index][1] = (float)sin(post);
- }
- fft_tables(512, tables.twiddle_long, tables.bitrev_long);
- fft_tables(64, tables.twiddle_short, tables.bitrev_short);
+ for(size_t index = 0; index < _Countof(aac_spectral_trees); ++index) build_huff_prefixes(tables.huffman[index + 1U], aac_spectral_trees[index]);
+ for(size_t index = 0; index < _Countof(tables.pow43); ++index) tables.pow43[index] = (float)pow((double)index, 4.0 / 3.0);
+ build_windows(1024, 4.0, tables.sine_long, tables.kbd_long, tables.pre_long, tables.post_long, tables.twiddle_long, tables.bitrev_long);
+ build_windows(128, 6.0, tables.sine_short, tables.kbd_short, tables.pre_short, tables.post_short, tables.twiddle_short, tables.bitrev_short);
 }
 static void fft_pass(float data[][2], uint32_t size, uint32_t half, const float twiddle[][2]) {
  const uint32_t span = half * 2U;
@@ -633,14 +622,12 @@ static void apply_stereo(chan *left, chan *right, uint32_t ms_mask_present, cons
     const uint32_t offset = (window_start + window) * (info->num_windows == 8 ? 128 : 0);
     float *l = left->coef + offset;
     float *r = right->coef + offset;
-    if(right_codebook == 15 || right_codebook == aac_intensity_hcb2) {
-     float scale = exp2f(-0.25f * (float)right->scale[group][band]);
-     if(right_codebook == aac_intensity_hcb2) scale = -scale;
-     if(ms_mask_present == 1 && ms_used[group][band]) scale = -scale;
-     for(uint32_t index = first; index < last; ++index) r[index] = l[index] * scale;
-    } else if(used && left_codebook == aac_noise_hcb && right_codebook == aac_noise_hcb) {
-     const float ratio = exp2f(0.25f * (float)(right->scale[group][band] - left->scale[group][band]));
-     for(uint32_t index = first; index < last; ++index) r[index] = l[index] * ratio;
+    const bool intensity = right_codebook == 15 || right_codebook == aac_intensity_hcb2;
+    if(intensity || (used && left_codebook == aac_noise_hcb && right_codebook == aac_noise_hcb)) {
+     const float gain = intensity ? -0.25f * (float)right->scale[group][band] : 0.25f * (float)(right->scale[group][band] - left->scale[group][band]);
+     const bool invert = intensity && ((right_codebook == aac_intensity_hcb2) != (ms_mask_present == 1 && ms_used[group][band]));
+     const float scale = exp2f(gain);
+     for(uint32_t index = first; index < last; ++index) r[index] = l[index] * (invert ? -scale : scale);
     } else if(used && left_codebook < aac_noise_hcb && right_codebook < aac_noise_hcb) {
      for(uint32_t index = first; index < last; ++index) {
       const float mid = l[index];
@@ -741,49 +728,27 @@ static mediastatus decode_channel_pair(MediaAacLc *decoder, bit_read *reader, ch
  if(common_window) apply_stereo(left, right, ms_mask_present, ms_used);
  return media_ok;
 }
-mediastatus aac_lc_fields(uint32_t aac_object, uint32_t rate_index, uint32_t channel_config, aac_lc_config *parsed) {
- *parsed = (aac_lc_config){};
- if(aac_object != 2 || rate_index >= _Countof(aac_sample_rates) || !channel_config || channel_config > 7) return no_source;
- uint32_t channels = 0;
- for(uint32_t index = 0; index < layouts[channel_config].element_count; ++index) channels += layouts[channel_config].elements[index] == element_cpe ? 2 : 1;
- *parsed = (aac_lc_config){
- .rate_index = rate_index,
- .sample_rate = aac_sample_rates[rate_index],
- .channel_config = channel_config,
- .channels = channels,
- .channel_mask = layouts[channel_config].mask,
- };
- return media_ok;
-}
 mediastatus aac_lc_asc(const uint8_t *config, size_t config_size, aac_lc_config *parsed) {
  if(config_size < 2) return decode_failure;
  bit_read reader = {config, config_size * 8U, 0, false};
- uint32_t aac_object = read_bits(&reader, 5);
- if(aac_object == 31) aac_object = 32U + read_bits(&reader, 6);
+ if(read_bits(&reader, 5) != 2) return no_source;
  const uint32_t rate_index = read_bits(&reader, 4);
- if(rate_index == 15) return no_source;
- const uint32_t channel_config = read_bits(&reader, 4);
- if(aac_object != 2) return no_source;
+ const uint32_t channels = read_bits(&reader, 4);
+ if(rate_index >= _Countof(aac_sample_rates) || !channels || channels > aac_ch_max) return no_source;
  if(read_bits(&reader, 1) || read_bits(&reader, 1) || read_bits(&reader, 1)) return no_source;
  if(reader.overrun) return decode_failure;
- if(reader.size_bits - reader.position >= 16) {
-  const size_t mark = reader.position;
-  if(read_bits(&reader, 11) == 0x2B7 && read_bits(&reader, 5) == 5 && (reader.position == reader.size_bits || read_bits(&reader, 1))) return no_source;
-  reader.position = mark;
- }
- return aac_lc_fields(aac_object, rate_index, channel_config, parsed);
+ if(reader.size_bits - reader.position >= 16 && read_bits(&reader, 11) == 0x2B7 && read_bits(&reader, 5) == 5 && (reader.position == reader.size_bits || read_bits(&reader, 1)))
+  return no_source;
+ *parsed = (aac_lc_config){.rate_index = rate_index, .sample_rate = aac_sample_rates[rate_index], .channels = channels};
+ return media_ok;
 }
 const aac_lc_config *aac_lc_format(const MediaAacLc *decoder) { return &decoder->config; }
 MediaAacLc *aac_lc_create(const aac_lc_config *config) {
- if(!config->channels || config->channels > 8 || !config->channel_config || config->channel_config > 7) return nullptr;
- size_t channel_bytes;
- size_t alloc_size;
- if(ckd_mul(&channel_bytes, (size_t)config->channels, sizeof(chan)) || ckd_add(&alloc_size, sizeof(MediaAacLc), channel_bytes)) return nullptr;
  call_once(&tables_once, build_tables);
- MediaAacLc *decoder = calloc(1, alloc_size);
+ MediaAacLc *decoder = calloc(1, sizeof(MediaAacLc) + (size_t)config->channels * sizeof(chan));
  if(!decoder) return nullptr;
  decoder->config = *config;
- decoder->layout = &layouts[config->channel_config];
+ decoder->layout = &layouts[config->channels];
  decoder->random_state = 0x1F2E3D4C;
  return decoder;
 }
@@ -793,9 +758,7 @@ static void store_pcm(const float *frame, int16_t *pcm, uint32_t stride) {
   pcm[(size_t)sample * stride] = (int16_t)(value > 32767.0f ? 32767.0f : (value < -32768.0f ? -32768.0f : value));
  }
 }
-mediastatus aac_lc_decode(MediaAacLc *decoder, const uint8_t *payload, size_t payload_size, int16_t *pcm, size_t pcm_capacity) {
- size_t pcm_needed;
- if(ckd_mul(&pcm_needed, (size_t)decoder->config.channels, (size_t)aac_frame_samples) || pcm_capacity < pcm_needed || payload_size > SIZE_MAX / 8U) return decode_failure;
+mediastatus aac_lc_decode(MediaAacLc *decoder, const uint8_t *payload, size_t payload_size, int16_t pcm[static aac_frame_samples * aac_ch_max]) {
  bit_read reader = {payload, payload_size * 8U, 0, false};
  const channellayout *layout = decoder->layout;
  uint32_t element = 0;

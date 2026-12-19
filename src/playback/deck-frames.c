@@ -22,18 +22,18 @@ static void log_stutter(const Deck *deck, stutterlog report) {
  }
 }
 void deck_stutter_flush(Deck *deck) { log_stutter(deck, voice_stutter_flush(deck->transport)); }
-void deck_reset_frames(Deck *deck) {
+static void reset_frames(Deck *deck) {
  size_t queued_frames = 0;
  if(deck->transport) {
   const framestats outcomes = voice_frame_counts(deck->transport, &queued_frames, nullptr);
   if(deck->has_outcome && outcomes.local_sent >= deck->last_frames.local_sent && outcomes.clocked_no_key >= deck->last_frames.clocked_no_key) {
-   uint64_t local_delta = outcomes.local_sent - deck->last_frames.local_sent + (outcomes.clocked_no_key - deck->last_frames.clocked_no_key);
-   if(local_delta > deck->frame_pos_count) local_delta = (uint64_t)deck->frame_pos_count;
-   for(uint64_t index = 0; index < local_delta; ++index) {
-    advance_levels(deck, false);
-    deck->frame_pos_head = (deck->frame_pos_head + 1U) % 8U;
-    --deck->frame_pos_count;
-   }
+   const uint64_t local_delta = outcomes.local_sent - deck->last_frames.local_sent + (outcomes.clocked_no_key - deck->last_frames.clocked_no_key);
+   const size_t consumed = local_delta > deck->frame_pos_count ? deck->frame_pos_count : (size_t)local_delta;
+   const size_t stale = consumed < deck->stale_frames ? consumed : deck->stale_frames;
+   deck->stale_frames -= stale;
+   deck->levels_sent += (uint64_t)(consumed - stale) * framesamples;
+   deck->frame_pos_head = (deck->frame_pos_head + consumed) % 8U;
+   deck->frame_pos_count -= consumed;
   }
   deck->last_frames = outcomes;
   deck->has_outcome = true;
@@ -47,13 +47,16 @@ void deck_reset_frames(Deck *deck) {
  if(deck->stale_frames > deck->frame_pos_count) deck->stale_frames = deck->frame_pos_count;
  const size_t counted_frames = deck->frame_pos_count - deck->stale_frames;
  const uint64_t pending_samples = (uint64_t)counted_frames * framesamples;
- deck->levels_queued = deck_add_samples(deck->levels_sent, pending_samples);
+ deck->levels_queued = deck->levels_sent + pending_samples;
  deck->meter_ready = false;
+}
+void deck_reset_frames(Deck *deck) {
+ reset_frames(deck);
  levels_reset(deck);
 }
 void reset_link_queue(Deck *deck) {
  voice_clear_queue(deck->transport);
- deck_reset_frames(deck);
+ reset_frames(deck);
  deck->last_frame_ms = 0;
  pending_frame_set(deck, false);
  levels_reset(deck);
@@ -83,9 +86,9 @@ bool deck_frame_stats(const Deck *deck, uint64_t *sent, uint64_t *nulled) {
  *nulled = atomic_load_explicit(&deck->stats_nulled, memory_order_relaxed);
  return true;
 }
-bool deck_frame_outcome(Deck *deck, VoiceTransport **measured_link, size_t *buffered) {
+bool deck_frame_outcome(Deck *deck, size_t *buffered) {
  VoiceTransport *transport = deck->transport;
- *measured_link = nullptr;
+ *buffered = SIZE_MAX;
  if(!transport) return false;
  size_t queued;
  stutterlog report;
@@ -95,7 +98,6 @@ bool deck_frame_outcome(Deck *deck, VoiceTransport **measured_link, size_t *buff
   deck->last_frames = outcomes;
   deck->has_outcome = true;
   *buffered = queued;
-  *measured_link = transport;
   return false;
  }
  if(outcomes.admitted < deck->last_frames.admitted || outcomes.local_sent < deck->last_frames.local_sent || outcomes.discarded < deck->last_frames.discarded ||
@@ -122,7 +124,7 @@ bool deck_frame_outcome(Deck *deck, VoiceTransport **measured_link, size_t *buff
   }
   deck->frame_pos_head = (deck->frame_pos_head + 1U) % 8U;
   --deck->frame_pos_count;
-  advance_levels(deck, true);
+  advance_levels(deck);
  }
  if(track_frames_sent) {
   deck->cur_pos_ms = deck->last_sent_ms;
@@ -144,7 +146,6 @@ bool deck_frame_outcome(Deck *deck, VoiceTransport **measured_link, size_t *buff
  }
  if(discarded_delta || failed_delta) return deck_recover(deck);
  *buffered = queued;
- *measured_link = transport;
  return track_frames_sent;
 }
 bool deck_send_pending(Deck *deck) {
@@ -165,7 +166,7 @@ bool deck_send_pending(Deck *deck) {
   const size_t tail = (deck->frame_pos_head + deck->frame_pos_count) % 8U;
   deck->frame_ends[tail] = deck->pending_end_ms;
   ++deck->frame_pos_count;
-  deck->levels_queued = deck_add_samples(deck->levels_queued, framesamples);
+  deck->levels_queued += framesamples;
   pending_frame_set(deck, false);
   return true;
  }
@@ -176,10 +177,10 @@ bool deck_send_pending(Deck *deck) {
 }
 bool deck_finish_pipe(Deck *deck) {
  if(!deck->pipeline_eof || deck->has_pending_frame || deck->frame_pos_count) return false;
- if(deck->transport && voice_has_audio(deck->transport)) return false;
+ if(voice_has_audio(deck->transport)) return false;
  deck_emit_end(deck, end_finished, deck->current_snapshot);
  deck_drop_pipe(deck);
- deck_drop_cancel(deck, &deck->media_cancel);
+ deck_drop_cancel(deck);
  deck->track_completed = true;
  return true;
 }

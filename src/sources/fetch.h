@@ -11,7 +11,6 @@ typedef bool (*cancel_check)(void *context);
 typedef struct fetch_session {
  web_transfer *transfer;
  char host[url_host_max + 1U];
- size_t response_limit;
 } fetch_session;
 typedef struct sources_html_part {
  const char *open;
@@ -19,12 +18,10 @@ typedef struct sources_html_part {
 } sources_html_part;
 typedef struct fetch_request {
  strview url;
- strview allowed_host;
  strview user_agent;
  const strview *headers;
  size_t header_count;
  strview body;
- size_t response_limit;
  uint32_t timeout_ms;
  uint32_t connect_timeout_ms;
  fetch_method method;

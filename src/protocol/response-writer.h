@@ -7,33 +7,26 @@
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>
+bool append_encoded(jsonreply *buffer, const trackref *track, bool options, strview user_data);
 bool append_filters(jsonreply *buffer, const plr *player);
-bool json_append_track(jsonreply *buffer, const trackref *track, strview encoded, int64_t position, bool options, strview user_data);
+bool json_append_track(jsonreply *buffer, const trackref *track, strview encoded, bool options, strview user_data);
 bool json_text_list(jsonreply *buffer, const strview *values, size_t count);
 bool json_info_features(jsonreply *buffer, const infoview *info);
-static constexpr size_t max_reply_bytes = 128U * 1024U * 1024U;
 #define lit(b, s) append((b), (s), sizeof(s) - 1u)
-[[maybe_unused]] static bool reserve(jsonreply *buffer, size_t extra) {
- if(buffer->size > max_reply_bytes || extra > max_reply_bytes - buffer->size) return false;
- const size_t required = buffer->size + extra + 1U;
- if(required <= buffer->capacity) return true;
- const size_t capacity = grow_count(buffer->capacity, required, 256, max_reply_bytes + 1U);
- char *next = realloc(buffer->data, capacity);
- if(!next) return false;
- next[buffer->size] = '\0';
- buffer->data = next;
- buffer->capacity = capacity;
- return true;
-}
-[[maybe_unused]] static bool append(jsonreply *buffer, const char *data, size_t size) {
- if(!reserve(buffer, size)) return false;
+static inline bool append(jsonreply *buffer, const char *data, size_t size) {
+ const size_t required = buffer->size + size + 1U;
+ if(required > buffer->capacity) {
+  char *next = grow_array(buffer->data, &buffer->capacity, required, 256, SIZE_MAX, 1);
+  if(!next) return false;
+  buffer->data = next;
+ }
  if(size) memcpy(buffer->data + buffer->size, data, size);
  buffer->size += size;
  buffer->data[buffer->size] = '\0';
  return true;
 }
-[[maybe_unused]] static bool byte(jsonreply *buffer, char value) { return append(buffer, &value, 1); }
-[[maybe_unused]] static bool finish(jsonreply *out, jsonreply *buffer, bool success) {
+static inline bool byte(jsonreply *buffer, char value) { return append(buffer, &value, 1); }
+static inline bool finish(jsonreply *out, jsonreply *buffer, bool success) {
  if(!success) {
   json_reply_free(buffer);
   return false;
@@ -42,9 +35,9 @@ static constexpr size_t max_reply_bytes = 128U * 1024U * 1024U;
  *buffer = (jsonreply){};
  return true;
 }
-[[maybe_unused]] static bool string(jsonreply *buffer, strview value) {
+static inline bool string(jsonreply *buffer, strview value) {
  static const char hex[] = "0123456789abcdef";
- if(value.size > max_reply_bytes || !byte(buffer, '"')) return false;
+ if(!byte(buffer, '"')) return false;
  size_t i = 0, begin = 0;
  while(i < value.size) {
   unsigned char c = (unsigned char)value.data[i];
@@ -82,26 +75,29 @@ static constexpr size_t max_reply_bytes = 128U * 1024U * 1024U;
  }
  return (i == begin || append(buffer, value.data + begin, i - begin)) && byte(buffer, '"');
 }
-[[maybe_unused]] static bool boolean(jsonreply *buffer, bool value) { return value ? lit(buffer, "true") : lit(buffer, "false"); }
+static inline bool event_prefix(jsonreply *out, const char *type, strview guild) {
+ return lit(out, "{\"op\":\"event\",\"type\":") && string(out, text_from(type)) && lit(out, ",\"guildId\":") && string(out, guild);
+}
+static inline bool boolean(jsonreply *buffer, bool value) { return value ? lit(buffer, "true") : lit(buffer, "false"); }
 static inline bool write_number(jsonreply *buffer, yyjson_val *number) {
  char text[40];
  const char *end = yyjson_write_number(number, text);
  return end && append(buffer, text, (size_t)(end - text));
 }
-[[maybe_unused]] static bool signed_number(jsonreply *buffer, int64_t value) {
+static inline bool signed_number(jsonreply *buffer, int64_t value) {
  yyjson_val number = {};
  return yyjson_set_sint(&number, value) && write_number(buffer, &number);
 }
-[[maybe_unused]] static bool unsigned_number(jsonreply *buffer, uint64_t value) {
+static inline bool unsigned_number(jsonreply *buffer, uint64_t value) {
  yyjson_val number = {};
  return yyjson_set_uint(&number, value) && write_number(buffer, &number);
 }
-[[maybe_unused]] static bool real_number(jsonreply *buffer, double value) {
+static inline bool real_number(jsonreply *buffer, double value) {
  if(!isfinite(value)) return lit(buffer, "null");
  yyjson_val number = {};
  return yyjson_set_real(&number, value) && write_number(buffer, &number);
 }
-[[maybe_unused]] static bool append_state(jsonreply *buffer, voicestatus status, int64_t position, int64_t time) {
+static inline bool append_state(jsonreply *buffer, voicestatus status, int64_t position, int64_t time) {
  return lit(buffer, "{\"connected\":") && boolean(buffer, status.connected) && lit(buffer, ",\"ready\":") && boolean(buffer, status.ready) && lit(buffer, ",\"encrypting\":") &&
         boolean(buffer, status.awaiting_dave) && lit(buffer, ",\"ping\":") && signed_number(buffer, status.ping_ms) && lit(buffer, ",\"position\":") &&
         signed_number(buffer, position) && lit(buffer, ",\"time\":") && signed_number(buffer, time) && byte(buffer, '}');

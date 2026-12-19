@@ -58,7 +58,6 @@ webcurl_result webcurl_loop_wait(webcurl_loop *loop, webcurl_event *out, size_t 
  int capacity = (int)(cap > 128 ? 128 : cap);
  for(;;) {
   int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
   int64_t remaining = deadline < 0 ? INT64_MAX : deadline <= now ? 0 : deadline - now;
   int timeout = deadline < 0 ? -1 : remaining > INT_MAX ? INT_MAX : (int)remaining;
   int n = epoll_wait(loop->epoll_fd, events, capacity, timeout);

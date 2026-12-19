@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "opus-header.h"
 #include "byte-order.h"
-#include "abi.h"
 #include <stddef.h>
 #include <string.h>
 bool parse_opus_head(const uint8_t *bytes, size_t size, mediainfo *info, uint16_t *preskip) {
@@ -33,8 +32,4 @@ bool parse_opus_head(const uint8_t *bytes, size_t size, mediainfo *info, uint16_
  *info = parsed;
  *preskip = media_read_le16(bytes + 10);
  return true;
-}
-int packet_samples(const uint8_t *packet, size_t size, unsigned streams) {
- if(!size || size > (size_t)INT32_MAX) return opus_invalid_packet;
- return streams > 1 ? opus_ms_packet_samples(packet, (opus_int32)size, (int)streams) : opus_packet_samples(packet, (opus_int32)size);
 }

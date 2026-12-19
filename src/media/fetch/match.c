@@ -5,9 +5,8 @@
 static void normalize(strview input, char output[1025]) {
  size_t n = 0;
  for(size_t i = 0; i < input.size && n < 1024; ++i) {
-  unsigned char c = (unsigned char)input.data[i];
-  if(c >= 'A' && c <= 'Z') c = (unsigned char)(c + 'a' - 'A');
-  if((c >= 'a' && c <= 'z') || (ascii_digit(c)) || c >= 128) output[n++] = (char)c;
+  const unsigned char c = ascii_lower((unsigned char)input.data[i]);
+  if(ascii_alnum(c) || c >= 128) output[n++] = (char)c;
   else if(n && output[n - 1] != ' ') output[n++] = ' ';
  }
  if(n && output[n - 1] == ' ') --n;

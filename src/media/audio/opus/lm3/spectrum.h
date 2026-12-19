@@ -32,13 +32,13 @@ static void init_pulses(void) {
    int offset = cache_index50[h * m + j];
    if(offset < 0 || cache_map[offset + 1]) continue;
    int n = (c_width(j) << h) >> 1;
-   limits[n] = max(limits[n], pulses(cache_bits50[offset]));
+   limits[n] = (uint8_t)max(limits[n], pulses(cache_bits50[offset]));
    for(int q = 1; q <= cache_bits50[offset]; q++) {
     int k = pulses(q);
     if(2 * k >= n) break;
     cache_map[offset + q] = (uint8_t)++used;
     for(int i = 0; i < 3; i++) {
-     float g = (float)n / (n + (15 - 5 * i) * k), t = .7853981633974483096f * g * g;
+     float g = (float)n / (float)(n + (15 - 5 * i) * k), t = .7853981633974483096f * g * g;
      rot[i][used] = (struct rot){cosf(t), sinf(t)};
     }
    }
@@ -99,7 +99,7 @@ static int pulse_index(const uint8_t *cache, int b, int room) {
   bool lower = v < m;
   x = lower ? v / 3 : h + 1 + v - m;
   int low = lower ? 3 * x : v;
-  advance(r, low, low + (lower ? 3 : 1), total);
+  advance(r, (uint32_t)low, (uint32_t)(low + (lower ? 3 : 1)), (uint32_t)total);
  } else if(stereo || blocks > 1) x = (int)read_integer(r, (unsigned)levels + 1);
  else {
   int h = levels / 2 + 1, total = h * h, v = (int)slot(r, (unsigned)total);
@@ -109,7 +109,7 @@ static int pulse_index(const uint8_t *cache, int b, int room) {
   int low = a * (a + 1) / 2;
   x = upper ? levels - a : a;
   if(upper) low = total - low - a - 1;
-  advance(r, low, low + a + 1, total);
+  advance(r, (uint32_t)low, (uint32_t)(low + a + 1), (uint32_t)total);
  }
  int used = tellq(r) - t;
  *b -= used;
@@ -179,14 +179,14 @@ static unsigned shape(float *x, int n, int k, uint32_t v) {
  const uint16_t *rows = u_offset + n;
  for(; n > 2 && k > 2; n--, x++, rows--) {
   const uint32_t *row = u_data + *rows;
-  uint32_t edge = row[k + 1], zero = row[k];
-  if(v >= zero && v < edge) {
+  uint32_t top = row[k + 1], zero = row[k];
+  if(v >= zero && v < top) {
    *x = 0;
    v -= zero;
    continue;
   }
-  int neg = v >= edge;
-  if(neg) v -= edge;
+  int neg = v >= top;
+  if(neg) v -= top;
   if(v >= row[k - 1]) {
    v -= row[--k];
    *x = neg ? -1.f : 1.f;
@@ -258,8 +258,8 @@ static unsigned part(struct spec *s, float *x, const float *fold, int n, int b, 
   blocks = (blocks + 1) / 2;
   if(!a) fill &= (1u << blocks) - 1;
   else if(a == 16384) fill &= ((1u << blocks) - 1) << blocks;
-  float g0 = g * (a == 0 ? 32767 : a == 16384 ? 0 : cosq(a)) / 32768.f;
-  float g1 = g * (a == 16384 ? 32767 : a == 0 ? 0 : cosq(16384 - a)) / 32768.f;
+  float g0 = g * (float)(a == 0 ? 32767 : a == 16384 ? 0 : cosq(a)) / 32768.f;
+  float g1 = g * (float)(a == 16384 ? 32767 : a == 0 ? 0 : cosq(16384 - a)) / 32768.f;
   const float *f1 = fold ? fold + half : nullptr;
   unsigned c0, c1;
   if(m >= side) {
@@ -335,7 +335,7 @@ static void layout(float *x, const float *src, int n, int count, int had, int de
    else dst[j * count + i] = src[p * n + j];
   }
  }
- if(dst == a) memcpy(x, a, (size_t)n * count * sizeof *x);
+ if(dst == a) memcpy(x, a, (size_t)n * (size_t)count * sizeof *x);
 }
 static unsigned band(struct spec *s, float *x, const float *fold, float *stored, int n, int b, int blocks, float g, unsigned fill) {
  static const uint8_t zip[] = {0, 1, 1, 1, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3};
@@ -355,7 +355,7 @@ static unsigned band(struct spec *s, float *x, const float *fold, float *stored,
  }
  for(int j = 0; j < recombine; j++) {
   if(fold) haar(low, n >> j, 1 << j);
-  fill = zip[fill & 15] | zip[fill >> 4] << 2;
+  fill = (unsigned)(zip[fill & 15] | zip[fill >> 4] << 2);
  }
  blocks >>= recombine;
  w <<= recombine;
@@ -397,14 +397,15 @@ static unsigned stereo(struct spec *s, float *x, float *y, const float *fold, fl
  }
  int inv = 0, d, a = angle(s, n, &b, s->lm, blocks, 1, intensity, &d, &inv);
  int m = max(0, min(b, (b - d) / 2)), side = b - m, prev = s->room;
- float g0 = (a == 0 ? 32767 : a == 16384 ? 0 : cosq(a)) / 32768.f;
- float g1 = (a == 16384 ? 32767 : a == 0 ? 0 : cosq(16384 - a)) / 32768.f;
+ float g0 = (float)(a == 0 ? 32767 : a == 16384 ? 0 : cosq(a)) / 32768.f;
+ float g1 = (float)(a == 16384 ? 32767 : a == 0 ? 0 : cosq(16384 - a)) / 32768.f;
  if(n == 2) {
-  int side = a != 0 && a != 16384 ? 8 : 0, sign = 1;
-  s->room -= side;
-  if(side && read_raw(s->r, 1)) sign = -1;
+  const int skip = a != 0 && a != 16384 ? 8 : 0;
+  float sign = 1;
+  s->room -= skip;
+  if(skip && read_raw(s->r, 1)) sign = -1;
   float *x2 = a > 8192 ? y : x, *y2 = a > 8192 ? x : y;
-  unsigned mask = band(s, x2, fold, stored, n, b - side, blocks, 1.f, fill);
+  unsigned mask = band(s, x2, fold, stored, n, b - skip, blocks, 1.f, fill);
   y2[0] = -sign * x2[1];
   y2[1] = sign * x2[0];
   for(int k = 0; k < 2; k++) {
@@ -452,7 +453,7 @@ static void read_spectrum(struct prefix *p, const struct long_plan *pl, float x[
  struct coder *r = &p->r;
  int budget = r->size * 8, bands = p->bands, ch = p->channels, lm = p->lm, unit = 1 << lm;
  static const int pred[4] = {29440, 26112, 21248, 16384}, rate[4] = {30147, 22282, 12124, 6554};
- float coef = (p->intra ? 0 : pred[lm]) / 32768.f, beta = (p->intra ? 4915 : rate[lm]) / 32768.f;
+ float coef = (float)(p->intra ? 0 : pred[lm]) / 32768.f, beta = (float)(p->intra ? 4915 : rate[lm]) / 32768.f;
  if(ch == 1)
   for(int j = 0; j < bands; j++) e[0][j] = fmaxf(e[0][j], e[1][j]);
  for(int c = 0; c < ch; c++) {
@@ -465,7 +466,7 @@ static void read_spectrum(struct prefix *p, const struct long_plan *pl, float x[
  }
  for(int j = 0; j < bands; j++)
   if(v->fine[j] && tell(r) + ch * v->fine[j] <= budget)
-   for(int c = 0; c < ch; c++) e[c][j] += ((float)read_raw(r, v->fine[j]) + .5f) / (1 << v->fine[j]) - .5f;
+   for(int c = 0; c < ch; c++) e[c][j] += ((float)read_raw(r, v->fine[j]) + .5f) / (float)(1 << v->fine[j]) - .5f;
  int dual = pl->dual, bal = v->balance, blocks = p->trans ? unit : 1, update = 1, low = 0;
  float norm[2][800] = {};
  unsigned cm[2][m] = {};
@@ -507,13 +508,13 @@ static void read_spectrum(struct prefix *p, const struct long_plan *pl, float x[
  for(int i = 0; i < 2; i++)
   for(int j = 0; j < bands && left >= ch; j++)
    if(v->prio[j] == i && v->fine[j] < 8) {
-    for(int c = 0; c < ch; c++) e[c][j] += ((float)read_raw(r, 1) - .5f) / (1 << (v->fine[j] + 1));
+    for(int c = 0; c < ch; c++) e[c][j] += ((float)read_raw(r, 1) - .5f) / (float)(1 << (v->fine[j] + 1));
     left -= ch;
    }
  if(anti) {
   for(int j = 0; j < bands; j++) {
    int w = c_width(j), n = unit * w, depth = (1 + v->shape[j]) / w / unit;
-   float threshold = .5f * exp2f(-.125f * depth);
+   float threshold = .5f * exp2f(-.125f * (float)depth);
    for(int c = 0; c < ch; c++) {
     unsigned mask = cm[c][j];
     if(mask == (1u << unit) - 1) continue;

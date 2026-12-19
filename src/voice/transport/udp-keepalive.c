@@ -4,7 +4,7 @@
 #include <string.h>
 void keepalive_start(keepalive_schedule *schedule, int64_t now_ns) {
  schedule->active = true;
- schedule->next_due_ns = time_add_sat(now_ns, INT64_C(5'000'000'000));
+ schedule->next_due_ns = now_ns + INT64_C(5'000'000'000);
 }
 void keepalive_reset(keepalive_schedule *schedule) {
  schedule->active = false;
@@ -23,7 +23,7 @@ bool next_keepalive(keepalive_schedule *schedule, int64_t now_ns, uint8_t packet
  packet[1] = (uint8_t)(counter >> 8);
  packet[2] = (uint8_t)(counter >> 16);
  packet[3] = (uint8_t)(counter >> 24);
- schedule->next_due_ns = time_add_sat(now_ns, INT64_C(5'000'000'000));
+ schedule->next_due_ns = now_ns + INT64_C(5'000'000'000);
  return true;
 }
 int64_t voice_idle_ns(int64_t now_ns, int64_t normal_by_ns, bool has_keepalive_left, int64_t keepalive_left_ns) {

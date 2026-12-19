@@ -27,7 +27,7 @@ void no_mdct(const float *in, float *coeff, int active) {
   x[n - overlap_half + j] = in[j] * win[j] - in[mirror] * win[mirror];
  }
  dct_run(x, coeff, n);
- float scale = 2.f / n;
+ float scale = 2.f / (float)n;
  for(int j = 0; j < active; j++) coeff[j] = (coeff[j] * scale) * 32768.f;
 }
 void no_imdct_overlap(const float *x, float *pcm, float *tail, int n) {

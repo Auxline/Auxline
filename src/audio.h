@@ -25,12 +25,7 @@ static constexpr uint32_t mixed_samples = framesamples * pcm_channels;
 static constexpr uint32_t frame_ms = 20;
 static constexpr uint32_t eq_bands = 15;
 static constexpr uint32_t meterring = 9600;
-static inline bool valid_gain(float gain) { return gain >= -0.25f && gain <= 1.0f; }
 static inline bool valid_modulation(float frequency, float depth) {
  return isfinite(frequency) && frequency >= 0.0f && depth >= 0.0f && depth <= 1.0f && (depth == 0.0f || frequency > 0.0f);
-}
-static inline bool valid_distortion(const media_distortion *d) {
- return fabsf(d->sin_offset) <= 1000.0f && fabsf(d->sin_scale) <= 1000.0f && fabsf(d->cos_offset) <= 1000.0f && fabsf(d->cos_scale) <= 1000.0f && fabsf(d->tan_offset) <= 1000.0f &&
-        fabsf(d->tan_scale) <= 1000.0f && fabsf(d->offset) <= 1000.0f && fabsf(d->scale) <= 1000.0f;
 }
 enum { opus_min_bps = 32000, opus_max_bps = 256'000, opus_byte_rate = 400, opus_enc_max = (opus_max_bps + opus_byte_rate / 2) / opus_byte_rate };

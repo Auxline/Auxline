@@ -1,37 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "grow.h"
-#include "../internal/cancel.h"
 #include "../internal/error.h"
 #include "opus-direct.h"
 #include "../codec/speaker-layout.h"
 #include "pcm.h"
-#include <math.h>
-#include <stdckdint.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+static_assert(framesamples - 1u + 5760u <= 8192);
 static_assert(8192 <= SIZE_MAX / pcm_channels / sizeof(float));
-static_assert(framesamples <= SIZE_MAX / pcm_channels / sizeof(float));
-media_result pipe_media_error(media_error_view *error, mediastatus status, const char *context) {
- switch(status) {
- case invalid_argument: return result_bad_arg;
- case media_oom: return result_oom;
- case no_source: return error_set(error, op_failed, error_no_source, context);
- case invalid_media: return error_set(error, op_failed, bad_media_err, context);
- case decode_failure: return error_set(error, op_failed, error_decode, context);
- case media_ioerr: return error_set(error, op_failed, error_network, context);
- case media_timeout: return error_set(error, result_timeout, error_timeout, context);
- case media_cancelled: return error_set(error, result_cancelled, error_cancelled, context);
- case media_busy: return error_set(error, op_failed, error_congested, context);
- case invalid_state:
- default: return error_set(error, internal_error, error_internal, context);
- }
-}
-media_result pipeline_io_error(media_error_view *error, iorc status, const char *context) { return pipe_media_error(error, io_media_status(status), context); }
+static_assert(5760u <= SIZE_MAX / 8 / sizeof(float));
+media_result pipeline_io_error(media_error_view *error, iorc status, const char *context) { return demux_error(error, io_media_status(status), context, false); }
 static void release_pcm(media_pipeline *pipeline) {
- opus_decoder_clear(&pipeline->decoder);
- opus_writer_stop(&pipeline->encoder);
+ opus_decoder_destroy(pipeline->decoder);
+ pipeline->decoder = nullptr;
+ free(pipeline->encoder);
+ pipeline->encoder = nullptr;
  free(pipeline->enc_buffers);
  pipeline->enc_buffers = nullptr;
  free(pipeline->decoded);
@@ -58,12 +42,7 @@ void pipeline_clear(media_pipeline *pipeline) {
  pipeline->out_pos = 0;
  pipeline->src_start_sample = 0;
  pipeline->src_end_sample = 0;
- pipeline->has_src_start = false;
- pipeline->has_source_end = false;
- pipeline->own_end_sample = 0;
- pipeline->has_play_end = false;
- pipeline->decode_pos_valid = false;
- pipeline->dec_pos = 0;
+ pipeline->dec_pos = INT64_MIN;
  pipeline->first_output = false;
  pipeline->eof = false;
  pipeline->end_reached = false;
@@ -84,15 +63,13 @@ static void ring_peek(const media_pipeline *pipeline, float *out, size_t frames)
  memcpy(out, pipeline->pending + read * pcm_channels, first * pcm_channels * sizeof(*out));
  if(frames > first) memcpy(out + first * pcm_channels, pipeline->pending, (frames - first) * pcm_channels * sizeof(*out));
 }
-static media_result pending_append(media_pipeline *pipeline, const float *samples, size_t frames) {
- size_t required;
- if(ckd_add(&required, pipeline->pending_frames, frames) || required > 8192) return result_bad_arg;
- if(!frames) return result_ok;
+static bool pending_append(media_pipeline *pipeline, const float *samples, size_t frames) {
+ const size_t required = pipeline->pending_frames + frames;
  if(required > pipeline->pending_cap) {
   const size_t capacity = grow_count(pipeline->pending_cap, required, 1024, 8192);
   const size_t alloc_bytes = capacity * pcm_channels * sizeof(float);
   float *pending = malloc(alloc_bytes);
-  if(!pending) return result_oom;
+  if(!pending) return false;
   ring_peek(pipeline, pending, pipeline->pending_frames);
   free(pipeline->pending);
   pipeline->pending = pending;
@@ -105,112 +82,73 @@ static media_result pending_append(media_pipeline *pipeline, const float *sample
  const size_t first_frames = frames < contiguous ? frames : contiguous;
  const size_t first_bytes = first_frames * pcm_channels * sizeof(*pipeline->pending);
  memcpy(pipeline->pending + destination * pcm_channels, samples, first_bytes);
- const size_t frames_left = frames - first_frames;
- if(frames_left) {
-  const size_t left_bytes = frames_left * pcm_channels * sizeof(*pipeline->pending);
-  memcpy(pipeline->pending, samples + first_frames * pcm_channels, left_bytes);
- }
+ if(frames > first_frames) memcpy(pipeline->pending, samples + first_frames * pcm_channels, (frames - first_frames) * pcm_channels * sizeof(*pipeline->pending));
  pipeline->pending_frames = required;
- return result_ok;
+ return true;
+}
+static void pad_frame(encode_buffers *buffers, size_t frames) {
+ if(frames < framesamples) memset(buffers->input + frames * pcm_channels, 0, (framesamples - frames) * pcm_channels * sizeof(*buffers->input));
 }
 static size_t copy_frame(media_pipeline *pipeline) {
  const size_t count = pipeline->pending_frames < framesamples ? pipeline->pending_frames : framesamples;
  ring_peek(pipeline, pipeline->enc_buffers->input, count);
- const size_t samples_left = (framesamples - count) * pcm_channels;
- if(samples_left) memset(pipeline->enc_buffers->input + count * pcm_channels, 0, samples_left * sizeof(*pipeline->enc_buffers->input));
+ pad_frame(pipeline->enc_buffers, count);
  return count;
+}
+static int encode_frame(media_pipeline *pipeline, const float *pcm) {
+ if(!finite_pcm(pcm, mixed_samples)) return 0;
+ return opus_encode_float(pipeline->encoder, pcm, pipeline->enc_buffers->encoded);
 }
 bool warm_encoder(media_pipeline *pipeline) {
  const size_t copied_frames = copy_frame(pipeline);
- size_t written = 0;
- int opus_error = opus_ok;
- if(opus_writer_encode(pipeline->encoder, pipeline->enc_buffers->input, pipeline->enc_buffers->encoded, &written, &opus_error) != opus_writer_ok) return false;
+ if(encode_frame(pipeline, pipeline->enc_buffers->input) <= 0) return false;
  pending_consume(pipeline, copied_frames);
  return true;
 }
-media_result pipe_decoder_error(media_error_view *error, opus_decoder_status status, int opus_error) {
- if(status == opus_decode_nomem) return result_oom;
- if(status == opus_bad_mapping) return error_set(error, op_failed, error_no_source, "unsupported opus channel mapping");
- if(status == opus_dec_badarg) return result_bad_arg;
- return error_set(error, op_failed, error_decode, opus_error == opus_ok ? "opus decode failed" : opus_strerror(opus_error));
-}
-media_result pipe_writer_error(media_error_view *error, opus_writer_status status, int opus_error) {
- if(status == opus_bad_bitrate) return result_bad_arg;
- return error_set(error, op_failed, error_encode, opus_error == opus_ok ? "opus encode failed" : opus_strerror(opus_error));
-}
 static bool reserve_decoded(media_pipeline *pipeline, size_t required) {
- size_t alloc_size = 0;
  if(required <= pipeline->decoded_cap) return true;
- if(ckd_mul(&alloc_size, required, sizeof(*pipeline->decoded))) return false;
- float *decoded = realloc(pipeline->decoded, alloc_size);
+ float *decoded = realloc(pipeline->decoded, required * sizeof(*decoded));
  if(!decoded) return false;
  pipeline->decoded = decoded;
  pipeline->decoded_cap = required;
  return true;
 }
+static void mark_ended(media_pipeline *pipeline) {
+ pipeline->eof = true;
+ pipeline->end_reached = true;
+}
 static media_result advance_packet_pos(media_pipeline *pipeline, int64_t *sample, size_t frames, media_error_view *error) {
  int64_t start = *sample;
- if(start < -(int64_t)65536 || start > pipe_max_ms * (pcm_rate / 1000U) || frames > (size_t)INT64_MAX || start > INT64_MAX - (int64_t)frames)
-  return error_set(error, op_failed, bad_media_err, "invalid media packet timestamp");
- if(pipeline->decode_pos_valid) {
+ if(start < -(int64_t)65536 || start > pipe_max_ms * (pcm_rate / 1000U)) return error_set(error, op_failed, bad_media_err, "invalid media packet timestamp");
+ if(pipeline->dec_pos != INT64_MIN) {
   const int64_t difference = start - pipeline->dec_pos;
   if(difference < -(int64_t)gap_tolerance || difference > (int64_t)gap_tolerance) return error_set(error, op_failed, error_no_source, "media packet timeline is discontinuous");
   start = pipeline->dec_pos;
  }
  pipeline->dec_pos = start + (int64_t)frames;
- pipeline->decode_pos_valid = true;
  *sample = start;
  return result_ok;
 }
 static media_result decode_packet(media_pipeline *pipeline, const packet_view *packet, media_error_view *error) {
- size_t frames = 0;
- const float *samples = nullptr;
- if(packet->format == codec_opus) {
-  const size_t channels = pipeline->info->channels > 2 ? pipeline->info->channels : 2;
-  const int frame_capacity = (int)packet->opus_samples;
-  const size_t samples_needed = (size_t)frame_capacity * channels;
-  const size_t capacity = samples_needed < mixed_samples ? mixed_samples : samples_needed;
-  if(!reserve_decoded(pipeline, capacity)) return result_oom;
+ const uint32_t channels = pipeline->info->channels;
+ const size_t frames = packet->frames;
+ const float *samples;
+ if(pipeline->info->codec == codec_opus) {
+  const size_t values = frames * (channels > pcm_channels ? channels : pcm_channels);
+  if(!reserve_decoded(pipeline, values < mixed_samples ? mixed_samples : values)) return result_oom;
+  const int decoded = opus_decode_float(pipeline->decoder, packet->data, (int)packet->opus_bytes, pipeline->decoded, (int)frames);
+  if(decoded < 0) return error_set(error, op_failed, error_decode, opus_strerror(decoded));
+  if(channels > pcm_channels) compact_stereo(pipeline->decoded, frames, channels);
   samples = pipeline->decoded;
-  int decoded_frames = 0;
-  int opus_error = opus_ok;
-  const opus_decoder_status status =
-  opus_dec_float(&pipeline->decoder, packet->data, packet->size_bytes, pipeline->decoded, pipeline->decoded_cap, frame_capacity, &decoded_frames, &opus_error);
-  if(status != opus_decoder_ok) return pipe_decoder_error(error, status, opus_error);
-  if(decoded_frames <= 0) return error_set(error, op_failed, bad_media_err, "invalid decoded opus frame count");
-  frames = (size_t)decoded_frames;
-  if(pipeline->info->mapping_family == 1) {
-   if(!compact_stereo(pipeline->decoded, pipeline->decoded_cap, frames, pipeline->info->channels)) return error_set(error, op_failed, error_decode, "opus channel downmix failed");
-  } else if(pipeline->info->channels == 1) {
-   for(size_t frame = frames; frame != 0; --frame) {
-    const float value = pipeline->decoded[frame - 1u];
-    pipeline->decoded[(frame - 1u) * 2u] = value;
-    pipeline->decoded[(frame - 1u) * 2u + 1u] = value;
-   }
-  }
- } else if(packet->format == codec_pcm_f32) {
-  if(!packet->data || !pipeline->info->channels || pipeline->info->channels > 2) return error_set(error, op_failed, bad_media_err, "invalid pcm packet layout");
-  const size_t stride = (size_t)pipeline->info->channels * sizeof(float);
-  if(!packet->size_bytes || packet->size_bytes % stride != 0) return error_set(error, op_failed, bad_media_err, "misaligned pcm packet size");
-  frames = packet->size_bytes / stride;
-  if(!frames || frames > 5760) return error_set(error, op_failed, bad_media_err, "pcm packet exceeds frame capacity");
-  if(pipeline->info->channels == 2) {
-   samples = (const float *)packet->data;
-   if(!finite_pcm(samples, frames * 2U)) return error_set(error, op_failed, bad_media_err, "pcm packet contains non-finite samples");
-  } else {
-   if(!reserve_decoded(pipeline, frames * 2U)) return result_oom;
-   samples = pipeline->decoded;
-   const float *source = packet->data;
-   if(!finite_pcm(source, frames)) return error_set(error, op_failed, bad_media_err, "pcm packet contains non-finite samples");
-   for(size_t frame = 0; frame < frames; ++frame) {
-    pipeline->decoded[frame * 2u] = source[frame];
-    pipeline->decoded[frame * 2u + 1u] = source[frame];
-   }
-  }
  } else {
-  return error_set(error, op_failed, error_no_source, "unsupported decoded media packet format");
+  samples = packet->data;
+  if(channels == 1 && !reserve_decoded(pipeline, frames * pcm_channels)) return result_oom;
+  if(!finite_pcm(samples, frames * channels)) return error_set(error, op_failed, bad_media_err, "pcm packet contains non-finite samples");
  }
- if(packet->trim_start > frames || packet->trim_end > frames - packet->trim_start) return error_set(error, op_failed, bad_media_err, "invalid packet trim metadata");
+ if(channels == 1) {
+  expand_mono(pipeline->decoded, samples, frames);
+  samples = pipeline->decoded;
+ }
  int64_t start = packet->timestamp_samples;
  const media_result timeline = advance_packet_pos(pipeline, &start, frames, error);
  if(timeline != result_ok) return timeline;
@@ -223,28 +161,22 @@ static media_result decode_packet(media_pipeline *pipeline, const packet_view *p
  }
  size_t end = frames - packet->trim_end;
  bool reached_end = false;
- if(pipeline->has_source_end) {
+ if(pipeline->src_end_sample) {
   const int64_t source_end = (int64_t)pipeline->src_end_sample;
   const int64_t packet_start = start + (int64_t)begin;
   const int64_t packet_end = start + (int64_t)end;
-  if(start >= source_end || packet_start >= source_end) {
+  if(packet_start >= source_end) {
    if(pipeline->first_output) return error_set(error, op_failed, bad_media_err, "requested source interval has no audio");
-   pipeline->eof = true;
-   pipeline->end_reached = true;
+   mark_ended(pipeline);
    return result_ok;
   }
   if(packet_end >= source_end) {
-   const int64_t allowed = source_end - start;
-   if(allowed < 0) end = begin;
-   else if((uint64_t)allowed < end) end = (size_t)allowed;
+   end = (size_t)(source_end - start);
    reached_end = true;
   }
  }
  if(begin >= end) {
-  if(reached_end) {
-   pipeline->eof = true;
-   pipeline->end_reached = true;
-  }
+  if(reached_end) mark_ended(pipeline);
   return result_ok;
  }
  if(pipeline->first_output) {
@@ -252,21 +184,15 @@ static media_result decode_packet(media_pipeline *pipeline, const packet_view *p
   if(first_sample > target + (int64_t)gap_tolerance) return error_set(error, op_failed, bad_media_err, "demuxer seek landed after requested position");
   pipeline->first_output = false;
  }
- const media_result appended = pending_append(pipeline, samples + begin * 2u, end - begin);
- if(appended == result_oom) return appended;
- if(appended != result_ok) return error_set(error, op_failed, bad_media_err, "decoded media exceeded pending pcm capacity");
- if(reached_end) {
-  pipeline->eof = true;
-  pipeline->end_reached = true;
- }
+ if(!pending_append(pipeline, samples + begin * pcm_channels, end - begin)) return result_oom;
+ if(reached_end) mark_ended(pipeline);
  return result_ok;
 }
 static media_result pipeline_fill(media_pipeline *pipeline, int64_t decode_from, media_error_view *error) {
  size_t budget = 100'000;
  while(pipeline->pending_frames < framesamples && !pipeline->eof) {
-  if(pipeline->has_source_end && pipeline->out_pos + pipeline->pending_frames >= pipeline->src_end_sample) {
-   pipeline->eof = true;
-   pipeline->end_reached = true;
+  if(pipeline->src_end_sample && pipeline->out_pos + pipeline->pending_frames >= pipeline->src_end_sample) {
+   mark_ended(pipeline);
    break;
   }
   if(cancel_requested(pipeline)) return cancel_error(error);
@@ -278,11 +204,11 @@ static media_result pipeline_fill(media_pipeline *pipeline, int64_t decode_from,
    pipeline->eof = true;
    break;
   }
-  if(status != media_ok) return pipe_media_error(error, status, "media demuxing failed");
+  if(status != media_ok) return demux_error(error, status, status == media_ioerr || status == media_timeout ? "media read failed" : "media demuxing failed", false);
   int64_t start = packet.timestamp_samples;
-  const int64_t next = pipeline->decode_pos_valid ? pipeline->dec_pos : start;
-  if(decode_from && next >= 0 && next <= decode_from - framesamples && packet.format == codec_opus && packet.size_bytes >= 2 && packet.size_bytes <= 1276 &&
-     (((const uint8_t *)packet.data)[0] & 0x87u) == 0x84 && packet.opus_samples == framesamples && !packet.trim_start && !packet.trim_end) {
+  const int64_t next = pipeline->dec_pos != INT64_MIN ? pipeline->dec_pos : start;
+  if(decode_from && next >= 0 && next <= decode_from - framesamples && packet.opus_bytes >= 2 && packet.opus_bytes <= 1276 && (((const uint8_t *)packet.data)[0] & 0x87u) == 0x84 &&
+     packet.frames == framesamples && !packet.trim_start && !packet.trim_end) {
    const media_result timeline = advance_packet_pos(pipeline, &start, framesamples, error);
    if(timeline != result_ok) return timeline;
    continue;
@@ -291,15 +217,12 @@ static media_result pipeline_fill(media_pipeline *pipeline, int64_t decode_from,
   const media_result decoded = decode_packet(pipeline, &packet, error);
   if(decoded != result_ok) return decoded;
  }
- if(pipeline->eof && !pipeline->pending_frames && !pipeline->end_reached && pipeline->duration_ms > 2000 &&
-    pipeline->out_pos / UINT64_C(48) < (uint64_t)(pipeline->duration_ms - 2000))
-  return error_set(error, op_failed, error_network, "media input ended before the declared duration");
- return result_ok;
+ return pipeline->eof && !pipeline->pending_frames && !pipeline->end_reached ? premature_end(pipeline, error) : result_ok;
 }
 media_result pipeline_reposition(media_pipeline *pipeline, uint64_t sample, bool initial, bool allow_pass, uint64_t decode_lead, media_error_view *error) {
  if(pipeline->seekable) {
   const mediastatus seek_status = media_demuxer_seek(pipeline->demuxer, sample);
-  if(seek_status != media_ok) return pipe_media_error(error, seek_status, "media seek failed");
+  if(seek_status != media_ok) return demux_error(error, seek_status, "media seek failed", false);
  } else if(!initial || sample) {
   return error_set(error, op_failed, error_no_source, "media input is not seekable");
  }
@@ -317,8 +240,7 @@ media_result pipeline_reposition(media_pipeline *pipeline, uint64_t sample, bool
  pipeline->target_sample = sample + decode_lead;
  pipeline->out_pos = pipeline->target_sample;
  pipeline->pcm_src_offset = 0;
- pipeline->decode_pos_valid = false;
- pipeline->dec_pos = 0;
+ pipeline->dec_pos = INT64_MIN;
  pipeline->first_output = true;
  pipeline->eof = false;
  pipeline->end_reached = false;
@@ -333,12 +255,7 @@ static size_t ts_handoff(media_pipeline *pipeline, size_t produced) {
  const size_t wanted = framesamples - produced;
  const size_t count = pipeline->pending_frames < wanted ? pipeline->pending_frames : wanted;
  float *destination = pipeline->enc_buffers->input + produced * pcm_channels;
- for(size_t frame = 0; frame < count; ++frame) {
-  size_t index = pipeline->pending_read + frame;
-  if(index >= pipeline->pending_cap) index -= pipeline->pending_cap;
-  destination[frame * 2U] = pipeline->pending[index * 2U];
-  destination[frame * 2U + 1U] = pipeline->pending[index * 2U + 1U];
- }
+ ring_peek(pipeline, destination, count);
  pending_consume(pipeline, count);
  pipeline->out_pos += count;
  if(count) {
@@ -391,7 +308,7 @@ static media_result ts_frame(media_pipeline *pipeline, bool *ended, media_error_
   pipeline->out_pos += used;
  }
  *ended = produced == 0;
- for(size_t index = produced * 2U; index < mixed_samples; ++index) pipeline->enc_buffers->input[index] = 0.0f;
+ pad_frame(pipeline->enc_buffers, produced);
  return result_ok;
 }
 static void apply_effects(audio_fx *effects, float *pcm) {
@@ -404,10 +321,7 @@ static void apply_effects(audio_fx *effects, float *pcm) {
  apply_equalizer(pcm, &effects->equalizer);
  apply_reverb(pcm, &effects->reverb);
  const float volume_gain = (float)effects->volume_percent / 100.0f;
- for(size_t index = 0; index < mixed_samples; ++index) {
-  const float scaled = pcm[index] * volume_gain;
-  pcm[index] = scaled < -1.0f ? -1.0f : (scaled > 1.0f ? 1.0f : scaled);
- }
+ for(size_t index = 0; index < mixed_samples; ++index) pcm[index] = pcm_clamp_unit(pcm[index] * volume_gain);
 }
 void pipeline_seek_ramp(media_pipeline *pipeline, uint32_t duration_ms, bool fade_in) {
  const int samples = (int)(duration_ms * (pcm_rate / 1000U));
@@ -454,13 +368,8 @@ media_result pipeline_next_frame(media_pipeline *pipeline, media_frame_view *fra
  clear_error(error);
  *frame = (typeof(*frame)){};
  if(!pipeline->demuxer) return error_set(error, op_failed, error_shutdown, "pipeline is not loaded");
- const iorc begin_status = pipe_begin_op(pipeline);
- if(begin_status != io_ok) {
-  const media_result status = pipeline_io_error(error, begin_status, "media input operation could not start");
-  if(begin_status != io_busy) pipeline_clear(pipeline);
-  return status;
- }
- media_result status = result_ok;
+ media_result status = begin_input(pipeline, error, true, false);
+ if(status != result_ok) return status;
  if(!pipeline->passthrough && !pipeline->pass_blocked && !pipeline->eof && can_pass(pipeline) && pass_dry(pipeline)) {
   const uint64_t position = pipeline->out_pos;
   const int64_t audible = (int64_t)position + pipeline->pcm_src_offset - 120;
@@ -536,11 +445,9 @@ media_result pipeline_next_frame(media_pipeline *pipeline, media_frame_view *fra
  pipeline->effects_primed = true;
  if(pipeline->seek_ramp) apply_ramp(&pipeline->seek_ramp, pipeline->seek_samples, processed_pcm);
  if(pipeline->pause_ramp) apply_ramp(&pipeline->pause_ramp, pipeline->pause_samples, processed_pcm);
- size_t written = 0;
- int opus_error = opus_ok;
- const opus_writer_status writer_status = opus_writer_encode(pipeline->encoder, processed_pcm, pipeline->enc_buffers->encoded, &written, &opus_error);
- if(writer_status != opus_writer_ok) {
-  status = pipe_writer_error(error, writer_status, opus_error);
+ const int written = encode_frame(pipeline, processed_pcm);
+ if(written <= 0) {
+  status = error_set(error, op_failed, error_encode, written ? opus_strerror(written) : "opus encode failed");
   goto failed;
  }
  meter_push(&pipeline->visualization, processed_pcm);
@@ -550,7 +457,7 @@ media_result pipeline_next_frame(media_pipeline *pipeline, media_frame_view *fra
  }
  pending_consume(pipeline, copied_frames);
  frame->data = pipeline->enc_buffers->encoded;
- frame->size = written;
+ frame->size = (size_t)written;
  frame->sample_pos = frame_position;
  if(!ts_active) pipeline->out_pos += framesamples;
 done:

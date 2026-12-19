@@ -24,7 +24,7 @@
 
 ### setup
 
-grab [`compose.yaml`](compose.yaml) and [`auxline.conf`](auxline.conf), edit the conf and run:
+grab [`compose.yaml`](compose.yaml) and run:
 
 ```sh
 docker compose up -d
@@ -64,7 +64,7 @@ versions: auxline 1.0.0, lavalink 4.3.0, nodelink 3.10.0, rezaletlink 1.7.1
 | cpu with 100 players | 1.47% | 18.64% | 11.61% | 4.08% |
 | ram with 25 players (eq + timescale) | 10.4 MiB | 649.2 MiB | 254.0 MiB | 36.6 MiB |
 | cpu with 25 players (eq + timescale) | 9.11% | 45.19% | 59.31% | 35.23% |
-| docker image | 5.0 MB | 562.2 MB | 316.4 MB | - |
+| docker image | 4.8 MB | 562.2 MB | 316.4 MB | - |
 
 that's a ryzen 9 5900x on linux 7.3. rezaletlink ran without docker because pulling its docker image failed
 
@@ -72,13 +72,13 @@ and on an old laptop (i5-4210u, 2 cores):
 
 | metric | auxline | lavalink | nodelink | rezaletlink |
 |:--|:-:|:-:|:-:|:-:|
-| ram idle | 2.3 MiB | 272.9 MiB | 196.1 MiB | 9.2 MiB |
-| ram with 1 player | 3.4 MiB | 348.9 MiB | 204.7 MiB | 14.5 MiB |
+| ram idle | 2.2 MiB | 272.9 MiB | 196.1 MiB | 9.2 MiB |
+| ram with 1 player | 3.3 MiB | 348.9 MiB | 204.7 MiB | 14.5 MiB |
 | cpu with 1 player | 0.21% | 5.43% | 3.44% | 1.50% |
-| ram with 100 players | 17.9 MiB | 411.5 MiB | 344.5 MiB | 51.5 MiB |
-| cpu with 100 players | 7.79% | 38.70% | 31.02% | 11.48% |
-| ram with 25 players (eq + timescale) | 10.4 MiB | 357.3 MiB | 257.9 MiB | 34.2 MiB |
-| cpu with 25 players (eq + timescale) | 29.13% | 131.70% | 113.05% | 91.07% |
+| ram with 100 players | 17.7 MiB | 411.5 MiB | 344.5 MiB | 51.5 MiB |
+| cpu with 100 players | 7.38% | 38.70% | 31.02% | 11.48% |
+| ram with 25 players (eq + timescale) | 10.3 MiB | 357.3 MiB | 257.9 MiB | 34.2 MiB |
+| cpu with 25 players (eq + timescale) | 27.00% | 131.70% | 113.05% | 91.07% |
 
 somehow, nodelink only sent 74% of the expected audio with eq + timescale, lol
 
@@ -96,7 +96,7 @@ using `/v1` or the extra player fields? see [`docs/api.md`](docs/api.md)
 
 ### clients
 
-auxline speaks the current lavalink v4 api and nothing older. deprecated fields like `encodedTrack` get rejected on purpose, so clients that still send them won't work. here's where the ones i know of stand:
+auxline speaks the current lavalink v4 api and nothing older. deprecated fields like `encodedTrack` are ignored, so clients that still send them won't work. here's where the ones i know of stand:
 
 | language | works | doesn't work |
 |:--|:--|:--|
@@ -105,11 +105,11 @@ auxline speaks the current lavalink v4 api and nothing older. deprecated fields 
 | python | [Lavalink.py](https://github.com/Devoxin/Lavalink.py) · [lavaplay.py](https://github.com/HazemMeqdad/lavaplay.py) · [Ongaku](https://github.com/hikari-ongaku/hikari-ongaku) | [Wavelink](https://github.com/PythonistaGuild/Wavelink) · [Pomice](https://github.com/cloudwithax/pomice) · [Mafic](https://github.com/ooliver1/mafic) · [lava-lyra](https://github.com/ParrotXray/lava-lyra) |
 | go | [DisGoLink](https://github.com/disgoorg/disgolink) | - |
 | java/kotlin | [Lavalink-Client](https://github.com/lavalink-devs/lavalink-client) | - |
-| c# | - | [Nyra](https://github.com/Akinori107/Nyra) · [Lavalink4NET](https://github.com/angelobreuer/Lavalink4NET) · [DisCatSharp](https://github.com/Aiko-IT-Systems/DisCatSharp) |
+| c# | [Nyra](https://github.com/Akinori107/Nyra) | [Lavalink4NET](https://github.com/angelobreuer/Lavalink4NET) · [DisCatSharp](https://github.com/Aiko-IT-Systems/DisCatSharp) |
 
 ### config
 
-everything lives in [`auxline.conf`](auxline.conf). most keys explain themselves, the ones that don't:
+without an `auxline.conf` auxline runs with the defaults from [`auxline.example.conf`](auxline.example.conf). to change them copy it to `auxline.conf`. most keys explain themselves, the ones that don't:
 
 - `filter_ramp`, `seek_ramp`, `pause_ramp`: fade length in ms, default `250`, max `1000`, `0` disables
 - `clients`: youtube clients to try in order

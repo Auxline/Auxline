@@ -9,7 +9,6 @@ static void publish_levels(Deck *deck) {
  deck->audio_levels.voice_gen = atomic_load_explicit(&deck->active_voice_gen, memory_order_acquire);
  deck->audio_levels.levels_gen = deck->active_levels_gen;
  deck->audio_levels.snapshot = deck->meter_result;
- deck->audio_levels.win_start = deck->meter_start;
  deck->audio_levels.win_end = deck->meter_end;
  deck->audio_levels.position_ms = deck->last_sent_ms;
  atomic_store_explicit(&deck->levels_ready, true, memory_order_release);
@@ -18,28 +17,26 @@ static void publish_levels(Deck *deck) {
 }
 void deck_stage_levels(Deck *deck, const metersnap *snapshot) {
  if(deck->meter_ready) return;
- const uint64_t win_end = deck_add_samples(deck->levels_queued, framesamples);
+ const uint64_t win_end = deck->levels_queued + framesamples;
  if(win_end <= deck->levels_start || win_end - deck->levels_start != meterring) return;
  deck->meter_result = *snapshot;
- deck->meter_start = deck->levels_start;
  deck->meter_end = win_end;
  deck->meter_ready = true;
 }
-void advance_levels(Deck *deck, bool publish_snapshot) {
+void advance_levels(Deck *deck) {
  if(deck->stale_frames) {
   --deck->stale_frames;
   return;
  }
- deck->levels_sent = deck_add_samples(deck->levels_sent, framesamples);
- if(!publish_snapshot || !deck->meter_ready || deck->levels_sent < deck->meter_end) return;
+ deck->levels_sent += framesamples;
+ if(!deck->meter_ready || deck->levels_sent < deck->meter_end) return;
  publish_levels(deck);
  deck->meter_ready = false;
  deck->levels_start = deck->levels_sent;
 }
 void levels_reset(Deck *deck) {
  uint64_t win_start = deck->levels_queued;
- if(deck->has_pending_frame || (!deck->stale_frames && deck->transport && voice_has_audio(deck->transport) && win_start == deck->levels_sent))
-  win_start = deck_add_samples(win_start, framesamples);
+ if(deck->has_pending_frame || (!deck->stale_frames && voice_has_audio(deck->transport) && win_start == deck->levels_sent)) win_start += framesamples;
  if(win_start < deck->levels_sent) win_start = deck->levels_sent;
  deck->levels_start = win_start;
 }
@@ -55,4 +52,9 @@ void deck_drop_levels(Deck *deck) {
  mtx_lock(&deck->event_mutex);
  atomic_store_explicit(&deck->levels_ready, false, memory_order_release);
  mtx_unlock(&deck->event_mutex);
+}
+void levels_restart(Deck *deck) {
+ deck_drop_levels(deck);
+ levels_reset(deck);
+ if(deck->pipeline) pipeline_reset_levels(deck->pipeline);
 }

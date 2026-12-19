@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "status.h"
-#include <string.h>
 void status_init(voicestore *store) {
  *store = (typeof(*store)){.snapshot.ping_ms = -1};
  mtx_init(&store->mutex, mtx_plain);
@@ -12,9 +11,7 @@ void status_free(voicestore *store) {
 }
 void status_start_conn(voicestore *store) {
  mtx_lock(&store->mutex);
- uint64_t generation = store->snapshot.generation;
- if(generation != UINT64_MAX) ++generation;
- store->snapshot = (typeof(store->snapshot)){.generation = generation, .ping_ms = -1};
+ store->snapshot = (typeof(store->snapshot)){.generation = store->snapshot.generation + 1, .ping_ms = -1};
  atomic_fetch_add_explicit(&store->revision, 1, memory_order_release);
  mtx_unlock(&store->mutex);
 }
@@ -31,12 +28,11 @@ void publish_voice_status(voicestore *store, bool connected, bool ready, bool aw
  atomic_fetch_add_explicit(&store->revision, 1, memory_order_release);
  mtx_unlock(&store->mutex);
 }
-bool status_load(const voicestore *store, voice_status_snapshot *snapshot, uint64_t *revision) {
+bool status_load(voicestore *store, voice_status_snapshot *snapshot, uint64_t *revision) {
  if(revision && *revision == atomic_load_explicit(&store->revision, memory_order_acquire)) return false;
- voicestore *mutable_store = (voicestore *)store;
- mtx_lock(&mutable_store->mutex);
+ mtx_lock(&store->mutex);
  *snapshot = store->snapshot;
  if(revision) *revision = atomic_load_explicit(&store->revision, memory_order_relaxed);
- mtx_unlock(&mutable_store->mutex);
+ mtx_unlock(&store->mutex);
  return true;
 }

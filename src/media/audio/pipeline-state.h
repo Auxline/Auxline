@@ -8,8 +8,7 @@
 #include "effects/timescale.h"
 #include "../media.h"
 #include "meter.h"
-#include "opus-decoder.h"
-#include "opus-writer.h"
+#include "abi.h"
 #include <stdlib.h>
 typedef struct audio_fx {
  eq_state equalizer;
@@ -33,7 +32,7 @@ struct media_pipeline {
  cancel_token *cancel;
  MediaDemuxer *demuxer;
  const mediainfo *info;
- opus_reader decoder;
+ OpusDecoder *decoder;
  OpusEncoder *encoder;
  audio_fx effects;
  audio_fx fade_from;
@@ -68,11 +67,6 @@ struct media_pipeline {
  uint64_t out_pos;
  uint64_t src_start_sample;
  uint64_t src_end_sample;
- uint64_t own_end_sample;
- bool has_src_start;
- bool has_source_end;
- bool has_play_end;
- bool decode_pos_valid;
  int64_t dec_pos;
  bool first_output;
  bool eof;

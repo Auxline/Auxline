@@ -9,7 +9,6 @@ typedef enum ws_phase { ws_http_reading = 0, ws_http_waiting, ws_http_writing, h
 typedef struct ws_message {
  struct ws_message *next;
  size_t length;
- size_t accounted_bytes;
  ws_ws_opcode opcode;
  uint8_t data[];
 } ws_message;
@@ -36,7 +35,6 @@ typedef struct ws_conn {
  bool registered;
  bool paused;
  bool ready;
- bool body_too_large;
  uint8_t *body;
  size_t body_length;
  size_t body_capacity;
@@ -54,7 +52,6 @@ typedef struct ws_conn {
  uint16_t close_code;
  uint8_t close_reason[close_reason_max];
  size_t close_reason_len;
- size_t send_bytes;
  ws_message *send_head;
  ws_message *send_tail;
  int64_t next_ping_ms;

@@ -10,7 +10,7 @@ typedef struct html_capture {
 typedef struct html_reader {
  const sources_html_part *parts;
  html_capture captures[2];
- size_t count, offset, limit;
+ size_t count, offset;
 } html_reader;
 webcurl_result append_bytes(HttpReply *response, const void *data, size_t size);
 webcurl_result html_read(html_reader *reader, HttpReply *response, webcurl_bytes chunk);

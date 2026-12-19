@@ -3,7 +3,6 @@
 #include "ascii.h"
 #include "../metadata.h"
 #include "catalog-limits.h"
-#include "../../media/fetch/labels.h"
 #include "parsing.h"
 #include "internal/error.h"
 #include "internal/source-url.h"
@@ -18,21 +17,19 @@ bool spotify_id_valid(strview identifier) {
   if(!ascii_alnum((unsigned char)identifier.data[index])) return false;
  return true;
 }
-static bool set_collection(results_builder *result, uint32_t kind, strview title, strview identifier, strview artwork, strview author) {
+static bool set_collection(results_builder *result, collection_kind kind, strview title, strview identifier, strview artwork, strview author) {
  char uri[96];
  const char *resource = kind == collection_album ? "album" : "playlist";
  const int length = snprintf(uri, sizeof(uri), "https://open.spotify.com/%s/%.*s", resource, (int)identifier.size, identifier.data);
- if(length <= 0 || (size_t)length >= sizeof(uri)) return false;
+ if((size_t)length >= sizeof(uri)) return false;
  collection_view collection = {
  .source_name = text_from("spotify"),
  .kind = kind,
- .flags = collection_has_kind | collection_has_id | collection_has_uri,
  .identifier = identifier,
  .uri = {uri, (size_t)length},
  .artwork_url = artwork,
  .author = author,
  };
- if(author.size) collection.flags |= collection_has_author;
  return results_set_collection(result, title, &collection);
 }
 static strview embed_artwork(yyjson_val *entity) {
@@ -43,8 +40,7 @@ static strview embed_artwork(yyjson_val *entity) {
   yyjson_val *image = yyjson_arr_get(images, i);
   strview url;
   int64_t width;
-  if(json_string_view(yyjson_obj_get(image, "url"), &url) && artwork_ok(url) && url_has_authority(url.data, url.size) &&
-     json_integer(yyjson_obj_get(image, "maxWidth"), 1, INT64_MAX, &width) && width > best) {
+  if(json_string_view(yyjson_obj_get(image, "url"), &url) && url.size && json_integer(yyjson_obj_get(image, "maxWidth"), 1, INT64_MAX, &width) && width > best) {
    artwork = url;
    best = width;
   }
@@ -54,8 +50,8 @@ static strview embed_artwork(yyjson_val *entity) {
 static bool append_embed(results_builder *result, yyjson_val *entity, strview id, strview artwork, bool single) {
  strview title, author = {};
  int64_t duration;
- if(!spotify_id_valid(id) || !yyjson_is_true(yyjson_obj_get(entity, "isPlayable")) || !json_string_view(yyjson_obj_get(entity, "title"), &title) || !label_valid(title, 1024) ||
-    !json_integer(yyjson_obj_get(entity, "duration"), 1, INT64_C(8'640'000'000), &duration))
+ if(!id.size || !yyjson_is_true(yyjson_obj_get(entity, "isPlayable")) || !json_string_view(yyjson_obj_get(entity, "title"), &title) || !title.size ||
+    !json_integer(yyjson_obj_get(entity, "duration"), 1, INT64_MAX, &duration))
   return true;
  char names[1024];
  size_t used = 0;
@@ -63,12 +59,12 @@ static bool append_embed(results_builder *result, yyjson_val *entity, strview id
   yyjson_val *artists = yyjson_obj_get(entity, "artists");
   for(size_t i = 0; i < yyjson_arr_size(artists); ++i) {
    strview name;
-   if(!json_string_view(yyjson_obj_get(yyjson_arr_get(artists, i), "name"), &name) || !label_valid(name, sizeof(names))) continue;
+   if(!json_string_view(yyjson_obj_get(yyjson_arr_get(artists, i), "name"), &name) || !name.size) continue;
    if(!artist_append(names, sizeof(names), &used, name)) break;
   }
   author = (strview){names, used};
  } else if(!json_string_view(yyjson_obj_get(entity, "subtitle"), &author)) return true;
- if(!label_valid(author, 1024)) return true;
+ if(!author.size) return true;
  static constexpr char prefix[] = "https://open.spotify.com/track/";
  char uri[sizeof(prefix) - 1U + 22U];
  memcpy(uri, prefix, sizeof(prefix) - 1U);
@@ -99,11 +95,11 @@ media_result embed_results(strview response, strview identifier, const char *kin
   strview title, author = {};
   yyjson_val *items = yyjson_obj_get(entity, "trackList");
   const size_t count = yyjson_arr_size(items);
-  if(!json_string_view(yyjson_obj_get(entity, "title"), &title) || !label_valid(title, 1024) || !yyjson_is_arr(items)) {
+  if(!json_string_view(yyjson_obj_get(entity, "title"), &title) || !title.size || !yyjson_is_arr(items)) {
    results_free(result);
    return error_set(error, media_rejected, error_network, "spotify public collection metadata is missing");
   }
-  if(!json_string_view(yyjson_obj_get(entity, "subtitle"), &author) || !label_valid(author, 1024)) author = (strview){};
+  if(!json_string_view(yyjson_obj_get(entity, "subtitle"), &author) || !author.size) author = (strview){};
   ok = set_collection(result, album ? collection_album : collection_playlist, title, identifier, artwork, author);
   for(size_t i = 0; ok && i < count && i < collection_max; ++i) {
    yyjson_val *item = yyjson_arr_get(items, i);
@@ -115,10 +111,5 @@ media_result embed_results(strview response, strview identifier, const char *kin
   }
   results_set_partial(result, !album || results_count(result) < count);
  }
- if(!ok) {
-  results_free(result);
-  return error_oom(error);
- }
- *out = result;
- return result_ok;
+ return results_finish(out, result, ok ? result_ok : error_oom(error));
 }

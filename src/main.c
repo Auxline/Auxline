@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "clock.h"
 #include "config/config.h"
 #include "log/log.h"
 #include "service/transport.h"
@@ -11,22 +12,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
 static_assert(ATOMIC_BOOL_LOCK_FREE == 2);
 static atomic_bool quit_requested;
-typedef struct runtimer {
- ServiceAdapter *adapter;
- ws_server *server;
-} runtimer;
-static void request_stop(int) { quit_requested = true; }
-static void runtime_tick(void *user_data) {
- runtimer *timer = user_data;
- if(quit_requested) {
-  ws_server_stop(timer->server);
-  return;
- }
- adapter_tick(timer->adapter);
+static void request_stop(int) { atomic_store_explicit(&quit_requested, true, memory_order_relaxed); }
+static void runtime_tick(ws_server *server, void *adapter) {
+ if(atomic_load_explicit(&quit_requested, memory_order_relaxed)) ws_server_stop(server);
+ else adapter_tick(adapter);
 }
 static const char *version_string(char out[16]) {
  if(relflag) return appver;
@@ -34,18 +26,12 @@ static const char *version_string(char out[16]) {
  return out;
 }
 int main(void) {
-#if lavalink
- static const char *const subprotos[] = {"lavalink"};
-#endif
  config *config = nullptr;
  Registry *registry = nullptr;
  StatsCollector *stats = nullptr;
  ServiceAdapter *adapter = nullptr;
  Service *service = nullptr;
  ws_server *server = nullptr;
- uint64_t timer_id = 0;
- runtimer timer_context = {};
- ws_server_config server_config = {};
  ws_callbacks callbacks;
  ws_result server_status;
  const char *error = nullptr;
@@ -82,26 +68,8 @@ int main(void) {
   goto cleanup;
  }
  bind_service(adapter, service);
- const char *host = config->listen_all ? "0.0.0.0" : "127.0.0.1";
- server_config = (ws_server_config){
- .bind_address = host,
- .port = config->port,
-#if lavalink
- .subprotos = subprotos,
- .subproto_count = _Countof(subprotos),
-#endif
- .max_body_size = 64U * 1024U,
- .max_reply_size = 1024U * 1024U,
- .ws_msg_max = (64UL * 1024UL),
- .ws_backlog_max = 1024U * 1024U,
- .cmd_queue_bytes = 4U * 1024U * 1024U,
- .cmd_queue_items = 1024,
- .ws_ping_ms = 30000,
- .pong_timeout_ms = 10000,
- .service_timeout_ms = 5000,
- };
  callbacks = adapter_cbs();
- server_status = ws_server_create(&server_config, &callbacks, adapter, &server, server_error, sizeof(server_error));
+ server_status = ws_server_create(config->host, config->port, &callbacks, adapter, &server, server_error, sizeof(server_error));
  if(server_status != ws_ok) {
   log_line(log_error, "server", "transport startup failed%s%s · status %d", server_error[0] ? " · " : "", server_error, (int)server_status);
   goto cleanup;
@@ -113,13 +81,8 @@ int main(void) {
  }
  signal(SIGINT, request_stop);
  signal(SIGTERM, request_stop);
- timer_context = (runtimer){.adapter = adapter, .server = server};
- timer_id = timer_schedule(server, 250, 250, runtime_tick, &timer_context);
- if(!timer_id) {
-  log_line(log_error, "server", "startup failed · runtime timer");
-  goto cleanup;
- }
- log_line(log_info, "server", "auxline %s · listening · %s:%u", shown_version, host, (unsigned int)config->port);
+ ws_server_set_tick(server, 250, runtime_tick);
+ log_line(log_info, "server", "auxline %s · listening · %s:%u", shown_version, config->host, (unsigned int)config->port);
  char clients[64] = "";
  for(size_t i = 0, used = 0; i < config->client_count && used < sizeof(clients); ++i)
   used += (size_t)snprintf(clients + used, sizeof(clients) - used, "%s%s", i ? " → " : "", config->clients[i]);
@@ -133,14 +96,11 @@ int main(void) {
  }
  exit_code = 0;
 cleanup:
- const int64_t stopping = log_clock_us();
- if(!stop_catalog(adapter)) return 1;
+ const uint64_t stopping = mono_now_ns();
+ stop_catalog(adapter);
  if(!service_free(service)) return 1;
  bind_service(adapter, nullptr);
- if(server) {
-  if(timer_id) (void)timer_cancel(server, timer_id);
-  ws_server_destroy(server);
- }
+ if(server) ws_server_destroy(server);
  if(!free_catalog(adapter)) return 1;
  free(adapter);
  free(stats);

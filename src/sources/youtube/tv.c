@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
-#include "formats.h"
+#include "shared.h"
 #include "log/log.h"
 #include "oauth.h"
 #include "player-api.h"
@@ -41,17 +41,14 @@ static bool player_path(strview body, char path[256]) {
  if(n < 19 || memcmp(p, "/s/player/", 10)) return false;
  size_t id = 10;
  while(id < n && ascii_alnum((unsigned char)p[id])) ++id;
- if(id == 10 || id >= n || p[id] != '/' || id - 10 > 64) return false;
+ if(id == 10 || id >= n || p[id] != '/') return false;
  snprintf(path, 256, "/s/player/%.*s/player_ias_tcl.vflset/en_US/base.js", (int)(id - 10), p + 10);
  return true;
 }
 static bool parameter(strview form, const char *key, char *buf, size_t max, strview *value) {
- const size_t k = strlen(key);
- for(size_t i = 0; i < form.size;) {
-  size_t end = i;
-  while(end < form.size && form.data[end] != '&') ++end;
-  if(end - i > k && form.data[i + k] == '=' && !memcmp(form.data + i, key, k)) return route_decode_param((strview){form.data + i + k + 1, end - i - k - 1}, buf, max, value);
-  i = end + 1;
+ while(form.size) {
+  strview field = text_split(&form, '&');
+  if(text_take(&field, key) && text_take(&field, "=")) return route_decode_param(field, buf, max, value);
  }
  return false;
 }

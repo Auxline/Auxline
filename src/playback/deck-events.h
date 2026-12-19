@@ -4,7 +4,8 @@
 void deck_prune_events(Deck *deck);
 void deck_notify(Deck *deck);
 void deck_deliver_ready(Deck *deck);
-void release_terminal(Deck *deck, uint64_t generation);
+void release_terminal(Deck *deck);
+void deck_emit_replaced(Deck *deck, uint64_t generation);
 void deck_flush_error(Deck *deck);
 bool deck_event_push(Deck *deck, const deckevent *event);
 void deck_emit_error(Deck *deck, const media_error_view *error, const char *fallback_detail);

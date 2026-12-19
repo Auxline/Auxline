@@ -1,39 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "track.h"
-bool deck_track_view(const plr *snapshot, trackref *view) {
- if(!snapshot || !snapshot->has_track || !track_range_ok(&snapshot->track)) return false;
- if(snapshot->track.audio_track_count && !snapshot->track.audio_tracks) return false;
- *view = snapshot->track;
- view->position_ms = snapshot->position_ms;
- if(snapshot->source_range.present) {
-  if((view->has_source_range && (snapshot->source_range.start_ms != view->source_start_ms || snapshot->source_range.end_ms != view->source_end_ms)) ||
-     snapshot->source_range.start_ms < 0 || snapshot->source_range.end_ms <= snapshot->source_range.start_ms)
-   return false;
-  view->has_source_range = true;
-  view->source_start_ms = snapshot->source_range.start_ms;
-  view->source_end_ms = snapshot->source_range.end_ms;
- }
- if(view->has_source_range && view->position_ms < view->source_start_ms) view->position_ms = view->source_start_ms;
- return true;
+#include "log/log.h"
+#include "webcurl.h"
+#include <inttypes.h>
+#include "audio.h"
+#include "../protocol/filters.h"
+bool deck_seekable(const plr *snapshot, int64_t position_ms) {
+ if(!snapshot->track) return false;
+ const trackref *track = &snapshot->track->view;
+ return track->seekable && position_ms >= 0 && position_ms <= track->length_ms && track_in_range(track, position_ms);
 }
-bool deck_track_range(trackref *track, const ref_view *reference, trackrange snapshot_range, trackrange *resolved_range) {
- const bool ref_has_start = (reference->flags & 0x80) != 0;
- const bool reference_has_end = (reference->flags & 0x100) != 0;
- if(ref_has_start != reference_has_end) return false;
- if(snapshot_range.present && (snapshot_range.start_ms < 0 || snapshot_range.end_ms <= snapshot_range.start_ms)) return false;
- const trackrange ranges[] = {
- {ref_has_start, reference->src_start_ms, reference->src_end_ms},
- {track->has_source_range, track->source_start_ms, track->source_end_ms},
- };
- trackrange selected = snapshot_range.present ? snapshot_range : (trackrange){};
- for(size_t i = 0; i < _Countof(ranges); ++i) {
-  if(!ranges[i].present) continue;
-  if(selected.present && !range_equal(selected, ranges[i])) return false;
-  selected = ranges[i];
+seek_outcome deck_seek(const plr *snapshot, media_pipeline *pipeline, int64_t cur_pos_ms, int64_t wanted_pos_ms, bool rewind, media_error_view *error) {
+ const int64_t started = webcurl_now_ms();
+ const seek_outcome outcome = pipeline_seek(pipeline, wanted_pos_ms, error);
+ const int64_t ms = webcurl_now_ms() - started;
+ const bool slow = !rewind && outcome == seek_completed && ms >= 450;
+ if(slow || outcome != seek_completed) {
+  log_line(log_warn, "player", "%s · %.*s · %" PRId64 ":%02" PRId64 " → %" PRId64 ":%02" PRId64 "%s · %s",
+           rewind ? "rewind"
+           : slow ? "slow seek"
+                  : "seek",
+           (int)snapshot->guild_id.size, snapshot->guild_id.data, cur_pos_ms / 60000, cur_pos_ms / 1000 % 60, wanted_pos_ms / 60000, wanted_pos_ms / 1000 % 60,
+           outcome == seek_completed ? "" : " · failed", log_ms(ms).text);
  }
- track->has_source_range = selected.present;
- track->source_start_ms = selected.start_ms;
- track->source_end_ms = selected.end_ms;
- *resolved_range = selected;
+ return outcome;
+}
+bool deck_filters_equal(const plr *left, const plr *right) {
+ return left->volume == right->volume && left->bitrate == right->bitrate && left->filter_ramp == right->filter_ramp && filters_equal(&left->filters, &right->filters) &&
+        left->audio_levels == right->audio_levels;
+}
+bool deck_apply_filters(media_pipeline *pipeline, const plr *snapshot) {
+ if(snapshot->filter_ramp >= 0) pipeline_set_smoothing(pipeline, ((uint32_t)snapshot->filter_ramp + frame_ms - 1U) / frame_ms);
+ pipeline_set_volume(pipeline, snapshot->volume);
+ if(snapshot->bitrate) pipeline_set_bitrate(pipeline, snapshot->bitrate);
+ if(!pipeline_filters(pipeline, &snapshot->filters)) return false;
+ pipeline_enable_levels(pipeline, snapshot->audio_levels);
  return true;
 }

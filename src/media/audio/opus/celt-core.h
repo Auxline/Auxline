@@ -202,7 +202,7 @@ static int packet_size(const uint8_t **q, const uint8_t *end) {
  if(*q == end) return -1;
  return (int)(byte + 4u * (*(*q)++));
 }
-static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *out, int *consumed) {
+int no_packet_parse(const uint8_t *packet, int length, struct no_packet *out, int *consumed) {
  if(!packet || length < 1) return -1;
  unsigned toc = packet[0], config = toc >> 3, code = toc & 3;
  int samples = config >= 16 ? 120 << (config & 3) : config >= 12 ? 480 << (config & 1) : (config & 3) == 3 ? 2880 : 480 << (config & 3);
@@ -211,11 +211,11 @@ static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *
  int count = code == 0 ? 1 : 2, vbr = code == 2;
  if(code == 3) {
   if(q == end) return -2;
-  unsigned byte = *q++;
-  count = (int)(byte & 63);
-  vbr = (byte & 128) != 0;
+  const unsigned control = *q++;
+  count = (int)(control & 63);
+  vbr = (control & 128) != 0;
   if(!count || count > 5760 / samples) return -2;
-  if(byte & 64) {
+  if(control & 64) {
    unsigned n;
    do {
     if(q == end) return -2;
@@ -226,14 +226,13 @@ static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *
    } while(n == 255);
   }
  }
- struct no_packet result;
- if(out) result = (struct no_packet){.config = (int)config, .channels = 1 + (int)((toc >> 2) & 1), .frame_samples = samples, .frames = count};
+ if(out) *out = (struct no_packet){.config = (int)config, .channels = 1 + (int)((toc >> 2) & 1), .frame_samples = samples, .frames = count};
  int total = 0;
  if(vbr) {
   for(int i = 0; i < count - 1; i++) {
    int n = packet_size(&q, end);
    if(n < 0) return -2;
-   if(out) result.length[i] = (uint16_t)n;
+   if(out) out->length[i] = (uint16_t)n;
    total += n;
   }
  }
@@ -250,17 +249,9 @@ static int packet_parse_ex(const uint8_t *packet, int length, struct no_packet *
   if(last < 0 || last > 1275) return -2;
  }
  if(out)
-  for(int i = vbr ? count - 1 : 0; i < count; i++) result.length[i] = (uint16_t)last;
- if(out) {
-  result.payload_offset = (int)(q - packet);
-  *out = result;
- }
+  for(int i = vbr ? count - 1 : 0; i < count; i++) out->length[i] = (uint16_t)last;
+ if(out) out->payload_offset = (int)(q - packet);
  return count * samples;
-}
-int no_packet_parse(const uint8_t *packet, int length, struct no_packet *out, int *consumed) { return packet_parse_ex(packet, length, out, consumed); }
-int opus_packet_samples(const unsigned char *data, opus_int32 len) {
- const int samples = packet_parse_ex(data, len, nullptr, nullptr);
- return samples < 0 ? opus_invalid_packet : samples;
 }
 struct prefix {
  struct coder r;
@@ -316,9 +307,9 @@ static int gain_delta(struct coder *s, int room, const uint8_t p[2]) {
   f = ((2 * (f - 1) * d) >> 15) + 1;
   k++;
  }
- int pos = code >= a + f;
+ unsigned pos = code >= a + f;
  a += pos * f;
- advance(s, a, min(a + f, 32768), 32768);
+ advance(s, a, a + f < 32768 ? a + f : 32768, 32768);
  return pos ? k : -k;
 }
 static int icdf(struct coder *s, const uint8_t *pdf, unsigned total) {
@@ -394,6 +385,21 @@ struct long_plan {
  struct plan band;
  int intensity, dual, anti;
 };
+static int offered_bits(int value, int threshold, int cap, int floor, bool *on) {
+ if(!*on && value < threshold) return value >= floor ? floor : 0;
+ *on = true;
+ return min(value, cap);
+}
+[[gnu::always_inline]] static inline int interpolated_bits(int bands, int mix, const int *base, const int *diff, const int *thr, const int *cap, int floor, int *levels) {
+ bool on = false;
+ int sum = 0;
+ for(int j = bands - 1; j >= 0; --j) {
+  int bits = offered_bits(base[j] + mix * diff[j] / 64, thr[j], cap[j], floor, &on);
+  if(levels) levels[j] = bits;
+  sum += bits;
+ }
+ return sum;
+}
 static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
  const bool writing = s->r.dst != nullptr;
  static const uint8_t lf[m + 1] = {0, 8, 13, 16, 19, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 32, 33, 34, 34, 35, 36, 36};
@@ -425,14 +431,9 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
  }
  int low = 0, high = 11;
  while(low + 1 < high) {
-  int i = (low + high) / 2, sum = 0, on = 0;
-  for(int j = bands - 1; j >= 0; j--) {
-   int v = table[i][j] + s->boost[j];
-   if(on || v >= thr[j]) {
-    on = 1;
-    sum += min(v, cap[j]);
-   } else if(v >= floor) sum += floor;
-  }
+  int i = (low + high) / 2, sum = 0;
+  bool on = false;
+  for(int j = bands - 1; j >= 0; --j) sum += offered_bits(table[i][j] + s->boost[j], thr[j], cap[j], floor, &on);
   if(sum > total) high = i;
   else low = i;
  }
@@ -440,31 +441,13 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
   base[j] = table[low][j] + (low ? s->boost[j] : 0);
   diff[j] = max(0, table[high][j] + s->boost[j] - base[j]);
  }
- int a = 0, b = 64, sum = 0, on = 0;
- for(int it = 0; it < 6; it++) {
+ int a = 0, b = 64;
+ for(int it = 0; it < 6; ++it) {
   int t = (a + b) / 2;
-  sum = 0;
-  on = 0;
-  for(int j = bands - 1; j >= 0; j--) {
-   int v = base[j] + t * diff[j] / 64;
-   if(on || v >= thr[j]) {
-    on = 1;
-    sum += min(v, cap[j]);
-   } else if(v >= floor) sum += floor;
-  }
-  if(sum > total) b = t;
+  if(interpolated_bits(bands, t, base, diff, thr, cap, floor, nullptr) > total) b = t;
   else a = t;
  }
- sum = 0;
- on = 0;
- for(int j = bands - 1; j >= 0; j--) {
-  int v = base[j] + a * diff[j] / 64;
-  if(on || v >= thr[j]) {
-   on = 1;
-   alloc[j] = min(v, cap[j]);
-  } else alloc[j] = v >= floor ? floor : 0;
-  sum += alloc[j];
- }
+ int sum = interpolated_bits(bands, a, base, diff, thr, cap, floor, alloc);
  int used = bands;
  for(; used > start + 1; used--) {
   int span = edge[used];
@@ -547,7 +530,7 @@ static void filter(const float *x, struct no_celt_filter f, float out[8]) {
  }
  const float *h = a[f.tap];
  x -= max(f.pitch, 15);
- for(int k = 0; k < 8; k++) out[k] = (f.gain * .09375f) * (h[0] * x[k] + h[1] * (x[k - 1] + x[k + 1]) + h[2] * (x[k - 2] + x[k + 2]));
+ for(int k = 0; k < 8; k++) out[k] = ((float)f.gain * .09375f) * (h[0] * x[k] + h[1] * (x[k - 1] + x[k + 1]) + h[2] * (x[k - 2] + x[k + 2]));
 }
 static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n, float *pcm, int bands, int ch, int lm) {
  struct prefix p;
@@ -566,7 +549,7 @@ static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n,
   memcpy(buf, st->history[c], sizeof st->history[c]);
   if(c < ch) {
    for(int j = 0; j < bands; j++) {
-    const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + norm_energy[j] / 16.f)) / 32768.f;
+    const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + (float)norm_energy[j] / 16.f)) / 32768.f;
     for(int i = edge[j] * blocks; i < edge[j + 1] * blocks; i++) x[c][i] *= gain;
    }
    if(p.trans)

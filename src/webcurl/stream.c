@@ -187,6 +187,11 @@ webcurl_stream *listener_accept(int fd, webcurl_result *result) {
  *result = wc_ok;
  return s;
 }
+static webcurl_stream *connect_fail(webcurl_stream *s, webcurl_result *result, webcurl_result r) {
+ *result = r;
+ stream_free(s);
+ return nullptr;
+}
 webcurl_stream *stream_connect(const struct sockaddr *address, socklen_t len, SSL_CTX *ctx, const char *host, webcurl_result *result) {
  *result = wc_invalid;
  if(!connect_addr_ok(address, len) || (host && (!*host || strlen(host) > 253))) return nullptr;
@@ -196,29 +201,14 @@ webcurl_stream *stream_connect(const struct sockaddr *address, socklen_t len, SS
   return nullptr;
  }
  s->fd = socket(address->sa_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
- if(s->fd == bad_socket || !tcp_nodelay(s->fd)) {
-  *result = wc_io_error;
-  stream_free(s);
-  return nullptr;
- }
- if(host && !client_tls(s, ctx, host)) {
-  *result = wc_tls_error;
-  stream_free(s);
-  return nullptr;
- }
+ if(s->fd == bad_socket || !tcp_nodelay(s->fd)) return connect_fail(s, result, wc_io_error);
+ if(host && !client_tls(s, ctx, host)) return connect_fail(s, result, wc_tls_error);
  if(!connect(s->fd, address, len)) {
   s->phase = s->ssl ? handshake : up;
  } else if(errno == EINPROGRESS || errno == EINTR || errno == EALREADY) s->phase = connecting;
- else {
-  *result = wc_io_error;
-  stream_free(s);
-  return nullptr;
- }
+ else return connect_fail(s, result, wc_io_error);
  *result = stream_progress(s);
- if(*result != wc_ok && *result != wc_want_read && *result != wc_want_write) {
-  stream_free(s);
-  return nullptr;
- }
+ if(*result != wc_ok && *result != wc_want_read && *result != wc_want_write) return connect_fail(s, result, *result);
  return s;
 }
 webcurl_result stream_progress(webcurl_stream *s) {
@@ -289,12 +279,10 @@ webcurl_result webcurl_stream_write(webcurl_stream *s, webcurl_bytes data, size_
  return r < 0 && (would_block()) ? wc_want_write : fail(s, wc_io_error);
 }
 webcurl_result webcurl_stream_wait(webcurl_stream *s, webcurl_result interest, int64_t deadline) {
- if(!s || (interest != wc_want_read && interest != wc_want_write)) return wc_invalid;
  if(interest == wc_want_read && s->ssl && SSL_pending(s->ssl) > 0) return wc_ok;
  struct pollfd f = {.fd = s->fd, .events = interest == wc_want_read ? POLLIN : POLLOUT};
  for(;;) {
   int64_t now = webcurl_now_ms();
-  if(now < 0) return wc_io_error;
   if(now >= deadline) return wc_timeout;
   int64_t left = deadline - now;
   int code = poll(&f, 1, left > INT_MAX ? INT_MAX : (int)left);

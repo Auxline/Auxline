@@ -16,10 +16,9 @@ typedef struct id3_text_result {
  itunes_gapless value;
 } id3_text_result;
 static bool id3_syncsafe(const uint8_t *bytes, uint32_t *result) {
- for(size_t index = 0; index < 4; ++index) {
-  if(bytes[index] >= 0x80) return false;
- }
- *result = ((uint32_t)bytes[0] << 21) | ((uint32_t)bytes[1] << 14) | ((uint32_t)bytes[2] << 7) | (uint32_t)bytes[3];
+ const uint32_t packed = read_be32(bytes);
+ if(packed & 0x80808080) return false;
+ *result = ((packed & 0x7f000000) >> 3) | ((packed & 0x007f0000) >> 2) | ((packed & 0x00007f00) >> 1) | (packed & 0x7f);
  return true;
 }
 static bool id3_all_zero(const uint8_t *bytes, size_t size) {
@@ -37,7 +36,7 @@ uint32_t id3_tag_size(const uint8_t header[static 10]) {
  if(!id3_syncsafe(header + 6, &body)) return 0;
  return 10U + body + (version == 4 && (header[5] & 0x10) ? 10 : 0);
 }
-static iorc id3_read_at(const ioref *view, uint64_t origin, uint64_t stream_size, uint64_t offset, uint8_t *buffer, size_t size, bool *seek_attempted) {
+static iorc id3_read_at(const media_input *view, uint64_t origin, uint64_t stream_size, uint64_t offset, uint8_t *buffer, size_t size, bool *seek_attempted) {
  uint64_t absolute = 0;
  if(offset > stream_size || (uint64_t)size > stream_size - offset || ckd_add(&absolute, origin, offset)) return io_bad_arg;
  *seek_attempted = true;
@@ -45,7 +44,7 @@ static iorc id3_read_at(const ioref *view, uint64_t origin, uint64_t stream_size
  if(status != io_ok) return status;
  return view_read_exact(view, buffer, size);
 }
-iorc id3_audio_end(const ioref *view, uint64_t origin, uint64_t stream_size, uint64_t *audio_end) {
+iorc id3_audio_end(const media_input *view, uint64_t origin, uint64_t stream_size, uint64_t *audio_end) {
  *audio_end = stream_size;
  uint64_t end = stream_size;
  bool seek_attempted = false;
@@ -169,7 +168,7 @@ static id3_text_result id3_text_frame(const uint8_t *payload, size_t payload_siz
 }
 int parse_id3_smpb(const uint8_t *raw, size_t raw_size, itunes_gapless *result) {
  *result = (itunes_gapless){};
- if(raw_size < 10 || raw_size > 256UL * 1024UL || raw[3] < 3 || (raw[5] & 0x80) || id3_tag_size(raw) != raw_size) return 0;
+ if(raw[5] & 0x80) return 0;
  const uint8_t version = raw[3];
  const uint8_t flags = raw[5];
  const bool footer = version == 4 && (flags & 0x10);
@@ -192,10 +191,7 @@ int parse_id3_smpb(const uint8_t *raw, size_t raw_size, itunes_gapless *result) 
   if(extended_size < 6 || extended_size > body_length) return 0;
   offset = (size_t)extended_size;
  }
- bool has_comment = false;
- bool has_user_text = false;
- id3_text_result comment_value = {};
- id3_text_result user_text_value = {};
+ id3_text_result text[2] = {};
  while(offset < body_length) {
   const size_t remaining_size = body_length - offset;
   const uint8_t *remaining = body + offset;
@@ -219,9 +215,9 @@ int parse_id3_smpb(const uint8_t *raw, size_t raw_size, itunes_gapless *result) 
   const uint8_t status_mask = version == 3 ? 0xe0 : 0x70;
   const uint8_t format_mask = version == 3 ? 0xe0 : 0x4f;
   if((header[8] & (uint8_t)~status_mask) || (header[9] & (uint8_t)~format_mask)) return 0;
-  const bool is_comment = header[0] == 'C' && header[1] == 'O' && header[2] == 'M' && header[3] == 'M';
-  const bool is_user_text = header[0] == 'T' && header[1] == 'X' && header[2] == 'X' && header[3] == 'X';
-  if((is_comment && !has_comment) || (is_user_text && !has_user_text)) {
+  const bool comment = !memcmp(header, "COMM", 4);
+  id3_text_result *entry = &text[!comment];
+  if(!entry->matched && (comment || !memcmp(header, "TXXX", 4))) {
    const uint8_t *payload = remaining + 10;
    size_t payload_size = (size_t)frame_size;
    const uint8_t format_flags = header[9];
@@ -232,28 +228,12 @@ int parse_id3_smpb(const uint8_t *raw, size_t raw_size, itunes_gapless *result) 
     payload += 4;
     payload_size -= 4;
    }
-   const id3_text_result found = id3_text_frame(payload, payload_size, is_comment);
-   if(found.matched) {
-    if(is_comment) {
-     has_comment = true;
-     comment_value = found;
-    } else {
-     has_user_text = true;
-     user_text_value = found;
-    }
-   }
+   *entry = id3_text_frame(payload, payload_size, comment);
   }
   offset += 10 + (size_t)frame_size;
  }
- if(has_comment) {
-  if(!comment_value.valid) return 0;
-  *result = comment_value.value;
-  return 1;
- }
- if(has_user_text) {
-  if(!user_text_value.valid) return 0;
-  *result = user_text_value.value;
-  return 1;
- }
- return 0;
+ const id3_text_result found = text[0].matched ? text[0] : text[1];
+ if(!found.valid) return 0;
+ *result = found.value;
+ return 1;
 }

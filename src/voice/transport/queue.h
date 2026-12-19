@@ -22,5 +22,4 @@ bool frameq_push(framequeue *queue, encoded_frame frame);
 queuedframe frameq_pop(framequeue *queue);
 void frameq_recycle(framequeue *queue, queuedframe frame);
 bool frameq_drop(framequeue *queue);
-void frameq_clear(framequeue *queue);
-size_t frameq_count(const framequeue *queue);
+size_t frameq_clear(framequeue *queue);

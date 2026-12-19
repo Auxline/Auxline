@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "transport-state.h"
 #include "../gateway/credentials.h"
-#include "../gateway/gateway-limits.h"
 #include "crypto.h"
 #include "gateway-link.h"
 #include "reactor.h"
@@ -11,12 +10,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <threads.h>
-static void set_error(voice_error *error, voice_error_kind kind, const char *detail) {
- *error = (voice_error){
- .kind = kind,
- .detail = detail,
- };
-}
+static void set_error(voice_error *error, voice_error_kind kind, const char *detail) { *error = (voice_error){.kind = kind, .detail = detail}; }
 static void destroy_link(VoiceTransport *transport) {
  status_free(&transport->status_store);
  mtx_destroy(&transport->queue_mutex);
@@ -41,7 +35,6 @@ VoiceTransport *voice_link_create(const voice_config *config, voice_error *error
  mtx_init(&transport->queue_mutex, mtx_plain);
  mtx_init(&transport->context_mutex, mtx_plain);
  status_init(&transport->status_store);
- queue_init_gw(&transport->pending_ws, gateway_msg_max, queue_cap_gw, 256UL * 1024UL);
  transport->stop_speaking = config->stop_speaking;
  transport->udp = voice_bad_udp;
  transport->cipher = voice_cipher_none;
@@ -52,13 +45,9 @@ VoiceTransport *voice_link_create(const voice_config *config, voice_error *error
  atomic_init(&transport->awaiting_dave, false);
  atomic_init(&transport->ping_ms, -1);
  transport->gateway_fd = bad_socket;
- if(!wake_retain(config->wake_signal)) goto init_failed;
+ wake_retain(config->wake_signal);
  transport->wake_signal = config->wake_signal;
  return transport;
-init_failed:
- set_error(error, voice_error_link, "transport initialization failed");
- destroy_link(transport);
- return nullptr;
 }
 voice_result voice_link_connect(VoiceTransport *transport, const voice_creds *credentials, voice_error *error) {
  set_error(error, error_bad_creds, nullptr);
@@ -108,10 +97,7 @@ voice_result voice_link_connect(VoiceTransport *transport, const voice_creds *cr
  frameq_clear(&transport->frames);
  mtx_unlock(&transport->queue_mutex);
  mtx_unlock(&transport->send_mutex);
- discovery_reset(&transport->discovery_schedule);
- keepalive_reset(&transport->udp_keepalive);
- send_budget_reset(&transport->keepalive_budget);
- send_budget_reset(&transport->udp_send_budget);
+ reset_udp_timing(transport);
  nonces_disable(&transport->nonce_history);
  status_start_conn(&transport->status_store);
  atomic_store_explicit(&transport->started, true, memory_order_release);

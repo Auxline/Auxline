@@ -8,8 +8,6 @@ typedef struct voice_transport VoiceTransport;
 typedef struct voice_wake_signal VoiceWakeSignal;
 typedef enum voice_result : uint32_t {
  voice_ok = 0,
- voice_deferred = 1,
- voice_bad_arg = 2,
  voice_bad_creds = 3,
  voice_already_running = 4,
  voice_not_ready = 5,
@@ -96,9 +94,9 @@ void voice_clear_queue(VoiceTransport *transport);
 void voice_guard_refill(VoiceTransport *transport, unsigned int duration_ms);
 void voice_set_paused(VoiceTransport *transport, bool paused);
 voice_result voice_link_free(VoiceTransport *transport);
-queuestate voice_link_queue(const VoiceTransport *transport);
+queuestate voice_link_queue(VoiceTransport *transport);
 framestats voice_frame_counts(VoiceTransport *transport, size_t *buffered, stutterlog *report);
 stutterlog voice_stutter_flush(VoiceTransport *transport);
-bool voice_has_audio(const VoiceTransport *transport);
+bool voice_has_audio(VoiceTransport *transport);
 bool voice_link_ready(const VoiceTransport *transport);
-bool voice_snapshot(const VoiceTransport *transport, voice_status_snapshot *snapshot, uint64_t *revision);
+bool voice_snapshot(VoiceTransport *transport, voice_status_snapshot *snapshot, uint64_t *revision);

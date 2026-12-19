@@ -5,7 +5,7 @@ enum { fft_n = 960 / 2, min_half = 60 };
 struct iq { float r, i; };
 static struct iq phase[2 * fft_n - min_half], twiddle[9], stage_twiddles[fft_n - 15];
 static struct iq root(int j) {
- double t = 2 * 3.1415926535897932384626 * j / fft_n;
+ double t = 2 * 3.1415926535897932384626 * j / (double)fft_n;
  return (struct iq){(float)cos(t), (float)sin(t)};
 }
 void dct_init(void) {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "effects.h"
 #include <math.h>
-#include <string.h>
 static constexpr size_t line_lengths[reverb_line_count] = {1423, 1877, 2237, 2591};
 void reverb_reset(reverb_state *state) {
  if(state->history) *state->history = (typeof(*state->history)){};

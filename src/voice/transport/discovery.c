@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "discovery.h"
-#include "udp.h"
 #include "byte-order.h"
 #include "../timing.h"
 #include <string.h>
@@ -15,7 +14,7 @@ bool discovery_late(const discovery_schedule_at *schedule, int64_t now_ns) {
 }
 bool udp_probe_due(discovery_schedule_at *schedule, int64_t now_ns) {
  if(!schedule->active || discovery_late(schedule, now_ns) || now_ns < schedule->next_probe_atns) return false;
- schedule->next_probe_atns = time_add_sat(now_ns, INT64_C(500'000'000));
+ schedule->next_probe_atns = now_ns + INT64_C(500'000'000);
  return true;
 }
 void discovery_reset(discovery_schedule_at *schedule) { *schedule = (discovery_schedule_at){}; }
@@ -33,7 +32,6 @@ bool parse_discovery(const uint8_t *response, size_t length, uint32_t expected_s
  const size_t ip_length = (size_t)(terminator - ip_bytes);
  char ip[16] = {};
  memcpy(ip, ip_bytes, ip_length);
- if(!ipv4_is_global(ip, ip_length)) return false;
  const uint16_t port = read_be16(response + 72);
  if(!port) return false;
  *output = (typeof(*output)){.port = port};

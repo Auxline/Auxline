@@ -2,11 +2,10 @@
 #pragma once
 #include "../media/media.h"
 #include <yyjson.h>
-#include <stddef.h>
 #include <stdint.h>
 static inline yyjson_doc *json_parse(strview text) {
  if(!text.size) return nullptr;
- return yyjson_read_opts((char *)text.data, text.size, YYJSON_READ_ALLOW_BOM, nullptr, nullptr);
+ return yyjson_read(text.data, text.size, YYJSON_READ_ALLOW_BOM);
 }
 static inline strview json_text(const yyjson_val *value) { return yyjson_is_str(value) ? (strview){yyjson_get_str(value), yyjson_get_len(value)} : (strview){}; }
 static inline strview json_field(const yyjson_val *value, const char *key) { return json_text(yyjson_obj_get(value, key)); }
