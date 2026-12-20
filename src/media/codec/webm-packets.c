@@ -74,12 +74,11 @@ static mediastatus webm_read_block(WebmDemuxer *demuxer, const ebml_element *ele
   if(number.value != demuxer->track) return media_ok;
   head = sizeof(prefix);
  } else if(borrow) {
-  const iorc status = io_view_borrow(demuxer->io, size, bytes);
+  size_t available = 0;
+  const iorc status = io_view_borrow(demuxer->io, bytes, &available);
   if(status != io_ok) return packet_status(status);
-  if(*bytes) {
-   demuxer->position += size;
-   return media_ok;
-  }
+  if(*bytes && available >= size) return webm_cursor_seek(demuxer, element->end);
+  *bytes = nullptr;
  }
  mediastatus status = webm_grow_block(demuxer, size);
  if(status != media_ok) return status;

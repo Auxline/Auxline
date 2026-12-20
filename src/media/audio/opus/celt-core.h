@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "byte-order.h"
 #include "celt.h"
 #include "dct.h"
 #include "mdct.h"
@@ -115,8 +116,7 @@ static unsigned read_raw(struct coder *s, int n) {
  int pos = s->size - 1 - s->raw / 8;
  uint32_t word;
  if(pos >= 3) {
-  __builtin_memcpy_inline(&word, s->source + pos - 3, sizeof word);
-  word = __builtin_bswap32(word);
+  word = read_be32(s->source + pos - 3);
  } else {
   word = s->source[pos];
   if(pos) word |= (uint32_t)s->source[pos - 1] << 8;
@@ -543,10 +543,10 @@ static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n,
  st->spectrum = spectrum;
  struct no_celt_filter next = {p.pitch, p.gain, p.tap};
  int blocks = 1 << lm, frames = 120 * blocks;
+ const bool filtered = st->previous.gain || st->filter.gain || next.gain;
+ const size_t keep = _Countof(st->history[0]) - (size_t)frames;
  float transformed[960];
  for(int c = 0; c < 2; c++) {
-  float buf[1024 + 960], *y = buf + 1024;
-  memcpy(buf, st->history[c], sizeof st->history[c]);
   if(c < ch) {
    for(int j = 0; j < bands; j++) {
     const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + (float)norm_energy[j] / 16.f)) / 32768.f;
@@ -560,10 +560,15 @@ static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n,
     }
    else dct_run(x[c], transformed, frames);
   }
+  float buf[1024 + 960];
+  float *history = st->history[c];
+  float *y = filtered ? buf + 1024 : history + keep;
+  if(filtered) memcpy(buf, history, sizeof st->history[c]);
+  else memmove(history, history + frames, keep * sizeof *history);
   if(p.trans)
    for(int k = 0; k < blocks; k++) no_imdct_overlap(transformed + 120 * k, y + 120 * k, st->tail[c], 120);
   else no_imdct_overlap(transformed, y, st->tail[c], frames);
-  if(st->previous.gain || st->filter.gain || next.gain) {
+  if(filtered) {
    for(int i = 0; i < frames; i += 8) {
     float mix[8];
     if(i < 2 * no_samples) {
@@ -579,10 +584,10 @@ static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n,
     } else filter(y + i, next, mix);
     for(int k = 0; k < 8; k++) y[i + k] += mix[k];
    }
+   memcpy(history, buf + frames, sizeof st->history[c]);
   }
-  memcpy(st->history[c], buf + frames, sizeof st->history[c]);
  }
- const float *left = st->history[0] + 1024 - frames, *right = st->history[1] + 1024 - frames;
+ const float *left = st->history[0] + keep, *right = st->history[1] + keep;
  float l = st->last[0], r = st->last[1];
  for(int i = 0; i < frames; i++) {
   l = left[i] + .85f * l;

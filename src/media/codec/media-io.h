@@ -11,7 +11,7 @@ iorc view_read_exact(const media_input *input, uint8_t *buffer, size_t count);
 iorc io_view_seek(const media_input *input, uint64_t position);
 iorc io_view_tell(const media_input *input, uint64_t *position);
 iorc io_view_size(const media_input *input, uint64_t *size);
-iorc io_view_borrow(const media_input *input, size_t count, const uint8_t **data);
+iorc io_view_borrow(const media_input *input, const uint8_t **data, size_t *available);
 iorc io_view_segments(const media_input *input, const uint64_t **end_us, size_t *count);
 iorc io_view_segment(const media_input *input, size_t segment, const uint8_t **data, size_t *size);
 void io_view_prefetch(const media_input *input, size_t segment, bool retain_only);

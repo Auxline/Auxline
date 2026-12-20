@@ -179,27 +179,13 @@ static unsigned shape(float *x, int n, int k, uint32_t v) {
  const uint16_t *rows = u_offset + n;
  for(; n > 2 && k > 2; n--, x++, rows--) {
   const uint32_t *row = u_data + *rows;
-  uint32_t top = row[k + 1], zero = row[k];
-  if(v >= zero && v < top) {
-   *x = 0;
-   v -= zero;
-   continue;
-  }
-  int neg = v >= top;
+  const uint32_t top = row[k + 1];
+  const bool neg = v >= top;
   if(neg) v -= top;
-  if(v >= row[k - 1]) {
-   v -= row[--k];
-   *x = neg ? -1.f : 1.f;
-   ++energy;
-   continue;
-  }
-  const uint32_t *first = row;
-  for(unsigned len = (unsigned)(k - 1); len > 1;) {
-   unsigned half = len >> 1;
-   first += first[half] <= v ? half : 0;
-   len -= half;
-  }
-  int a = (int)(first - row);
+  int a = k - 3;
+  if(v >= row[a]) a = k - (v < row[k]) - (v < row[k - 1]) - (v < row[k - 2]);
+  else
+   while(v < row[a]) --a;
   int y = k - a;
   energy += (unsigned)(y * y);
   v -= row[a];
@@ -224,7 +210,6 @@ static unsigned shape(float *x, int n, int k, uint32_t v) {
   x[1] = (float)(v & 1 ? a : -a);
   return energy + (unsigned)(a * a + y * y);
  }
- memset(x, 0, (size_t)n * sizeof *x);
  if(k <= 1) {
   if(k) unit_pulse(x, n, v, 1.f);
   return energy + (unsigned)k;
@@ -285,7 +270,6 @@ static unsigned part(struct spec *s, float *x, const float *fold, int n, int b, 
   s->room -= cache[q] + 1;
   unsigned cm = 0;
   if(k == 1) {
-   memset(x, 0, (size_t)n * sizeof *x);
    unsigned pos = unit_pulse(x, n, code, g);
    cm = blocks == 1 ? 1 : 1u << (pos / (unsigned)(n / blocks));
   } else {
@@ -304,10 +288,7 @@ static unsigned part(struct spec *s, float *x, const float *fold, int n, int b, 
  }
  unsigned full = (1u << blocks) - 1;
  fill &= full;
- if(!fill) {
-  memset(x, 0, (size_t)n * sizeof *x);
-  return 0;
- }
+ if(!fill) return 0;
  for(int k = 0; k < n; k++) {
   uint32_t r = randstep(s->seed);
   if(fold) x[k] = fold[k] + ((r & 0x8000) ? 1.f / 256 : -1.f / 256);

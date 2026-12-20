@@ -241,8 +241,7 @@ static iorc http_src_ensure(httpctx *context) {
  if(context->expected_size && context->expected_size < initial_limit) initial_limit = context->expected_size;
  return http_source_fetch(context, 0, initial_limit);
 }
-static const uint8_t *http_source_borrow(void *opaque, size_t count) {
- httpctx *context = opaque;
+static const uint8_t *http_pending_view(const httpctx *context, size_t *size) {
  const uint64_t first = context->pending_first;
  const size_t received = context->progress;
  if(!context->pending_size || context->ranges.block_count || context->input.position < first) return nullptr;
@@ -250,9 +249,15 @@ static const uint8_t *http_source_borrow(void *opaque, size_t count) {
  if(offset >= received) return nullptr;
  const size_t available = received - (size_t)offset;
  const size_t start = (size_t)offset % progress_window;
- if(available > progress_window || count > available || count > progress_window - start) return nullptr;
- context->input.position += count;
+ if(available > progress_window) return nullptr;
+ *size = available < progress_window - start ? available : progress_window - start;
  return context->pending_window + start;
+}
+static const uint8_t *http_source_borrow(void *opaque, size_t *available) {
+ httpctx *context = opaque;
+ if(!context->random_access) return nullptr;
+ if(context->ranges.block_count) return http_blocks_find(&context->ranges, context->input.position, available);
+ return http_pending_view(context, available);
 }
 static iorc http_source_read(void *opaque, uint8_t *buffer, size_t capacity, size_t *read) {
  httpctx *context = opaque;
@@ -266,8 +271,9 @@ static iorc http_source_read(void *opaque, uint8_t *buffer, size_t capacity, siz
   if(status != io_ok) return status;
  }
  if(context->input.position >= context->total) return io_eof;
- data = http_source_borrow(context, capacity);
- if(data) {
+ data = http_pending_view(context, &available);
+ if(data && capacity <= available) {
+  context->input.position += capacity;
   if(capacity == 2) memcpy(buffer, data, 2);
   else memcpy(buffer, data, capacity);
   *read = capacity;

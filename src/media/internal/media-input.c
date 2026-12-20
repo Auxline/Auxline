@@ -29,7 +29,6 @@ iorc in_begin_op(media_input *input, cancel_token *cancel, uint64_t deadline_ns)
  if(cancel_wanted(cancel)) return io_cancelled;
  unsigned char phase = idle;
  if(!atomic_compare_exchange_strong_explicit(&input->phase, &phase, opening, memory_order_acq_rel, memory_order_acquire)) return io_busy;
- input_retain(input);
  input->cancel = cancel;
  input->deadline_ns = deadline_ns;
  if(input->ops->begin_operation) input->ops->begin_operation(input->context);
@@ -41,7 +40,6 @@ iorc in_begin_op(media_input *input, cancel_token *cancel, uint64_t deadline_ns)
 void in_end_op(media_input *input) {
  if(input->ops->cancel && cancel_wanted(input->cancel)) input->ops->cancel(input->context);
  atomic_store_explicit(&input->phase, idle, memory_order_release);
- input_release(input);
 }
 iorc media_input_check(const media_input *input) {
  if(atomic_load_explicit(&input->phase, memory_order_acquire) != active) return io_invalid_state;
@@ -87,13 +85,13 @@ static iorc input_size(const media_input *input, uint64_t *size, bool view) {
 }
 iorc media_input_size(const media_input *input, uint64_t *size) { return input_size(input, size, false); }
 iorc io_view_size(const media_input *input, uint64_t *size) { return input_size(input, size, true); }
-iorc io_view_borrow(const media_input *input, size_t count, const uint8_t **data) {
+iorc io_view_borrow(const media_input *input, const uint8_t **data, size_t *available) {
  *data = nullptr;
- if(!input->ops->borrow || atomic_load_explicit(&input->references, memory_order_acquire) != 2) return io_ok;
+ if(!input->ops->borrow || atomic_load_explicit(&input->references, memory_order_acquire) != 1) return io_ok;
  const iorc status = media_input_check(input);
  if(status != io_ok) return status;
- *data = input->ops->borrow(input->context, count);
- return *data ? media_input_check(input) : io_ok;
+ *data = input->ops->borrow(input->context, available);
+ return io_ok;
 }
 iorc io_view_segments(const media_input *input, const uint64_t **end_us, size_t *count) {
  const iorc status = media_input_check(input);

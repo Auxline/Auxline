@@ -7,7 +7,7 @@
 #include <stdint.h>
 typedef struct in_ops {
  iorc (*read)(void *context, uint8_t *buffer, size_t capacity, size_t *read);
- const uint8_t *(*borrow)(void *context, size_t count);
+ const uint8_t *(*borrow)(void *context, size_t *available);
  iorc (*seek)(void *context, uint64_t position);
  bool (*can_seek)(const void *context);
  iorc (*size)(void *context, uint64_t *size);

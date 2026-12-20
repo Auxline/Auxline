@@ -7,7 +7,7 @@ static constexpr size_t timescale_seq = 1440;
 static constexpr size_t ts_overlap = 240;
 static constexpr size_t timescale_seek = 360;
 static constexpr size_t ts_seek_step = 2;
-static constexpr size_t ts_match_group = 12;
+static constexpr size_t ts_match_group = 20;
 static constexpr size_t ts_step_out = timescale_seq - ts_overlap;
 static constexpr size_t ts_out_cap = 4096;
 struct MediaTimescale {

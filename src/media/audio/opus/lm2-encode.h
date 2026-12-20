@@ -54,12 +54,9 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
   }
   if(batch && batch <= k - sum) {
    sum += batch;
-   for(int j = 0; j < n; j++) {
-    if(score[j] >= cutoff) {
-     ++y[j];
-     if(sum < k) score[j] = fabsf(x[j]) / ((float)y[j] + .5f);
-    }
-   }
+   for(int j = 0; j < n; j++) y[j] += score[j] >= cutoff;
+   if(sum < k)
+    for(int j = 0; j < n; j++) score[j] = fabsf(x[j]) / ((float)y[j] + .5f);
   }
   while(sum < k) {
    float hi = -1;
