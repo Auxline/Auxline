@@ -74,9 +74,7 @@ media_result yt_cast_resolve(sources_host *host, strview form, strview direct, s
  if(!json) return error_oom(error);
  strview body = {};
  HttpReply *owner = nullptr;
- const int64_t started = webcurl_now_ms();
  const media_result status = fetch_tv(host, "https://cipher.kikkia.dev/resolve_url", (strview){json, length}, (strview){}, nullptr, 0, &body, &owner, error);
- if(status != result_ok) log_line(log_debug, "youtube", "cipher · url · failed · %s", log_ms(webcurl_now_ms() - started).text);
  free(json);
  if(status != result_ok) return status;
  *resolved = yyjson_read(body.data, body.size, 0);
@@ -105,7 +103,6 @@ media_result yt_tv_media(sources_host *host, strview id, youtube_client client, 
  snprintf(script, sizeof(script), "https://www.youtube.com%s", path);
  char sts_payload[sizeof(script) + 32];
  const int sts_length = snprintf(sts_payload, sizeof(sts_payload), "{\"player_url\":\"%s\"}", script);
- const int64_t started = webcurl_now_ms();
  status = fetch_tv(host, "https://cipher.kikkia.dev/get_sts", (strview){sts_payload, (size_t)sts_length}, (strview){}, nullptr, 0, &body, &owner, error);
  uint64_t timestamp = 0;
  if(status == result_ok) {
@@ -114,7 +111,6 @@ media_result yt_tv_media(sources_host *host, strview id, youtube_client client, 
   timestamp = sig_timestamp(yyjson_obj_get(yyjson_doc_get_root(sts_doc), "sts"));
   yyjson_doc_free(sts_doc);
  }
- if(!timestamp) log_line(log_debug, "youtube", "cipher · sts · failed · %s", log_ms(webcurl_now_ms() - started).text);
  if(status != result_ok) return status;
  if(!timestamp) return error_set(error, media_unsupported, error_no_source, "youtube player timestamp unavailable");
  char payload[1024];

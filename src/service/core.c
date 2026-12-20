@@ -36,7 +36,7 @@ static bool reply_literal(route_reply *response, const char *content_type, const
 }
 static bool response_error(route_reply *response, int status, const char *message, strview path) {
  const char *reason = http_reason((unsigned)status);
- if(status >= 400 && status < 500) log_line(status == 404 ? log_debug : log_warn, "http", "rejected · %d · %.*s · %s", status, (int)path.size, path.data, message);
+ if(status >= 400 && status < 500 && status != 404) log_line(log_debug, "http", "rejected · %d · %.*s · %s", status, (int)path.size, path.data, message);
  json_reply_free(&response->body);
  response->status = status;
  response->content_type = "application/json";

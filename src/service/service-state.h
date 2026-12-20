@@ -25,8 +25,6 @@ struct Service {
  struct livelyrics *live_lyrics;
  uint64_t next_dog_ms;
  uint64_t next_stats_ms;
- uint64_t next_log_ms;
- bool stats_active;
 };
 typedef struct player_result {
  int status;

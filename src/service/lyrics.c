@@ -106,16 +106,9 @@ static unsigned load(LyricsRuntime *runtime, lyricsjob *job) {
   else if(code == 404) status = 204;
   else if(code == 429 || code == 503) status = 503;
  }
- const int64_t ms = webcurl_now_ms() - started_ms;
- const bool slow = status == 200 && ms >= 1000;
- if(slow || log_enabled(log_debug)) {
-  log_line(slow ? log_warn : log_debug, "lyrics", "%slrclib · %.*s · %.*s · %s · %s", slow ? "slow · " : "", (int)job->author.size, job->author.data, (int)job->title.size,
-           job->title.data,
-           status == 200   ? "matched"
-           : status == 204 ? "no match"
-                           : "failed",
-           log_ms(ms).text);
- }
+ if(status >= 500 && !cancelled(runtime))
+  log_line(log_warn, "lyrics", "lrclib · %.*s · %.*s · failed · %s", (int)job->author.size, job->author.data, (int)job->title.size, job->title.data,
+           log_ms(webcurl_now_ms() - started_ms).text);
  reply_free(body);
  return status;
 }

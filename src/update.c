@@ -12,12 +12,8 @@ static HttpReply *github(strview url, strview accept) {
  HttpReply *body = nullptr;
  long code = 0;
  media_error_view error = {};
- if(sources_fetch(&request, &body, &code, &error) != result_ok) {
-  log_line(log_warn, "server", "update check failed · %.*s", (int)error.detail.size, error.detail.data);
-  return nullptr;
- }
+ if(sources_fetch(&request, &body, &code, &error) != result_ok) return nullptr;
  if(code == 200) return body;
- log_line(log_warn, "server", "update check failed · http %ld", code);
  reply_free(body);
  return nullptr;
 }

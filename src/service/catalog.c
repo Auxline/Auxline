@@ -23,7 +23,7 @@ static bool send_json(ws_reply *response, unsigned int status, const jsonreply *
 }
 static void send_status(ws_reply *response, bool v1, unsigned int status, const char *reason, const char *message) {
  const char *path = v1 ? "/v1/loadtracks" : "/v4/loadtracks";
- if(status >= 400 && status < 500) log_line(status == 404 ? log_debug : log_warn, "http", "rejected · %u · %s · %s", status, path, message);
+ if(status >= 400 && status < 500 && status != 404) log_line(log_debug, "http", "rejected · %u · %s · %s", status, path, message);
  jsonreply body = {};
  if(!write_error((int)status, text_from(reason), text_from(message), text_from(path), wall_ms(), &body)) {
   log_line(log_error, "http", "load error · encode failed · %u", status);
@@ -46,7 +46,7 @@ static char *log_id(char *id) {
  char *param = strpbrk(id, "?#");
  while(param && (*param == '?' || *param == '&')) {
   char *end = param + 1 + strcspn(param + 1, "&#");
-  if(strncmp(param + 1, "si=", 3)) param = end;
+  if(strncmp(param + 1, "si=", 3) && strncmp(param + 1, "drli=", 5) && !(end - param == 8 && !strncmp(param + 1, "list=LM", 7))) param = end;
   else if(*end == '&') memmove(param + 1, end + 1, strlen(end + 1) + 1);
   else memmove(param, end, strlen(end) + 1);
  }
@@ -65,17 +65,17 @@ static void complete(void *data, media_result status, const media_load_result *r
  if(status == result_ok) {
   results_view(result, &view);
   const int64_t ms = now - request->started_ms;
-  const bool slow = ms >= 1500;
   ok = response_load(&view, &body);
-  if(ok && (slow || log_enabled(log_debug))) {
-   log_line(slow ? log_warn : log_debug, "load", "%s%s · %zu track%s · %s", slow ? "slow · " : "", log_id(request->identifier), view.track_count, view.track_count == 1 ? "" : "s",
-            log_ms(ms).text);
+  if(ok && log_enabled(log_debug)) {
+   log_line(log_debug, "load", "%s · %zu track%s · %s", log_id(request->identifier), view.track_count, view.track_count == 1 ? "" : "s", log_ms(ms).text);
   }
  } else {
   if(error && error->detail.data) failure = *error;
   else if(status == media_unsupported) { failure.code = error_no_source; }
-  const strview reason = failure.detail.size ? failure.detail : (strview){"unsupported source", 18};
-  log_line(log_warn, "load", "failed · %s · %.*s", log_id(request->identifier), (int)reason.size, reason.data);
+  if(status != media_unsupported) {
+   const strview reason = failure.detail.size ? failure.detail : (strview){"unsupported source", 18};
+   log_line(log_warn, "load", "failed · %s · %.*s", log_id(request->identifier), (int)reason.size, reason.data);
+  }
   ok = reply_load_failure(failure.code, &body);
  }
  if(!ok) send_status(request->response, request->v1, 500, "Internal Server Error", "could not serialize source result");

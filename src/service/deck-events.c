@@ -102,11 +102,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   history->snapshot.position_ms = event->position_ms;
   metric_end(event->end_reason);
   const strview end = end_reason_of(event->end_reason);
-  deck_log_track(log_info, "ended", guild_id, &history->snapshot.track->view,
-                 event->end_reason == end_finished ? text_from("")
-                 : event->end_reason == end_failed ? text_from("load failed")
-                                                   : end,
-                 0);
+  if(event->end_reason != end_failed) deck_log_track(log_info, "ended", guild_id, &history->snapshot.track->view, event->end_reason == end_finished ? text_from("") : end, 0);
   if(deliver_events && reply_track_end(guild_id, &history->snapshot, end, &response)) deck_send_reply(service, session_id, &response);
   history_remove(entry, event->track_gen);
   return true;
@@ -151,12 +147,11 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   const plr *player = registry_set_voice(service->registry, session_id, guild_id, event->voice_gen, &event->voice_status, now_ms);
   if(!player) return true;
   if(event->voice_status.ready && !entry->voice_ready) {
-   if(!entry->voice_lost)
-    log_line(log_debug, "voice", "ready · %.*s%s%s", (int)guild_id.size, guild_id.data, event->voice_status.ping_ms >= 0 ? " · " : "",
-             event->voice_status.ping_ms >= 0 ? log_ms(event->voice_status.ping_ms).text : "");
-   else if(entry->voice_lost_ms && event->voice_ms >= entry->voice_lost_ms)
-    log_line(log_info, "voice", "resumed · %.*s · %s", (int)guild_id.size, guild_id.data, log_ms((int64_t)(event->voice_ms - entry->voice_lost_ms)).text);
-   else log_line(log_info, "voice", "resumed · %.*s", (int)guild_id.size, guild_id.data);
+   if(entry->voice_lost) {
+    if(entry->voice_lost_ms && event->voice_ms >= entry->voice_lost_ms)
+     log_line(log_info, "voice", "resumed · %.*s · %s", (int)guild_id.size, guild_id.data, log_ms((int64_t)(event->voice_ms - entry->voice_lost_ms)).text);
+    else log_line(log_info, "voice", "resumed · %.*s", (int)guild_id.size, guild_id.data);
+   }
    entry->voice_lost = false;
   } else if(!event->voice_status.connected && entry->voice_ready) {
    metric_drop();

@@ -75,7 +75,7 @@ static bool on_ws_upgrade(void *user_data, const ws_req *request, unsigned int *
  if(!text_is(text_view(request->method, request->method_length), "GET")) return reject_ws(reject_status, reject_body, 405, "{\"error\":\"Method Not Allowed\"}");
  if(!versioned_path(text_view(request->path, request->path_length), "websocket")) return reject_ws(reject_status, reject_body, 404, "{\"error\":\"Not Found\"}");
  if(!authorize(adapter->service, request_header(request, "Authorization"))) {
-  log_line(log_warn, "server", "unauthorized · websocket");
+  log_line(log_debug, "server", "unauthorized · websocket");
   return reject_ws(reject_status, reject_body, 401, "{\"error\":\"Unauthorized\"}");
  }
  if(!discord_id_valid(request_header(request, "user-id"))) return reject_ws(reject_status, reject_body, 400, "{\"error\":\"invalid user-id header\"}");

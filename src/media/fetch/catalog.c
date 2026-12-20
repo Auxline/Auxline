@@ -154,15 +154,11 @@ static media_result select_play(media_catalog *catalog, const trackref *track, c
                       : text_is(track->source_name, "deezer")    ? "deezer"
                                                                  : "spotify";
  media_result status = sources_resolve(source, (strview){query, size}, true, cancel, started + 20000, &builder, &source_error);
- if(status != result_ok) {
-  log_line(log_debug, name, "failed · %.*s · %s", (int)source_error.detail.size, source_error.detail.data, log_ms(webcurl_now_ms() - started).text);
-  return copy_source_error(error, &source_error, status);
- }
+ if(status != result_ok) return copy_source_error(error, &source_error, status);
  load_result_view matches;
  results_view(builder, &matches);
  const trackref *match = catalog_best_match(track, &matches);
  if(match) log_line(log_debug, name, "match · %.*s · %s", (int)match->identifier.size, match->identifier.data, log_ms(webcurl_now_ms() - started).text);
- else log_line(log_debug, name, "no match · %s", log_ms(webcurl_now_ms() - started).text);
  if(cancel_wanted(cancel)) status = error_set(error, result_cancelled, error_cancelled, "playback selection cancelled");
  else if(match && text_equal(match->source_name, source->name)) status = make_identity(source, match->identifier, false, out);
  else status = error_set(error, op_failed, error_no_matches, "no playable youtube catalog match");

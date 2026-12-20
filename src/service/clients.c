@@ -154,22 +154,6 @@ void service_tick(Service *service, uint64_t now_ms) {
  service_prune(service, now_ms);
  if(service->lyrics) lyrics_tick(service, now_ms);
  for(size_t i = 0; i < service->connected_count; ++i) release_held(service, &service->clients[i], true);
- if(now_ms >= service->next_log_ms) {
-  service->next_log_ms = now_ms + 300'000U;
-  size_t players = 0;
-  size_t playing = 0;
-  statssnap snapshot;
-  registry_counts(service->registry, &players, &playing);
-  const bool active = players != 0 || service->connected_count != 0;
-  const bool was_active = service->stats_active;
-  service->stats_active = active;
-  if(active || was_active) {
-   stats_sample(service->stats, players, playing, &snapshot);
-   const double cpu = snapshot.process_load * 100.0;
-   log_line(log_debug, "stats", "%zu player%s · %zu playing · %zu session%s · cpu %.*f%% · mem %" PRIu64 " MB", players, players == 1 ? "" : "s", playing, service->connected_count,
-            service->connected_count == 1 ? "" : "s", cpu < 1.0 ? 2 : 0, cpu, snapshot.memory.used_bytes / (1024U * 1024U));
-  }
- }
  if(now_ms < service->next_stats_ms) return;
  size_t index = 0;
  while(index < service->connected_count && service->clients[index].v1) ++index;

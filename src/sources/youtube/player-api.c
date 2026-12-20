@@ -149,11 +149,10 @@ media_result sources_media(sources_host *host, strview id, uint32_t attempt, str
    yyjson_doc *doc = nullptr;
    status = yt_player_request(host, id, &doc, error);
    if(status == result_ok && visitor_limited(yyjson_doc_get_root(doc))) {
-    log_line(log_debug, "youtube", "visionos · %.*s · visitor limited · retrying", (int)id.size, id.data);
     yyjson_doc_free(doc);
     visitor_invalidate();
     status = yt_player_request(host, id, &doc, error);
-    if(status == result_ok && visitor_limited(yyjson_doc_get_root(doc))) status = error_set(error, media_rejected, access_err, "youtube visitor in limited googlevideo experiment");
+    if(status == result_ok && visitor_limited(yyjson_doc_get_root(doc))) status = error_set(error, media_rejected, access_err, "visitor in limited experiment");
    }
    if(status == result_ok) status = yt_select_audio(host, yyjson_doc_get_root(doc), attempt, requested, error);
    yyjson_doc_free(doc);
@@ -165,7 +164,7 @@ media_result sources_media(sources_host *host, strview id, uint32_t attempt, str
   while(!stop && next < youtube_client_count && attempt && youtube_clients[next] != youtube_visionos) ++next;
   const strview detail = status == result_ok ? (strview){} : error->detail.size ? error->detail : text_from("failed");
   if(!stop && next < youtube_client_count)
-   log_line(log_warn, "youtube", "%s failed · %.*s · %.*s · %s · trying %s", names[youtube_clients[i]], (int)id.size, id.data, (int)detail.size, detail.data,
+   log_line(log_debug, "youtube", "%s failed · %.*s · %.*s · %s · trying %s", names[youtube_clients[i]], (int)id.size, id.data, (int)detail.size, detail.data,
             log_ms(webcurl_now_ms() - started).text, names[youtube_clients[next]]);
   else if(log_enabled(log_debug))
    log_line(log_debug, "youtube", "%s · %.*s%s%.*s · %s", names[youtube_clients[i]], (int)id.size, id.data, detail.size ? " · " : "", (int)detail.size,
