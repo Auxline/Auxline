@@ -39,10 +39,6 @@ static bool cancel_latched(void *context) {
 static webcurl_bytes bytes(const char *data, size_t size) { return (webcurl_bytes){(const uint8_t *)data, size}; }
 static webcurl_bytes literal(const char *data) { return bytes(data, strlen(data)); }
 bool http_init(void) { return web_tls_context() != nullptr; }
-void fetch_close(fetch_session *session) {
- xferfree(session->transfer);
- *session = (fetch_session){};
-}
 media_result sources_fetch(const fetch_request *request, httpreply **body, long *http_status, media_error_view *error) {
  *body = nullptr;
  *http_status = 0;
@@ -64,7 +60,6 @@ media_result sources_fetch(const fetch_request *request, httpreply **body, long 
  }
  const media_web_check check = {provider_op_check, request};
  webcurl_result result = wc_invalid;
- fetch_session *session = request->session;
  web_transfer *transfer = nullptr;
  httpreply *response = nullptr;
  long status = 0;
@@ -78,7 +73,7 @@ media_result sources_fetch(const fetch_request *request, httpreply **body, long 
  webcurl_field fields[37] = {{literal("Host"), bytes(authority, authority_size)},
                              {literal("User-Agent"), request->user_agent.size ? bytes(request->user_agent.data, request->user_agent.size) : literal(useragent)},
                              {literal("Accept-Encoding"), literal("gzip")},
-                             {literal("Connection"), literal(session ? "keep-alive" : "close")}};
+                             {literal("Connection"), literal("keep-alive")}};
  size_t field_count = 4;
  bool has_accept = false;
  for(size_t index = 0; index < request->header_count; ++index) {
@@ -106,16 +101,11 @@ media_result sources_fetch(const fetch_request *request, httpreply **body, long 
                                        .body = bytes(request->body.data, request->body.size),
                                        .fields = fields,
                                        .field_count = field_count};
- if(session) {
-  if(session->transfer && (!web_reusable(session->transfer) || strcmp(session->host, url->host))) fetch_close(session);
-  transfer = session->transfer;
-  session->transfer = nullptr;
- }
+ transfer = xfertake(url);
  bool reused = transfer != nullptr;
- bool fully_read = false;
  for(;;) {
   result = reused ? xferretry(transfer, &wire_request, &check, connect_by) : xferopen(url, &wire_request, false, &check, connect_by, &transfer);
-  if(result == wc_ok) result = fetch_receive(request, transfer, response, deadline, &status, &fully_read);
+  if(result == wc_ok) result = fetch_receive(request, transfer, response, deadline, &status);
   if(result == wc_ok) break;
   if(!reused || status || opcancelled(request) || (result != wc_io_error && result != wc_tls_error && result != wc_invalid)) goto cleanup;
   xferfree(transfer);
@@ -126,15 +116,8 @@ media_result sources_fetch(const fetch_request *request, httpreply **body, long 
  *body = response;
  response = nullptr;
  final_status = result_ok;
- const bool redirect = request->method == fetch_get && request->redirurl && request->redirurl[0] && status >= 300 && status < 400;
- if(session && fully_read && (status == 200 || redirect) && web_reusable(transfer)) {
-  xferdone(transfer);
-  session->transfer = transfer;
-  memcpy(session->host, url->host, strlen(url->host) + 1U);
-  transfer = nullptr;
- }
 cleanup:
- xferfree(transfer);
+ xferpark(transfer);
  reply_free(response);
  free(url);
  if(final_status == result_ok) return final_status;

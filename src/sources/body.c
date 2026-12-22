@@ -157,7 +157,7 @@ static void copy_header(const webcurl_http_head *head, const char *name, char *o
  webcurl_bytes value;
  if(webcurl_http_find(head, name, &value) == 1 && value.len < capacity) text_copyz(out, (strview){(const char *)value.data, value.len});
 }
-webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfer, httpreply *response, int64_t deadline, long *http_status, bool *fully_read) {
+webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfer, httpreply *response, int64_t deadline, long *http_status) {
  const media_web_check check = {provider_op_check, request};
  webcurl_result result = wc_ok;
  gzip_state *gzip = nullptr;
@@ -207,7 +207,6 @@ webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfe
     result = inflate_body(request, response, reader, gzip, &check_after, (webcurl_bytes){}, deadline);
     if(result == wc_ok || result == wc_done) result = gzip->ended ? wc_ok : wc_invalid;
    } else result = wc_ok;
-   *fully_read = result == wc_ok;
    break;
   } else {
    break;

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stddefer.h>
 #include <stdlib.h>
+#include <string.h>
 #include <threads.h>
 typedef struct web_resolution {
  atomic_uint references;
@@ -120,7 +121,11 @@ struct web_transfer {
  web_resolution *resolution;
  webcurl_http_client *client;
  webcurl_loop *loop;
+ int64_t parked;
  uint32_t interest;
+ uint16_t port;
+ bool tls;
+ char host[url_host_max + 1];
 };
 void xferfree(web_transfer *transfer) {
  if(!transfer) return;
@@ -135,6 +140,37 @@ void xferdone(web_transfer *transfer) {
   transfer->resolution = nullptr;
  }
 }
+static once_flag idle_once = ONCE_FLAG_INIT;
+static mtx_t idle_mutex;
+static web_transfer *idle[16];
+static void idle_init(void) { mtx_init(&idle_mutex, mtx_plain); }
+web_transfer *xfertake(const webcurl_url *url) {
+ call_once(&idle_once, idle_init);
+ mtx_lock(&idle_mutex);
+ defer mtx_unlock(&idle_mutex);
+ for(size_t i = 0; i < _Countof(idle) && idle[i]; ++i) {
+  web_transfer *transfer = idle[i];
+  if(transfer->port != url->port || transfer->tls != url->tls || strcmp(transfer->host, url->host) || webcurl_now_ms() - transfer->parked > 170000) continue;
+  memmove(idle + i, idle + i + 1, (_Countof(idle) - 1 - i) * sizeof(*idle));
+  idle[_Countof(idle) - 1] = nullptr;
+  return transfer;
+ }
+ return nullptr;
+}
+void xferpark(web_transfer *transfer) {
+ if(!web_reusable(transfer)) {
+  xferfree(transfer);
+  return;
+ }
+ xferdone(transfer);
+ transfer->parked = webcurl_now_ms();
+ mtx_lock(&idle_mutex);
+ web_transfer *oldest = idle[_Countof(idle) - 1];
+ memmove(idle + 1, idle, (_Countof(idle) - 1) * sizeof(*idle));
+ *idle = transfer;
+ mtx_unlock(&idle_mutex);
+ xferfree(oldest);
+}
 bool web_reusable(const web_transfer *transfer) { return transfer && canreuse(transfer->client); }
 webcurl_result xferretry(web_transfer *transfer, const webcurl_request *request, const media_web_check *check, int64_t deadline) {
  const webcurl_result checked = webdeadline(check, deadline);
@@ -148,6 +184,9 @@ webcurl_result xferopen(const webcurl_url *url, const webcurl_request *request, 
  web_transfer *transfer = calloc(1, sizeof(*transfer));
  if(!transfer) return wc_nomem;
  defer xferfree(transfer);
+ transfer->port = url->port;
+ transfer->tls = url->tls;
+ memcpy(transfer->host, url->host, sizeof(transfer->host));
  web_resolution *resolution = calloc(1, sizeof(*resolution));
  if(!resolution) return wc_nomem;
  atomic_init(&resolution->references, 1);

@@ -12,6 +12,8 @@ webcurl_result xferopen(const webcurl_url *url, const webcurl_request *request, 
 void xferfree(web_transfer *transfer);
 void xferdone(web_transfer *transfer);
 bool web_reusable(const web_transfer *transfer);
+[[nodiscard]] web_transfer *xfertake(const webcurl_url *url);
+void xferpark(web_transfer *transfer);
 webcurl_result xferretry(web_transfer *transfer, const webcurl_request *request, const media_web_check *check, int64_t deadline);
 webcurl_result xferstep(web_transfer *transfer, const media_web_check *check, int64_t deadline, webcurl_bytes *body);
 const webcurl_http_head *xferhead(const web_transfer *transfer);

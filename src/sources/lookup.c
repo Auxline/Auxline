@@ -25,19 +25,14 @@ bool search_append(char *output, size_t capacity, size_t *length, const char *da
  return true;
 }
 bool token_char(char c) { return ascii_alnum((unsigned char)c) || c == '-' || c == '_'; }
-media_result search_get_session(const search_context *context, fetch_session *session, strview url, const strview *headers, size_t header_count, httpreply **body, long *code,
-                                media_error_view *error) {
+media_result search_get(const search_context *context, strview url, const strview *headers, size_t header_count, httpreply **body, long *code, media_error_view *error) {
  const fetch_request request = {.url = url,
                                 .user_agent = text_from(browserua),
                                 .headers = headers,
                                 .header_count = header_count,
                                 .is_cancelled = context->is_cancelled,
-                                .cancel_context = context->cancel_context,
-                                .session = session};
+                                .cancel_context = context->cancel_context};
  return sources_fetch(&request, body, code, error);
-}
-media_result search_get(const search_context *context, strview url, const strview *headers, size_t header_count, httpreply **body, long *code, media_error_view *error) {
- return search_get_session(context, nullptr, url, headers, header_count, body, code, error);
 }
 bool token_copy(anonymous_token *token, bool refresh, char *output) {
  if(!token->length || (refresh && !strcmp(token->value, output)) || (token->expires_ms && token->expires_ms - INT64_C(60000) <= wall_ms())) return false;

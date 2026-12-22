@@ -95,10 +95,9 @@ media_result appletoken(const search_context *context, bool refresh, char *outpu
  mtx_lock(&apple_token.mutex);
  defer mtx_unlock(&apple_token.mutex);
  if(token_copy(&apple_token, refresh, output)) return result_ok;
- fetch_session session = {};
  httpreply *page = nullptr;
  long code = 0;
- media_result status = search_get_session(context, &session, text_from("https://music.apple.com/us/new"), nullptr, 0, &page, &code, error);
+ media_result status = search_get(context, text_from("https://music.apple.com/us/new"), nullptr, 0, &page, &code, error);
  if(status == result_ok && code != 200) status = error_set(error, media_rejected, error_network, "apple music page request failed");
  char script_url[search_url_len] = "https://music.apple.com";
  size_t script_length = strlen(script_url);
@@ -113,7 +112,7 @@ media_result appletoken(const search_context *context, bool refresh, char *outpu
  bool found = false;
  if(status == result_ok) {
   httpreply *script = nullptr;
-  status = search_get_session(context, &session, (strview){script_url, script_length}, nullptr, 0, &script, &code, error);
+  status = search_get(context, (strview){script_url, script_length}, nullptr, 0, &script, &code, error);
   const strview js = status == result_ok && code == 200 ? reply_text(script) : (strview){};
   for(size_t at = search_find(js, 0, "eyJ"); at != SIZE_MAX && !found; at = search_find(js, at + 1U, "eyJ")) {
    size_t end = at, dots = 0, payload_start = 0, payload_end = 0;
@@ -134,7 +133,6 @@ media_result appletoken(const search_context *context, bool refresh, char *outpu
   }
   reply_free(script);
  }
- fetch_close(&session);
  if(status == result_ok && !found) status = error_set(error, media_rejected, error_network, "apple music anonymous token was not found");
  return status;
 }

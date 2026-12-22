@@ -21,7 +21,7 @@ media_result bc_search_page(strview id, cancel_check cancelled, void *context, y
  if(!json) return result_oom;
  media_result status = public_json(text_from("https://bandcamp.com/api/bcsearch_public_api/1/"
                                              "autocomplete_elastic"),
-                                   (strview){json, length}, cancelled, context, nullptr, doc, error);
+                                   (strview){json, length}, cancelled, context, doc, error);
  free(json);
  return status;
 }
@@ -33,11 +33,10 @@ typedef struct bc_search_lane {
 } bc_search_lane;
 static int bc_search_fetch(void *opaque) {
  bc_search_lane *lane = opaque;
- fetch_session session = {};
  for(size_t i = lane->begin; i < lane->count; i += lane->stride) {
   bc_search_item *item = &lane->items[i];
   yyjson_doc *doc = nullptr;
-  item->status = bc_details(item->band_id, item->track_id, &session, lane->cancelled, lane->context, &doc, &item->error);
+  item->status = bc_details(item->band_id, item->track_id, lane->cancelled, lane->context, &doc, &item->error);
   if(item->status == result_ok && bc_search_parse(item, doc)) {
    strview *fields[] = {&item->title, &item->author};
    if(!pack_text(0, fields, _Countof(fields), false)) {
@@ -47,7 +46,6 @@ static int bc_search_fetch(void *opaque) {
   }
   yyjson_doc_free(doc);
  }
- fetch_close(&session);
  return 0;
 }
 media_result bc_results(results_builder *builder, yyjson_doc *doc, cancel_check cancelled, void *context, media_error_view *error) {

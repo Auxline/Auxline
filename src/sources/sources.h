@@ -37,7 +37,6 @@ struct sources_host {
  int64_t deadline;
  results_builder *builder;
  ref_view *media;
- fetch_session session;
 };
 bool publish_media(sources_host *host, ref_view media);
 bool srccancelled(void *opaque);

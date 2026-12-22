@@ -86,7 +86,7 @@ typedef struct sc_batch {
 static int fetch_batch(void *context) {
  sc_batch *batch = context;
  yyjson_doc *document = nullptr;
- batch->status = sc_fetch_tracks(batch->ids, batch->count, nullptr, batch->is_cancelled, batch->cancel_context, &document, &batch->error);
+ batch->status = sc_fetch_tracks(batch->ids, batch->count, batch->is_cancelled, batch->cancel_context, &document, &batch->error);
  if(batch->status == result_ok) {
   size_t index, max;
   yyjson_val *candidate;

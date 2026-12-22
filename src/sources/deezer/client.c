@@ -70,14 +70,13 @@ static bool share_target(char *buffer, size_t length, strview *decoded) {
  *decoded = (strview){buffer, used};
  return true;
 }
-static media_result fetch_url(const char *url, size_t url_length, cancel_check is_cancelled, void *cancel_context, fetch_session *session, char *location, size_t location_cap,
-                              httpreply **body, media_error_view *error) {
+static media_result fetch_url(const char *url, size_t url_length, cancel_check is_cancelled, void *cancel_context, char *location, size_t location_cap, httpreply **body,
+                              media_error_view *error) {
  const bool share = location != nullptr;
  const fetch_request request = {
  .url = {url, url_length},
  .is_cancelled = is_cancelled,
  .cancel_context = cancel_context,
- .session = session,
  .redirurl = location,
  .redirmax = location_cap,
  };
@@ -96,13 +95,13 @@ static media_result fetch_url(const char *url, size_t url_length, cancel_check i
  if(http_status >= 400) return error_set(error, media_rejected, bad_media_err, "deezer rejected the catalog request");
  return error_set(error, media_rejected, bad_media_err, "deezer returned an unexpected response");
 }
-static media_result fetch(const char *url, size_t url_length, cancel_check is_cancelled, void *cancel_context, fetch_session *session, httpreply **body, media_error_view *error) {
- return fetch_url(url, url_length, is_cancelled, cancel_context, session, nullptr, 0, body, error);
+static media_result fetch(const char *url, size_t url_length, cancel_check is_cancelled, void *cancel_context, httpreply **body, media_error_view *error) {
+ return fetch_url(url, url_length, is_cancelled, cancel_context, nullptr, 0, body, error);
 }
 static media_result resolve_share_link(strview identifier, cancel_check is_cancelled, void *cancel_context, char *destination, size_t capacity, deezer_resource *resource,
                                        media_error_view *error) {
  httpreply *body = nullptr;
- const media_result status = fetch_url(identifier.data, identifier.size, is_cancelled, cancel_context, nullptr, destination, capacity, &body, error);
+ const media_result status = fetch_url(identifier.data, identifier.size, is_cancelled, cancel_context, destination, capacity, &body, error);
  reply_free(body);
  if(status != result_ok) return status;
  strview canonical;
@@ -113,7 +112,7 @@ static media_result resolve_share_link(strview identifier, cancel_check is_cance
  if(deezer_url_path(canonical, &path) && text_is(path, "deezer-links-404")) return error_set(error, media_rejected, error_no_matches, "deezer share link was not found");
  return error_bad_media(error, "deezer returned an invalid share link destination");
 }
-static media_result append_pages(cancel_check is_cancelled, void *cancel_context, fetch_session *session, const char *base_url, deezer_result *result, media_error_view *error) {
+static media_result append_pages(cancel_check is_cancelled, void *cancel_context, const char *base_url, deezer_result *result, media_error_view *error) {
  for(uint32_t page_number = 0; page_number < 3 && result->more && result->offset < collection_max; ++page_number) {
   const size_t offset = result->offset;
   char url[256];
@@ -121,7 +120,7 @@ static media_result append_pages(cancel_check is_cancelled, void *cancel_context
   const int written = snprintf(url, sizeof(url), "%s/tracks?index=%zu&limit=%zu", base_url, offset, remaining);
   if((size_t)written >= sizeof(url)) return error_set(error, internal_error, error_internal, "deezer collection page url construction failed");
   httpreply *body = nullptr;
-  media_result status = fetch(url, (size_t)written, is_cancelled, cancel_context, session, &body, error);
+  media_result status = fetch(url, (size_t)written, is_cancelled, cancel_context, &body, error);
   if(status != result_ok) return status;
   defer reply_free(body);
   const strview json = reply_text(body);
@@ -146,12 +145,9 @@ media_result deezer_load(strview identifier, cancel_check is_cancelled, void *ca
  const int base_length =
  snprintf(base_url, sizeof(base_url), "https://api.deezer.com/%.*s/%.*s", (int)resource.type.size, resource.type.data, (int)resource.identifier.size, resource.identifier.data);
  if((size_t)base_length >= sizeof(base_url)) return error_set(error, internal_error, error_internal, "deezer resource url construction failed");
- fetch_session session = {};
  const bool track = text_is(resource.type, "track");
- fetch_session *session_ptr = track ? nullptr : &session;
- defer fetch_close(&session);
  httpreply *body = nullptr;
- media_result status = fetch(base_url, (size_t)base_length, is_cancelled, cancel_context, session_ptr, &body, error);
+ media_result status = fetch(base_url, (size_t)base_length, is_cancelled, cancel_context, &body, error);
  if(status != result_ok) return status;
  const strview json = reply_text(body);
  if(!json.size) {
@@ -165,7 +161,7 @@ media_result deezer_load(strview identifier, cancel_check is_cancelled, void *ca
  deezer_result result = {};
  status = deezer_parse_list(json, resource.type, resource.identifier, &result, error);
  reply_free(body);
- if(status == result_ok) status = append_pages(is_cancelled, cancel_context, session_ptr, base_url, &result, error);
+ if(status == result_ok) status = append_pages(is_cancelled, cancel_context, base_url, &result, error);
  free(result.artwork);
  if(status != result_ok) return results_finish(out, result.builder, status);
  const size_t count = results_count(result.builder);
@@ -178,7 +174,7 @@ media_result deezer_search(strview query, cancel_check is_cancelled, void *cance
  *out = nullptr;
  if(!urlencode(url, sizeof(url), &length, query)) return error_set(error, result_bad_arg, bad_media_err, "deezer search query is too long");
  httpreply *body = nullptr;
- media_result status = fetch(url, length, is_cancelled, cancel_context, nullptr, &body, error);
+ media_result status = fetch(url, length, is_cancelled, cancel_context, &body, error);
  if(status != result_ok) return status;
  defer reply_free(body);
  const strview json = reply_text(body);

@@ -8,10 +8,6 @@
 #include <stdint.h>
 typedef enum fetch_method { fetch_get = 0, fetch_post = 1 } fetch_method;
 typedef bool (*cancel_check)(void *context);
-typedef struct fetch_session {
- web_transfer *transfer;
- char host[url_host_max + 1U];
-} fetch_session;
 typedef struct htmlpart {
  const char *open;
  const char *close;
@@ -31,7 +27,6 @@ typedef struct fetch_request {
  size_t redirmax;
  char *retry_after;
  size_t retryslot;
- fetch_session *session;
  const htmlpart *html_parts;
  size_t html_part_count;
  bool (*body_enough)(void *context, strview prefix);
@@ -39,5 +34,4 @@ typedef struct fetch_request {
 } fetch_request;
 bool urlencode(char *output, size_t capacity, size_t *length, strview input);
 bool http_init(void);
-void fetch_close(fetch_session *session);
 media_result sources_fetch(const fetch_request *request, httpreply **body, long *http_status, media_error_view *error);

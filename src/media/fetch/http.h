@@ -19,8 +19,13 @@ static inline iorc http_xfer_error(iorc status, webcurl_result result) {
  return result == wc_timeout ? io_timeout : result == wc_nomem ? io_oom : io_failure;
 }
 static inline void http_close(web_transfer **transfer) {
- xferfree(*transfer);
+ xferpark(*transfer);
  *transfer = nullptr;
+}
+static inline bool http_reuse(web_transfer **transfer, const webcurl_url *url) {
+ http_close(transfer);
+ *transfer = xfertake(url);
+ return *transfer != nullptr;
 }
 static inline void http_complete(web_transfer **transfer) {
  if(web_reusable(*transfer)) xferdone(*transfer);

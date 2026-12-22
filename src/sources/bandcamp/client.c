@@ -41,19 +41,14 @@ static bool bc_parse_id(strview id, uint64_t *band, uint64_t *track) {
  const strview first = text_split(&id, ':');
  return id.data && ascii_uint(first.data, first.size, 10, UINT64_MAX, band) && *band && ascii_uint(id.data, id.size, 10, UINT64_MAX, track) && *track;
 }
-media_result bc_details(uint64_t band, uint64_t track, fetch_session *session, cancel_check cancelled, void *context, yyjson_doc **doc, media_error_view *error) {
+media_result bc_details(uint64_t band, uint64_t track, cancel_check cancelled, void *context, yyjson_doc **doc, media_error_view *error) {
  char url[256];
  const int n =
  snprintf(url, sizeof(url), "https://bandcamp.com/api/mobile/24/tralbum_details?band_id=%llu&tralbum_id=%llu&tralbum_type=t", (unsigned long long)band, (unsigned long long)track);
  if((size_t)n >= sizeof(url)) return result_bad_arg;
  const strview headers[] = {text_from("Accept: application/json")};
- const fetch_request req = {.url = text_from(url),
-                            .user_agent = text_from("Mozilla/5.0"),
-                            .headers = headers,
-                            .header_count = _Countof(headers),
-                            .is_cancelled = cancelled,
-                            .cancel_context = context,
-                            .session = session};
+ const fetch_request req = {
+ .url = text_from(url), .user_agent = text_from("Mozilla/5.0"), .headers = headers, .header_count = _Countof(headers), .is_cancelled = cancelled, .cancel_context = context};
  httpreply *body = nullptr;
  long code = 0;
  media_result status = sources_fetch(&req, &body, &code, error);
@@ -179,7 +174,7 @@ media_result bc_load(strview id, bool search, cancel_check cancelled, void *cont
  uint64_t band = 0, track = 0;
  media_result status;
  if(!search && bc_parse_id(id, &band, &track)) {
-  status = bc_details(band, track, nullptr, cancelled, context, &doc, error);
+  status = bc_details(band, track, cancelled, context, &doc, error);
   if(status != result_ok) return status;
   bc_search_item item = {.band_id = band, .track_id = track, .canonical = json_field(yyjson_doc_get_root(doc), "bandcamp_url")};
   results_builder *builder = results_create(load_track);
@@ -212,7 +207,7 @@ media_result bc_media(sources_host *host, strview id, uint32_t, strview, media_e
  yyjson_doc *doc = nullptr;
  uint64_t band, track;
  if(!bc_parse_id(id, &band, &track)) return error_bad_media(error, "invalid bandcamp request");
- media_result status = bc_details(band, track, nullptr, srccancelled, host, &doc, error);
+ media_result status = bc_details(band, track, srccancelled, host, &doc, error);
  if(status != result_ok) return status;
  const strview url = bc_details_stream(bc_details_track(yyjson_doc_get_root(doc), band, track));
  status = publish_mp3(host, url, error);

@@ -17,8 +17,6 @@ typedef struct hlssource {
  media_input input;
  outbound_url base;
  web_transfer *connection;
- char connection_host[255UL + 1U];
- uint16_t connection_port;
  httpreply *manifest;
  httpreply *body;
  strview init;
@@ -66,8 +64,7 @@ static iorc fetch(hlssource *source, outbound_url *target, bool speculative, htt
   };
   const webcurl_request request = {.method = http_text("GET"), .target = http_text(url.target), .fields = fields, .field_count = _Countof(fields)};
   const int64_t connect_by = http_deadline(3000), deadline = http_deadline(8000);
-  bool reused = web_reusable(source->connection) && source->connection_port == target->port && !strcmp(source->connection_host, target->host);
-  if(!reused) http_close(&source->connection);
+  bool reused = http_reuse(&source->connection, &url);
   webcurl_bytes chunk;
   for(;;) {
    webcurl_result result = reused ? xferretry(source->connection, &request, &check, connect_by) : xferopen(&url, &request, false, &check, connect_by, &source->connection);
@@ -99,8 +96,6 @@ static iorc fetch(hlssource *source, outbound_url *target, bool speculative, htt
   for(;;) {
    const webcurl_result result = xferstep(source->connection, &check, deadline, &chunk);
    if(result == wc_done) {
-    memcpy(source->connection_host, target->host, target->host_length + 1U);
-    source->connection_port = target->port;
     http_complete(&source->connection);
     *out = response;
     return io_ok;

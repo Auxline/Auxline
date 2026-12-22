@@ -52,8 +52,7 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
  if(status == result_ok && !found) status = error_set(error, media_rejected, error_network, "soundcloud public client id was not found");
  return status;
 }
-media_result sc_fetch_tracks(const uint64_t *ids, size_t count, fetch_session *session, cancel_check is_cancelled, void *cancel_context, yyjson_doc **out,
-                             media_error_view *error) {
+media_result sc_fetch_tracks(const uint64_t *ids, size_t count, cancel_check is_cancelled, void *cancel_context, yyjson_doc **out, media_error_view *error) {
  *out = nullptr;
  const search_context context = {is_cancelled, cancel_context};
  char token[token_bytes + 1U];
@@ -71,7 +70,7 @@ media_result sc_fetch_tracks(const uint64_t *ids, size_t count, fetch_session *s
   }
   httpreply *body = nullptr;
   long code = 0;
-  status = search_get_session(&context, session, (strview){url, length}, nullptr, 0, &body, &code, error);
+  status = search_get(&context, (strview){url, length}, nullptr, 0, &body, &code, error);
   if(status == result_ok && code == 200) *out = json_parse(reply_text(body));
   reply_free(body);
   if(status != result_ok) return status;
@@ -89,7 +88,7 @@ media_result sc_media(sources_host *host, strview id, uint32_t, strview, media_e
  const size_t prefix = sizeof("soundcloud:tracks:") - 1;
  if(!ascii_uint(id.data + prefix, id.size - prefix, 10, UINT64_MAX, &numeric_id)) return error_bad_media(error, "invalid soundcloud request");
  yyjson_doc *document = nullptr;
- media_result status = sc_fetch_tracks(&numeric_id, 1, &host->session, srccancelled, host, &document, error);
+ media_result status = sc_fetch_tracks(&numeric_id, 1, srccancelled, host, &document, error);
  if(status != result_ok) return status;
  yyjson_val *track = yyjson_arr_get(yyjson_doc_get_root(document), 0);
  yyjson_val *transcodings = yyjson_obj_get(yyjson_obj_get(track, "media"), "transcodings");
@@ -127,7 +126,7 @@ media_result sc_media(sources_host *host, strview id, uint32_t, strview, media_e
    return error_bad_media(error, "soundcloud media endpoint too long");
   httpreply *body = nullptr;
   long code = 0;
-  status = search_get_session(&context, &host->session, (strview){endpoint, length}, nullptr, 0, &body, &code, error);
+  status = search_get(&context, (strview){endpoint, length}, nullptr, 0, &body, &code, error);
   if(status != result_ok) return status;
   yyjson_doc *manifest_doc = code == 200 ? json_parse(reply_text(body)) : nullptr;
   reply_free(body);

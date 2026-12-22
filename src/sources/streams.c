@@ -3,7 +3,7 @@
 #include "search-internal.h"
 #include <stddefer.h>
 #include "fetch/isrc.h"
-media_result public_json(strview url, strview payload, cancel_check cancelled, void *context, fetch_session *session, yyjson_doc **doc, media_error_view *error) {
+media_result public_json(strview url, strview payload, cancel_check cancelled, void *context, yyjson_doc **doc, media_error_view *error) {
  const strview headers[] = {text_starts(url, "https://api.audius.co/") ? text_from("Accept: application/json") : text_from("Accept: */*"),
                             text_from("Content-Type: application/json")};
  const fetch_request req = {.url = url,
@@ -13,8 +13,7 @@ media_result public_json(strview url, strview payload, cancel_check cancelled, v
                             .header_count = payload.size ? 2 : 1,
                             .method = payload.size ? fetch_post : fetch_get,
                             .is_cancelled = cancelled,
-                            .cancel_context = context,
-                            .session = session};
+                            .cancel_context = context};
  httpreply *body = nullptr;
  long code = 0;
  const media_result status = sources_fetch(&req, &body, &code, error);

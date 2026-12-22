@@ -175,8 +175,7 @@ static iorc http_transfer(httpctx *context, httpresp *response, uint64_t first, 
  const webcurl_request request = {.method = http_text("GET"), .target = http_text(url.target), .fields = fields, .field_count = count};
  const media_web_check check = {srccheck, context};
  int64_t connect_by = http_deadline(3000), deadline = http_deadline(8000);
- bool reused = web_reusable(context->connection);
- if(!reused) http_close(&context->connection);
+ bool reused = http_reuse(&context->connection, &url);
  webcurl_bytes body;
  for(;;) {
   webcurl_result result =
@@ -280,9 +279,6 @@ static iorc http_src_pending(httpctx *context, uint8_t *buffer, size_t capacity,
  return status == io_ok ? status : http_source_fail(context, status);
 }
 static iorc status_error(long status) { return status >= 400 && status < 500 && status != 408 && status != 412 && status != 416 && status != 429 ? io_no_source : io_failure; }
-static bool http_same_origin(const outbound_url *left, const outbound_url *right) {
- return left->https == right->https && left->port == right->port && left->host_length == right->host_length && ascii_eq(left->host, right->host, left->host_length);
-}
 static iorc http_source_fetch(httpctx *context, uint64_t first, uint64_t limit) {
  size_t hops = 0;
  iorc result;
@@ -311,7 +307,6 @@ static iorc http_source_fetch(httpctx *context, uint64_t first, uint64_t limit) 
    outbound_url resolved;
    result = next_url(&hops, &context->url, response.location, response.location_len, &resolved, nullptr);
    if(result != io_ok) break;
-   if(!http_same_origin(&context->url, &resolved)) http_close(&context->connection);
    context->url = resolved;
    continue;
   }

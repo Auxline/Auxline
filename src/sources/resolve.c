@@ -35,7 +35,6 @@ media_result sources_get(sources_host *r, const sources_http *input, strview *bo
                                 .method = input->body.size ? fetch_post : fetch_get,
                                 .is_cancelled = srccancelled,
                                 .cancel_context = r,
-                                .session = &r->session,
                                 .body_enough = input->body_enough,
                                 .body_context = input->body_context};
  httpreply *response = nullptr;
@@ -67,7 +66,6 @@ static media_result provider_load(sources_host *r, const sources_entry *entry, s
 media_result sources_resolve(const sources_entry *entry, strview id, bool search, cancel_token *cancel, int64_t deadline, results_builder **result, media_error_view *error) {
  sources_host r = {.cancel = cancel, .deadline = deadline};
  media_result status = text_is(entry->name, "youtube") ? sources_load(&r, id, search, error) : provider_load(&r, entry, id, search, error);
- fetch_close(&r.session);
  if(webcurl_now_ms() >= deadline && !cancel_wanted(cancel)) status = error_set(error, result_timeout, error_timeout, "resolution deadline expired");
  return results_finish(result, r.builder, status);
 }
@@ -87,7 +85,6 @@ media_result resolve_media(const sources_entry *entry, strview id, uint32_t atte
  const int64_t started = debug ? webcurl_now_ms() : 0;
  sources_host r = {.cancel = cancel, .deadline = deadline, .media = out};
  const media_result status = entry->media(&r, id, attempt, rendition, error);
- fetch_close(&r.session);
  if(webcurl_now_ms() >= deadline && !cancel_wanted(cancel)) return error_set(error, result_timeout, error_timeout, "resolution deadline expired");
  if(debug && status == result_ok) {
   size_t offset = id.size;

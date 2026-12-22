@@ -106,21 +106,14 @@ media_result amazon_load(strview identifier, cancel_check cancelled, void *conte
  if(!amazon_parse(identifier, &r)) return error_set(error, badmedia, error_no_source, "unsupported amazon music resource");
  char url[256], location[1024], relative[1024], redirected[256];
  strview target;
- fetch_session session = {};
  for(unsigned attempt = 0; attempt < 3; ++attempt) {
   if(!amazon_make_url(url, sizeof(url), &r, &target)) break;
-  fetch_request request = {.url = target,
-                           .user_agent = text_from("Googlebot"),
-                           .is_cancelled = cancelled,
-                           .cancel_context = context,
-                           .redirurl = location,
-                           .redirmax = sizeof(location),
-                           .session = &session};
+  fetch_request request = {
+  .url = target, .user_agent = text_from("Googlebot"), .is_cancelled = cancelled, .cancel_context = context, .redirurl = location, .redirmax = sizeof(location)};
   httpreply *body = nullptr;
   long code = 0;
   media_result status = sources_fetch(&request, &body, &code, error);
   if(status != result_ok || code == 200) {
-   fetch_close(&session);
    if(status == result_ok) status = amazon_parse_page(reply_text(body), &r, out, error);
    reply_free(body);
    return status;
@@ -138,7 +131,6 @@ media_result amazon_load(strview identifier, cancel_check cancelled, void *conte
   strview normalized;
   if(!amazon_make_url(redirected, sizeof(redirected), &next, &normalized) || text_equal(normalized, target) || !amazon_parse(normalized, &r)) break;
  }
- fetch_close(&session);
  return error_set(error, badmedia, error_no_matches, "amazon music public resource is unavailable");
 }
 static media_result search_request(const fetch_request *request, yyjson_doc **out, media_error_view *error) {
