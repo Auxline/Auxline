@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "response-writer.h"
+#include "writer.h"
 bool response_ready(strview session_id, bool resumed, jsonreply *out) {
  jsonreply b = {};
  bool ok = lit(&b, "{\"op\":\"ready\",\"resumed\":") && boolean(&b, resumed) && lit(&b, ",\"sessionId\":") && string(&b, session_id) && byte(&b, '}');
@@ -33,7 +33,7 @@ bool track_stuck_event(strview guild_id, const track_end *snapshot, uint64_t thr
  track_event_prefix(&buffer, "TrackStuckEvent", guild_id, snapshot) && lit(&buffer, ",\"thresholdMs\":") && unsigned_number(&buffer, threshold_ms) && byte(&buffer, '}');
  return finish(out, &buffer, ok);
 }
-bool reply_player_update(const plrupdate *update, int64_t time_ms, jsonreply *out) {
+bool reply_plrupdate(const plrupdate *update, int64_t time_ms, jsonreply *out) {
  jsonreply b = {};
  bool ok =
  lit(&b, "{\"op\":\"playerUpdate\",\"guildId\":") && string(&b, update->guild_id) && lit(&b, ",\"state\":") && append_state(&b, update->voice_status, update->position_ms, time_ms);

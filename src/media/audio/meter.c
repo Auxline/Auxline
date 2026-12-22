@@ -2,7 +2,7 @@
 #include "meter.h"
 #include <math.h>
 #include <string.h>
-typedef double GoertzelLanes [[gnu::vector_size(32)]];
+typedef double tonelanes [[gnu::vector_size(32)]];
 static const double goertzel_coeffs[meter_bands] = {
 1.999732275819124, 1.998929174952731, 1.995717846477207, 1.982889722747621, 1.931851652578137, 1.732050807568877, 1.0, 0.0,
 };
@@ -11,16 +11,16 @@ static double clamp_unit(double value) {
  if(value > 1.0) return 1.0;
  return value;
 }
-[[gnu::always_inline]] static inline void accumulate(double sample, GoertzelLanes first[2], GoertzelLanes second[2], double *sum_squares, double *sample_peak, double *envelope) {
+[[gnu::always_inline]] static inline void accumulate(double sample, tonelanes first[2], tonelanes second[2], double *sum_squares, double *sample_peak, double *envelope) {
  const double magnitude = fabs(sample);
  *sum_squares += sample * sample;
  if(magnitude > *sample_peak) *sample_peak = magnitude;
  if(magnitude > *envelope) *envelope = magnitude;
- const GoertzelLanes broadcast = {sample, sample, sample, sample};
+ const tonelanes broadcast = {sample, sample, sample, sample};
  for(size_t half = 0; half < 2; ++half) {
-  GoertzelLanes coefficients;
+  tonelanes coefficients;
   memcpy(&coefficients, goertzel_coeffs + half * 4, sizeof(coefficients));
-  const GoertzelLanes next = broadcast + coefficients * first[half] - second[half];
+  const tonelanes next = broadcast + coefficients * first[half] - second[half];
   second[half] = first[half];
   first[half] = next;
  }
@@ -55,8 +55,8 @@ void meter_reset(meter *observer) {
 }
 void meter_push(meter *observer, const float *interleaved) {
  if(!observer->enabled || observer->completed) return;
- GoertzelLanes first[2][2];
- GoertzelLanes second[2][2];
+ tonelanes first[2][2];
+ tonelanes second[2][2];
  memcpy(first, observer->window.goertzel_first, sizeof(first));
  memcpy(second, observer->window.goertzel_second, sizeof(second));
  double sum_squares[2], sample_peak[2];

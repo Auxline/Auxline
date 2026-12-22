@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../internal/error.h"
-#include "../internal/media-input.h"
+#include "internal/input.h"
 bool http_scheme(strview identifier);
 bool http_id_valid(strview identifier);
 media_result http_open_error(media_error_view *error, iorc status, const char *detail);

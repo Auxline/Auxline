@@ -2,7 +2,7 @@
 #include "opus-direct.h"
 static media_result pass_stop(media_pipeline *p, media_error_view *error) {
  p->passthrough = false;
- if(!p->pass_started) return pipeline_reset_pcm(p, error);
+ if(!p->pass_started) return pipe_resetpcm(p, error);
  const uint64_t position = p->out_pos;
  const uint64_t next = (uint64_t)p->pass_next;
  const bool warm = next > framesamples;
@@ -13,7 +13,7 @@ static media_result pass_stop(media_pipeline *p, media_error_view *error) {
  const uint32_t glide = p->ts_glide;
  const double step = p->timescale_step;
  const double tempo = p->ts_tempo;
- media_result status = pipeline_reposition(p, anchor, false, false, warm ? lead - framesamples : lead, error);
+ media_result status = pipe_repos(p, anchor, false, false, warm ? lead - framesamples : lead, error);
  p->fade_frames = fade_frames;
  if(glide && p->timescale) {
   p->ts_glide = glide;
@@ -40,7 +40,7 @@ media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handle
   }
   if(media_status != media_ok)
    return demux_error(error, media_status, media_status == media_ioerr || media_status == media_timeout ? "media read failed" : "media demuxing failed", false);
-  const int64_t start = packet.timestamp_samples;
+  const int64_t start = packet.ts_samples;
   const int64_t target = (int64_t)p->target_sample;
   const int64_t sample = p->pass_started ? p->pass_next : start;
   const bool timed = start >= -(int64_t)65536 && start <= pipe_max_ms * (pcm_rate / 1000U);
@@ -52,7 +52,7 @@ media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handle
    p->pass_blocked = true;
    if(p->pass_started) return pass_stop(p, error);
    p->passthrough = false;
-   return pipeline_reposition(p, p->target_sample, false, false, 0, error);
+   return pipe_repos(p, p->target_sample, false, false, 0, error);
   }
   const int64_t end = sample + framesamples;
   if(!p->pass_started && (target == 0 ? end <= 0 : sample + packet.trim_start < target && end - packet.trim_end <= (int64_t)p->out_pos)) continue;

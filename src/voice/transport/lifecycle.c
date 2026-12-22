@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "transport-state.h"
-#include "../gateway/credentials.h"
+#include "state.h"
+#include "gateway/creds.h"
 #include "crypto.h"
-#include "gateway-link.h"
+#include "link.h"
 #include "reactor.h"
 #include "send.h"
 #include "udp.h"
-#include "wake-signal.h"
+#include "wake.h"
 #include <stdatomic.h>
 #include <stddefer.h>
 #include <stdlib.h>
 #include <threads.h>
-static void destroy_link(VoiceTransport *transport) {
+static void destroy_link(voiceconn *transport) {
  status_free(&transport->status_store);
  mtx_destroy(&transport->queue_mutex);
  mtx_destroy(&transport->context_mutex);
@@ -22,8 +22,8 @@ static void destroy_link(VoiceTransport *transport) {
  aead_free(transport->aead_context);
  free(transport);
 }
-VoiceTransport *voice_link_create(const voice_config *config) {
- VoiceTransport *transport = calloc(1, sizeof(*transport));
+voiceconn *voice_link_create(const voice_config *config) {
+ voiceconn *transport = calloc(1, sizeof(*transport));
  if(!transport) return nullptr;
  mtx_init(&transport->life_mutex, mtx_plain);
  cnd_init(&transport->life_cond);
@@ -45,7 +45,7 @@ VoiceTransport *voice_link_create(const voice_config *config) {
  transport->wake_signal = config->wake_signal;
  return transport;
 }
-voice_result voice_link_connect(VoiceTransport *transport, const voice_creds *credentials) {
+voice_result voice_link_connect(voiceconn *transport, const voice_creds *credentials) {
  {
   mtx_lock(&transport->life_mutex);
   defer mtx_unlock(&transport->life_mutex);
@@ -60,7 +60,7 @@ voice_result voice_link_connect(VoiceTransport *transport, const voice_creds *cr
  voice_link_notify(transport);
  return voice_ok;
 }
-void voice_link_free(VoiceTransport *transport) {
+void voice_link_free(voiceconn *transport) {
  atomic_store_explicit(&transport->stop_requested, true, memory_order_release);
  wake_serve(transport);
  mtx_lock(&transport->life_mutex);

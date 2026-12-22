@@ -3,13 +3,13 @@
 #include "../protocol/track-codec.h"
 #include "deck-state.h"
 #include "metrics.h"
-#include "service-state.h"
+#include "state.h"
 #include <stddefer.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
-static deckstatus apply_pending(Service *service, struct ServiceDeck *entry, uint64_t now_ms);
+static deckstatus apply_pending(Service *service, struct svcdeck *entry, uint64_t now_ms);
 void core_frame_stats(const Service *service, statssnap *snapshot) {
  int64_t counted = 0;
  int64_t sent_total = 0;
@@ -30,7 +30,7 @@ void core_frame_stats(const Service *service, statssnap *snapshot) {
 void deck_counts(const Service *service, size_t *active, size_t *retiring) {
  *retiring = 0;
  for(size_t index = 0; index < service->deck_count; ++index) {
-  const struct ServiceDeck *entry = &service->decks[index];
+  const struct svcdeck *entry = &service->decks[index];
   if(entry->stop_requested || (entry->deck && deck_finished(entry->deck))) ++*retiring;
  }
  *active = service->deck_count - *retiring;
@@ -42,8 +42,8 @@ static void deck_free_storage(Service *service) {
 }
 static bool resize_decks(Service *service, size_t capacity) {
  const size_t bytes = capacity * sizeof(*service->decks);
- struct ServiceDeck *decks = service->decks ? mremap(service->decks, service->deck_capacity * sizeof(*service->decks), bytes, MREMAP_MAYMOVE)
-                                            : mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+ struct svcdeck *decks = service->decks ? mremap(service->decks, service->deck_capacity * sizeof(*service->decks), bytes, MREMAP_MAYMOVE)
+                                        : mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
  if(decks == MAP_FAILED) return false;
  service->decks = decks;
  service->deck_capacity = capacity;
@@ -57,22 +57,22 @@ static void deck_shrink(Service *service) {
  while(capacity > 4 && service->deck_count <= capacity / 4U) capacity /= 2;
  if(capacity != service->deck_capacity) (void)resize_decks(service, capacity);
 }
-struct ServiceDeck *deck_find(Service *service, strview session_id, strview guild_id) {
+struct svcdeck *deck_find(Service *service, strview session_id, strview guild_id) {
  const uint64_t session_hash = text_hash(session_id);
  for(size_t index = 0; index < service->deck_count; ++index) {
-  struct ServiceDeck *entry = &service->decks[index];
+  struct svcdeck *entry = &service->decks[index];
   if(entry->session_hash == session_hash && entry->guild_id_size == guild_id.size && !memcmp(entry->session_id, session_id.data, session_id.size) &&
      !memcmp(entry->guild_id, guild_id.data, guild_id.size))
    return entry;
  }
  return nullptr;
 }
-track_hist *history_find(struct ServiceDeck *entry, uint64_t generation) {
+track_hist *history_find(struct svcdeck *entry, uint64_t generation) {
  for(size_t index = 0; index < entry->history_count; ++index)
   if(entry->track_history[index].snapshot.track_gen == generation) return &entry->track_history[index];
  return nullptr;
 }
-static deckstatus history_record(struct ServiceDeck *entry, const plr *player) {
+static deckstatus history_record(struct svcdeck *entry, const plr *player) {
  track_hist *history = history_find(entry, player->track_gen);
  if(history) return end_snapshot_update(&history->snapshot, player) ? deck_ok : deck_nomem;
  if(entry->history_count >= event_cap) return deck_full;
@@ -88,7 +88,7 @@ static deckstatus history_record(struct ServiceDeck *entry, const plr *player) {
  entry->pending.new_history = true;
  return deck_ok;
 }
-deckstatus check_update(Service *service, struct ServiceDeck *entry, const plrpatch *patch, const plr *current) {
+deckstatus check_update(Service *service, struct svcdeck *entry, const plrpatch *patch, const plr *current) {
  const bool has_track_now = current != nullptr && current->track;
  const bool will_have_track = patch->set_track ? patch->track != nullptr : has_track_now;
  if(entry) {
@@ -101,7 +101,7 @@ deckstatus check_update(Service *service, struct ServiceDeck *entry, const plrpa
  if(!will_have_track && !will_have_voice) return deck_ok;
  return deck_reserve(service) ? deck_ok : deck_nomem;
 }
-void history_remove(struct ServiceDeck *entry, uint64_t generation) {
+void history_remove(struct svcdeck *entry, uint64_t generation) {
  track_hist *history = history_find(entry, generation);
  if(!history) return;
  end_snapshot_free(&history->snapshot);
@@ -116,9 +116,9 @@ void history_remove(struct ServiceDeck *entry, uint64_t generation) {
 static void deck_event_ready(void *context) {
  Service *service = context;
  const bool was_pending = atomic_exchange_explicit(&service->events_pending, true, memory_order_acq_rel);
- if(!was_pending && service->wake) service->wake(service->transport_context);
+ if(!was_pending && service->wake) service->wake(service->voicectx);
 }
-void deck_drop_pending(struct ServiceDeck *entry) {
+void deck_drop_pending(struct svcdeck *entry) {
  if(!entry->pending.player) return;
  const uint64_t generation = entry->pending.player->track_gen;
  const bool remove_history = entry->pending.new_history;
@@ -128,21 +128,21 @@ void deck_drop_pending(struct ServiceDeck *entry) {
 }
 static bool keeps_update(deckstatus status) { return status == deck_ok || status == deck_full || status == deck_nomem; }
 static void remove_deck(Service *service, size_t index) {
- struct ServiceDeck *entry = &service->decks[index];
+ struct svcdeck *entry = &service->decks[index];
  player_free(entry->pending.player);
  for(size_t i = 0; i < entry->history_count; ++i) end_snapshot_free(&entry->track_history[i].snapshot);
  free(entry->track_history);
  const size_t last = --service->deck_count;
  if(index != last) service->decks[index] = service->decks[last];
 }
-deckstatus deck_apply_snap(Service *service, struct ServiceDeck *entry, strview session_id, plr *snapshot, uint64_t now_ms, const plrpatch *patch) {
+deckstatus deck_apply_snap(Service *service, struct svcdeck *entry, strview session_id, plr *snapshot, uint64_t now_ms, const plrpatch *patch) {
  defer if(snapshot) player_free(snapshot);
  const bool added = !entry;
  if(entry) deck_drop_pending(entry);
  if((added || !entry->deck) && !snapshot->track && !snapshot->voice) return deck_ok;
  if(added) {
   entry = &service->decks[service->deck_count++];
-  *entry = (struct ServiceDeck){.guild_id_size = snapshot->guild_id.size, .session_hash = text_hash(session_id)};
+  *entry = (struct svcdeck){.guild_id_size = snapshot->guild_id.size, .session_hash = text_hash(session_id)};
   memcpy(entry->session_id, session_id.data, session_id.size);
   memcpy(entry->guild_id, snapshot->guild_id.data, snapshot->guild_id.size);
  }
@@ -158,7 +158,7 @@ deckstatus deck_apply_snap(Service *service, struct ServiceDeck *entry, strview 
  if(added) remove_deck(service, service->deck_count - 1U);
  return status;
 }
-static deckstatus start_deck(Service *service, struct ServiceDeck *entry, uint64_t now_ms) {
+static deckstatus start_deck(Service *service, struct svcdeck *entry, uint64_t now_ms) {
  const strview session_id = {entry->session_id, session_id_len};
  const strview bot_user_id = registry_user_id(service->registry, session_id, now_ms);
  if(!bot_user_id.data) return deck_invalid;
@@ -177,7 +177,7 @@ static deckstatus start_deck(Service *service, struct ServiceDeck *entry, uint64
  if(status == deck_ok) entry->deck = deck;
  return status;
 }
-static deckstatus retry_update(Service *service, struct ServiceDeck *entry, uint64_t now_ms) {
+static deckstatus retry_update(Service *service, struct svcdeck *entry, uint64_t now_ms) {
  plr *pending = entry->pending.player;
  if(!pending || (!entry->deck && !pending->voice)) return deck_ok;
  const strview session_id = {entry->session_id, session_id_len};
@@ -191,7 +191,7 @@ static deckstatus retry_update(Service *service, struct ServiceDeck *entry, uint
  if(!entry->pending.explicit_pos) pending->position_ms = current->position_ms;
  return apply_pending(service, entry, now_ms);
 }
-static deckstatus apply_pending(Service *service, struct ServiceDeck *entry, uint64_t now_ms) {
+static deckstatus apply_pending(Service *service, struct svcdeck *entry, uint64_t now_ms) {
  if(!entry->deck && !entry->pending.player->voice) return deck_ok;
  if(!entry->pending.history_ready) {
   if(entry->pending.player->track) {
@@ -204,7 +204,7 @@ static deckstatus apply_pending(Service *service, struct ServiceDeck *entry, uin
  if(status == deck_ok) entry->pending = (struct pending_update){};
  return status;
 }
-static void request_entry_stop(struct ServiceDeck *entry, bool deliver_stops) {
+static void stopentry(struct svcdeck *entry, bool deliver_stops) {
  deck_drop_pending(entry);
  entry->deliver_stops = deliver_stops;
  if(entry->stop_requested) return;
@@ -212,21 +212,21 @@ static void request_entry_stop(struct ServiceDeck *entry, bool deliver_stops) {
  deck_request_stop(entry->deck, deliver_stops);
 }
 void core_request_stop(Service *service, strview session_id, strview guild_id) {
- struct ServiceDeck *entry = deck_find(service, session_id, guild_id);
- if(entry) request_entry_stop(entry, true);
+ struct svcdeck *entry = deck_find(service, session_id, guild_id);
+ if(entry) stopentry(entry, true);
 }
 void stop_session(Service *service, strview session_id) {
  if(session_id.size != session_id_len) return;
  for(size_t index = 0; index < service->deck_count; ++index)
-  if(!memcmp(service->decks[index].session_id, session_id.data, session_id.size)) request_entry_stop(&service->decks[index], false);
+  if(!memcmp(service->decks[index].session_id, session_id.data, session_id.size)) stopentry(&service->decks[index], false);
 }
-static void deck_advance(Service *service, struct ServiceDeck *entry, uint64_t now_ms) {
+static void deck_advance(Service *service, struct svcdeck *entry, uint64_t now_ms) {
  entry->advance_pending = false;
  if(entry->stop_requested) return;
  const strview session_id = {entry->session_id, session_id_len}, guild_id = {entry->guild_id, entry->guild_id_size};
  const plr *current = registry_peek(service->registry, session_id, guild_id, now_ms);
  if(!current || current->track || !current->next_encoded.size) return;
- DecodedTrack *decoded = nullptr;
+ decodedtrack *decoded = nullptr;
  if(track_decode(current->next_encoded, &decoded) != codec_ok) return;
  defer free(decoded);
  const plrpatch patch = {
@@ -236,7 +236,7 @@ static void deck_advance(Service *service, struct ServiceDeck *entry, uint64_t n
  .set_next_track = true,
  };
  plr *updated = nullptr;
- if(check_update(service, entry, &patch, current) == deck_ok && registry_set_player(service->registry, session_id, guild_id, &patch, now_ms, &updated) == registry_ok)
+ if(check_update(service, entry, &patch, current) == deck_ok && reg_setplr(service->registry, session_id, guild_id, &patch, now_ms, &updated) == registry_ok)
   deck_apply_snap(service, entry, session_id, updated, now_ms, &patch);
 }
 void deck_tick(Service *service, uint64_t now_ms) {
@@ -246,10 +246,10 @@ void deck_tick(Service *service, uint64_t now_ms) {
  atomic_exchange_explicit(&service->events_pending, false, memory_order_acq_rel);
  size_t index = 0;
  while(index < service->deck_count) {
-  struct ServiceDeck *entry = &service->decks[index];
+  struct svcdeck *entry = &service->decks[index];
   const strview session_id = {entry->session_id, session_id_len};
   if(!entry->deck) {
-   if(entry->stop_requested || !registry_has_hashed(service->registry, session_id, entry->session_hash, now_ms) || !keeps_update(retry_update(service, entry, now_ms))) {
+   if(entry->stop_requested || !hashas(service->registry, session_id, entry->session_hash, now_ms) || !keeps_update(retry_update(service, entry, now_ms))) {
     deck_drop_pending(entry);
     entry->stop_requested = true;
    }
@@ -259,7 +259,7 @@ void deck_tick(Service *service, uint64_t now_ms) {
     continue;
    }
   }
-  if(!entry->stop_requested && !registry_has_hashed(service->registry, session_id, entry->session_hash, now_ms)) request_entry_stop(entry, false);
+  if(!entry->stop_requested && !hashas(service->registry, session_id, entry->session_hash, now_ms)) stopentry(entry, false);
   else if(!entry->stop_requested && deck_finished(entry->deck)) {
    entry->stop_requested = true;
    entry->deliver_stops = true;
@@ -268,12 +268,12 @@ void deck_tick(Service *service, uint64_t now_ms) {
   const bool deliver_events = !entry->stop_requested || entry->deliver_stops;
   if(check_watchdog && !entry->stop_requested && !entry->pending.player) deck_stuck_tick(entry->deck, now_ms);
   deck_drain(service, entry, now_ms, deliver_events);
-  if(!keeps_update(retry_update(service, entry, now_ms))) request_entry_stop(entry, false);
+  if(!keeps_update(retry_update(service, entry, now_ms))) stopentry(entry, false);
   if(!entry->stop_requested || !deck_finished(entry->deck) || !deck_free(entry->deck)) {
    ++index;
    continue;
   }
-  if(entry->terminal_overflow_hit) {
+  if(entry->overflowhit) {
    const strview guild_id = {entry->guild_id, entry->guild_id_size};
    for(size_t history_index = 0; history_index < entry->history_count; ++history_index) {
     track_hist *history = &entry->track_history[history_index];
@@ -298,7 +298,7 @@ static void deck_sleep(void) {
 bool destroy_decks(Service *service) {
  const uint64_t shutdown_by_ms = mono_ms() + 5000;
  for(size_t index = 0; index < service->deck_count; ++index) {
-  struct ServiceDeck *entry = &service->decks[index];
+  struct svcdeck *entry = &service->decks[index];
   deck_drop_pending(entry);
   entry->stop_requested = true;
   if(!entry->deck) continue;
@@ -306,7 +306,7 @@ bool destroy_decks(Service *service) {
   deck_request_stop(entry->deck, false);
  }
  while(service->deck_count) {
-  struct ServiceDeck *entry = &service->decks[0];
+  struct svcdeck *entry = &service->decks[0];
   if(!entry->deck) {
    remove_deck(service, 0);
    continue;

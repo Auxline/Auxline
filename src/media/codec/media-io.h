@@ -5,7 +5,7 @@
 typedef enum iorc { io_ok = 0, io_eof, io_cancelled, io_timeout, io_no_source, io_busy, io_invalid_state, io_bad_arg, io_oom, io_failure } iorc;
 typedef struct media_input media_input;
 bool in_is_segmented(const media_input *input);
-iorc media_input_check(const media_input *input);
+iorc iocheck(const media_input *input);
 iorc io_view_read(const media_input *input, uint8_t *buffer, size_t capacity, size_t *read);
 iorc view_read_exact(const media_input *input, uint8_t *buffer, size_t count);
 iorc io_view_seek(const media_input *input, uint64_t position);

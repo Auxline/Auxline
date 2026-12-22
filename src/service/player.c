@@ -5,12 +5,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
-struct ParsedPatch {
+struct parsedpatch {
  yyjson_doc *document;
  uint16_t filter_requests;
  plrpatch patch;
  voicestate voice;
- DecodedTrack *decoded_track;
+ decodedtrack *decoded_track;
 };
 static bool nonempty_string(const yyjson_val *value, strview *out) {
  if(!yyjson_is_str(value)) return false;
@@ -26,7 +26,7 @@ static bool parse_uint_max(const yyjson_val *value, uint64_t maximum, uint64_t *
  *out = number;
  return true;
 }
-static bool parse_voice(ParsedPatch *owned_patch, const yyjson_val *root) {
+static bool parse_voice(parsedpatch *owned_patch, const yyjson_val *root) {
  const yyjson_val *voice = yyjson_obj_get(root, "voice");
  if(!voice) return true;
  owned_patch->patch.set_voice = true;
@@ -38,14 +38,14 @@ static bool parse_voice(ParsedPatch *owned_patch, const yyjson_val *root) {
  owned_patch->patch.voice = &owned_patch->voice;
  return true;
 }
-static bool parse_encoded(const yyjson_val *value, strview *encoded, DecodedTrack **decoded, patchstatus *status) {
+static bool parse_encoded(const yyjson_val *value, strview *encoded, decodedtrack **decoded, patchstatus *status) {
  if(!yyjson_is_str(value)) return false;
  *encoded = (strview){yyjson_get_str(value), yyjson_get_len(value)};
  const codecrc result = track_decode(*encoded, decoded);
  if(result == codec_nomem) *status = patch_nomem;
  return result == codec_ok;
 }
-static bool parse_track(ParsedPatch *owned, const yyjson_val *root, patchstatus *status) {
+static bool parse_track(parsedpatch *owned, const yyjson_val *root, patchstatus *status) {
  plrpatch *patch = &owned->patch;
  const yyjson_val *track = yyjson_obj_get(root, "track");
  if(!track) return true;
@@ -75,7 +75,7 @@ static bool parse_track(ParsedPatch *owned, const yyjson_val *root, patchstatus 
  patch->track = decoded_view(owned->decoded_track);
  return true;
 }
-static bool parse_root(ParsedPatch *owned_patch, const yyjson_val *root, patchstatus *status) {
+static bool parse_root(parsedpatch *owned_patch, const yyjson_val *root, patchstatus *status) {
  static const struct {
   const char *key;
   unsigned min, max;
@@ -100,7 +100,7 @@ static bool parse_root(ParsedPatch *owned_patch, const yyjson_val *root, patchst
  if(next_track) {
   owned_patch->patch.set_next_track = true;
   if(!yyjson_is_null(next_track)) {
-   DecodedTrack *decoded;
+   decodedtrack *decoded;
    if(!yyjson_is_obj(next_track) || !parse_encoded(yyjson_obj_get(next_track, "encoded"), &owned_patch->patch.next_encoded, &decoded, status)) return false;
    free(decoded);
   }
@@ -123,7 +123,7 @@ static bool parse_root(ParsedPatch *owned_patch, const yyjson_val *root, patchst
  value->end_time_ms = (int64_t)end_ms;
  return parse_track(owned_patch, root, status);
 }
-ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, bool compat) {
+parsedpatch *patch_parse(const char *data, size_t size, patchstatus *status, bool compat) {
  *status = patch_invalid;
  yyjson_doc *document = yyjson_read(data, size, YYJSON_READ_ALLOW_BOM);
  if(!document) return nullptr;
@@ -132,7 +132,7 @@ ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, boo
  filter_patch filters;
  const filters_status parsed = filters_parse(root, &filters, compat);
  if(parsed != filters_ok) return nullptr;
- ParsedPatch *owned_patch = calloc(1, sizeof(*owned_patch));
+ parsedpatch *owned_patch = calloc(1, sizeof(*owned_patch));
  if(!owned_patch) {
   *status = patch_nomem;
   return nullptr;
@@ -149,10 +149,10 @@ ParsedPatch *patch_parse(const char *data, size_t size, patchstatus *status, boo
  *status = patch_ok;
  return owned_patch;
 }
-plrpatch *patch_value(ParsedPatch *patch) { return &patch->patch; }
-bool track_requested(const ParsedPatch *patch) { return patch->patch.set_track; }
-bool filters_enabled(const ParsedPatch *patch, uint16_t allowed) { return (patch->filter_requests & allowed) == patch->filter_requests; }
-void keep_track(ParsedPatch *patch) {
+plrpatch *patch_value(parsedpatch *patch) { return &patch->patch; }
+bool track_requested(const parsedpatch *patch) { return patch->patch.set_track; }
+bool filters_enabled(const parsedpatch *patch, uint16_t allowed) { return (patch->filter_requests & allowed) == patch->filter_requests; }
+void keep_track(parsedpatch *patch) {
  patch->patch.set_track = false;
  patch->patch.track = nullptr;
  patch->patch.encoded_track = (strview){};
@@ -163,7 +163,7 @@ void keep_track(ParsedPatch *patch) {
  patch->patch.set_position = false;
  patch->patch.set_end_time = false;
 }
-void patch_free(ParsedPatch *patch) {
+void patch_free(parsedpatch *patch) {
  if(!patch) return;
  free(patch->decoded_track);
  text_free(patch->patch.user_data_json);

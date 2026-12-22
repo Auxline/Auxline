@@ -72,7 +72,7 @@ static media_result playlist_entry(playlist_progress *progress, yyjson_val *entr
   }
   progress->selected = (int32_t)progress->count;
  }
- if(!results_add_track(progress->host->builder, &track)) return error_oom(error);
+ if(!addtrack(progress->host->builder, &track)) return error_oom(error);
  memcpy(progress->ids[progress->count], track.identifier.data, 11);
  if(key.size) memcpy(progress->entry_ids[progress->count], key.data, key.size);
  progress->entry_sizes[progress->count] = key.size;
@@ -211,10 +211,10 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
   status = continue_entries(progress, yyjson_doc_get_root(doc), id, &token, error);
   if(status != result_ok) return status;
  }
- if(!progress->count) return error_set(error, media_unsupported, error_no_matches, "no available youtube playlist tracks");
- if(has_position && progress->selected < 0) return error_set(error, media_unsupported, error_no_matches, "timestamped video is not in the loaded playlist");
+ if(!progress->count) return error_set(error, badmedia, error_no_matches, "no available youtube playlist tracks");
+ if(has_position && progress->selected < 0) return error_set(error, badmedia, error_no_matches, "timestamped video is not in the loaded playlist");
  progress->partial |= token.size != 0;
- collection_view collection = {.kind = mix ? collection_mix : collection_playlist,
+ collection_view collection = {.kind = mix ? collection_mix : kind_playlist,
                                .has_duration = true,
                                .identifier = id,
                                .uri = text_from(uri),

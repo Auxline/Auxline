@@ -1090,7 +1090,7 @@ static int produce_leaf(CBB *out, CBS old, const uint8_t pub[65], CBS ph, EVP_PK
  CBB msg;
  if(!CBB_init(&msg, 256)) return 0;
  int ok = CBB_add_bytes(&msg, CBB_data(out), CBB_len(out)) && CBB_add_u8(&msg, 8) && CBB_add_u64(&msg, group) && CBB_add_u32(&msg, index) &&
-          labeled_signature(out, signer, "LeafNodeTBS", CBB_data(&msg), CBB_len(&msg));
+          labelsig(out, signer, "LeafNodeTBS", CBB_data(&msg), CBB_len(&msg));
  CBB_cleanup(&msg);
  return ok;
 }
@@ -1216,7 +1216,7 @@ static int welcome_for_queue(const struct dave_proposals *queue, CBS tree, CBS c
   ok = ok && CBB_add_u16(&b[1], 2) && append_v(&b[1], v);
   v = cbb_view(&b[1]);
   ok = ok && CBB_add_bytes(&b[2], CBS_data(&ctx), CBS_len(&ctx)) && append_v(&b[2], v) && CBB_add_u8(&b[2], 32) && CBB_add_bytes(&b[2], tag, 32) &&
-       CBB_add_u32(&b[2], (uint32_t)(self / 2)) && labeled_signature(&b[2], sig, "GroupInfoTBS", CBB_data(&b[2]), CBB_len(&b[2]));
+       CBB_add_u32(&b[2], (uint32_t)(self / 2)) && labelsig(&b[2], sig, "GroupInfoTBS", CBB_data(&b[2]), CBB_len(&b[2]));
   v = cbb_view(&b[2]);
   ok = ok && make_welcome_many(rec, nrec, v, joiner, welcome);
  }
@@ -1258,7 +1258,7 @@ int mls_make_commit(const struct mls_epoch *prior, const struct dave_proposals *
       CBB_add_u8(commit, (uint8_t)required) && CBB_add_bytes(commit, CBB_data(&b[1]), CBB_len(&b[1])) && CBB_add_bytes(auth, CBB_data(commit), CBB_len(commit)) &&
       CBB_add_bytes(auth, CBS_data(&prior->context), CBS_len(&prior->context));
  const size_t sig_offset = CBB_len(commit);
- if(!ok || !labeled_signature(commit, keys->signer, "FramedContentTBS", CBB_data(auth), CBB_len(auth))) goto fail;
+ if(!ok || !labelsig(commit, keys->signer, "FramedContentTBS", CBB_data(auth), CBB_len(auth))) goto fail;
  uint8_t confirmed[32], tag[32], mac[32], joiner[32], epoch[32];
  unsigned mac_len;
  confirmed_hash(prior->interim, CBB_data(commit) + 2, CBB_len(commit) - 2, confirmed);

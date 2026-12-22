@@ -15,7 +15,7 @@ static int varint(CBB *out, size_t n) {
 }
 static int vector(CBB *out, const uint8_t *bytes, size_t n) { return varint(out, n) && (!n || CBB_add_bytes(out, bytes, n)); }
 static int vector2(CBB *out, uint16_t v) { return CBB_add_u8(out, 2) && CBB_add_u16(out, v); }
-int labeled_signature(CBB *out, EVP_PKEY *key, const char *label, const uint8_t *bytes, size_t n) {
+int labelsig(CBB *out, EVP_PKEY *key, const char *label, const uint8_t *bytes, size_t n) {
  CBB input;
  if(!CBB_init(&input, n + 48)) return 0;
  EVP_MD_CTX *md = EVP_MD_CTX_new();
@@ -46,8 +46,8 @@ int key_package(CBB *out, struct join_keys *keys, uint64_t user) {
     !vector2(out, 2) || !CBB_add_u8(out, 0) || !CBB_add_u8(out, 0) || !vector2(out, 1) || !CBB_add_u8(out, 1) || !CBB_add_u64(out, 0) || !CBB_add_u64(out, UINT64_MAX) ||
     !CBB_add_u8(out, 0))
   return 0;
- return labeled_signature(out, keys->signer, "LeafNodeTBS", CBB_data(out) + leaf_start, CBB_len(out) - leaf_start) && CBB_add_u8(out, 0) &&
-        labeled_signature(out, keys->signer, "KeyPackageTBS", CBB_data(out), CBB_len(out));
+ return labelsig(out, keys->signer, "LeafNodeTBS", CBB_data(out) + leaf_start, CBB_len(out) - leaf_start) && CBB_add_u8(out, 0) &&
+        labelsig(out, keys->signer, "KeyPackageTBS", CBB_data(out), CBB_len(out));
 }
 void join_keys_cleanup(struct join_keys *keys) {
  EVP_PKEY_free(keys->signer);

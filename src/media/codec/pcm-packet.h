@@ -9,7 +9,7 @@ static inline void pcm_info_set(mediainfo *info, unsigned channels, int64_t dura
  info->duration_ms = duration;
 }
 typedef struct pcm_cursor {
- MediaResampler *resampler;
+ resamp *resampler;
  float *packet;
  uint64_t input_samples, output_samples, position;
  unsigned channels;
@@ -42,6 +42,6 @@ static inline void pcm_finish(pcm_cursor *p, packet_view *packet, const float *d
   resampler_render(p->resampler, data, range, p->input_samples, p->channels, p->position, count, p->packet);
   data = p->packet;
  }
- *packet = (packet_view){.data = data, .timestamp_samples = (int64_t)p->position, .frames = count};
+ *packet = (packet_view){.data = data, .ts_samples = (int64_t)p->position, .frames = count};
  p->position += count;
 }

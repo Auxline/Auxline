@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "link.h"
+#include "levels.h"
+#include "events.h"
+#include "frames.h"
+#include "timeline.h"
+void deck_drop_link(Deck *deck, uint64_t voice_gen) {
+ mtx_lock(&deck->transport_mutex);
+ if(deck->transport) {
+  deck_stutter_flush(deck);
+  reset_link_queue(deck);
+  voice_link_free(deck->transport);
+  deck->transport = nullptr;
+ }
+ mtx_unlock(&deck->transport_mutex);
+ mtx_lock(&deck->state_mutex);
+ dog_reset_locked(&deck->watchdog);
+ mtx_unlock(&deck->state_mutex);
+ deck->link_gen = 0;
+ deck->has_last_voice = false;
+ setframe(deck, false);
+ deck->frame_pos_head = 0;
+ deck->frame_pos_count = 0;
+ deck->has_outcome = false;
+ deck->stale_frames = 0;
+ deck->levels_queued = deck->levels_sent;
+ deck_drop_levels(deck);
+ levels_reset(deck);
+ atomic_store_explicit(&deck->active_voice_gen, voice_gen, memory_order_release);
+}
+void deck_new_link(Deck *deck, const plr *snapshot) {
+ const voice_config config = {.wake_signal = deck->wake_signal, .stop_speaking = true};
+ voiceconn *transport = voice_link_create(&config);
+ if(!transport) {
+  emit_link_error(deck, voice_thread_error, "unable to create the voice transport");
+  return;
+ }
+ mtx_lock(&deck->transport_mutex);
+ deck->transport = transport;
+ mtx_unlock(&deck->transport_mutex);
+ const voicestate *voice = &snapshot->voice->view;
+ const voice_creds credentials = {
+ .bot_user_id = {deck->bot_user_id, deck->bot_id_size},
+ .guild_id = snapshot->guild_id,
+ .token = voice->token,
+ .endpoint = voice->endpoint,
+ .discord_session = voice->session_id,
+ .channel_id = voice->channel_id,
+ };
+ const voice_result result = voice_link_connect(transport, &credentials);
+ if(result != voice_ok) {
+  emit_link_error(deck, result, "unable to connect the voice transport");
+  deck_drop_link(deck, snapshot->voice_gen);
+  return;
+ }
+ voice_set_paused(transport, snapshot->paused);
+ deck->waiting_voice = true;
+ deck_reset_frames(deck);
+ deck_notify(deck);
+}
+bool deck_update_voice(Deck *deck) {
+ voicesnap snapshot;
+ uint64_t revision = deck->has_last_voice ? deck->voice_revision : 0;
+ if(!voice_snapshot(deck->transport, &snapshot, &revision)) return deck->has_last_voice && deck->lastvoice.ready;
+ if(!snapshot.generation) return false;
+ if(deck->link_gen != snapshot.generation) {
+  const bool reconnected = deck->link_gen != 0;
+  if(reconnected) deck->start_since = 0;
+  if(reconnected && deck->track_started) dog_note_frame(deck, deck_now_ms());
+  deck->link_gen = snapshot.generation;
+  if(reconnected && deck->pipeline_loaded) {
+   if(!deck_recover(deck)) return false;
+  } else {
+   reset_link_queue(deck);
+  }
+ }
+ const uint64_t active_voice_gen = atomic_load_explicit(&deck->active_voice_gen, memory_order_acquire);
+ if(active_voice_gen != deck->current_snapshot->voice_gen) return false;
+ const voicestatus status = {
+ .connected = snapshot.connected,
+ .ready = snapshot.ready,
+ .awaiting_dave = snapshot.awaiting_dave,
+ .ping_ms = snapshot.ping_ms,
+ .close_code = snapshot.close_code,
+ .failure = snapshot.last_failure,
+ };
+ const bool changed = !deck->has_last_voice || status.connected != deck->lastvoice.connected || status.ready != deck->lastvoice.ready ||
+                      status.awaiting_dave != deck->lastvoice.awaiting_dave || status.ping_ms != deck->lastvoice.ping_ms;
+ if(!changed || deck_emit_voice(deck, status)) {
+  if(changed) {
+   deck->lastvoice = status;
+   deck->has_last_voice = true;
+  }
+  deck->voice_revision = revision;
+ }
+ if(status.ready && deck->waiting_voice && deck->track_started) dog_note_frame(deck, deck_now_ms());
+ deck->waiting_voice = !status.ready;
+ return status.ready;
+}

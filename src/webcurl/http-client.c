@@ -114,5 +114,5 @@ webcurl_result http_client_step(webcurl_http_client *c, webcurl_bytes *body) {
  return r == wc_body || r == wc_more || web_pending(r) ? r : fail(c, r);
 }
 const webcurl_http_head *http_client_head(const webcurl_http_client *c) { return http_get_head(&c->peer.parser); }
-bool http_client_reusable(const webcurl_http_client *c) { return c->state == httpdone && c->reusable; }
+bool canreuse(const webcurl_http_client *c) { return c->state == httpdone && c->reusable; }
 int http_client_fd(const webcurl_http_client *c) { return webcurl_stream_fd(c->peer.stream); }

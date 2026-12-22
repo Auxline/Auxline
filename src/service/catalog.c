@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "catalog.h"
-#include "../media/internal/source-url.h"
+#include "internal/url.h"
 #include "metrics.h"
 #include "../protocol/responses.h"
 #include "clock.h"
@@ -71,12 +71,12 @@ static void complete(void *data, media_result status, const media_load_result *r
   }
  } else {
   if(error && error->detail.data) failure = *error;
-  else if(status == media_unsupported) failure.code = error_no_source;
-  if(status != media_unsupported) {
+  else if(status == badmedia) failure.code = error_no_source;
+  if(status != badmedia) {
    const strview reason = failure.detail.size ? failure.detail : text_from("source resolver unavailable");
    log_line(log_warn, "load", "failed · %s · %.*s", log_id(request->identifier), (int)reason.size, reason.data);
   }
-  ok = reply_load_failure(failure.code, &body);
+  ok = reply_loadfail(failure.code, &body);
  }
  if(!ok) send_status(request->response, request->v1, 500, "Internal Server Error", "could not serialize source result");
  else if(!send_json(request->response, 200, &body)) send_status(request->response, request->v1, 503, "Service Unavailable", "audio source response unavailable");

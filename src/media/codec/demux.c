@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "demux-ops.h"
-#include "aac.h"
+#include "aac/aac.h"
 #include <stdlib.h>
-struct MediaDemuxer {
+struct mediademux {
  alignas(max_align_t) const demuxer_ops *ops;
  const media_input *io;
  mediainfo info;
@@ -13,7 +13,7 @@ static const demuxer_ops *const k_demuxer_ops[] = {
 &mp3_stream_ops,
 &aac_demuxer_ops,
 };
-mediastatus demux_open(const media_input *io, int64_t want_duration_ms, MediaDemuxer **out) {
+mediastatus demux_open(const media_input *io, int64_t want_duration_ms, mediademux **out) {
  *out = nullptr;
  const bool segmented = in_is_segmented(io);
  const demuxer_ops *ops = nullptr;
@@ -42,7 +42,7 @@ mediastatus demux_open(const media_input *io, int64_t want_duration_ms, MediaDem
   }
   if(!ops) return no_source;
  }
- MediaDemuxer *demuxer = calloc(1, sizeof(*demuxer) + ops->state_size);
+ mediademux *demuxer = calloc(1, sizeof(*demuxer) + ops->state_size);
  if(!demuxer) return media_oom;
  demuxer->ops = ops;
  demuxer->io = io;
@@ -55,22 +55,22 @@ mediastatus demux_open(const media_input *io, int64_t want_duration_ms, MediaDem
  *out = demuxer;
  return media_ok;
 }
-void media_demuxer_close(MediaDemuxer *demuxer) {
+void media_demuxer_close(mediademux *demuxer) {
  if(!demuxer) return;
  demuxer->ops->close(demuxer + 1);
  free(demuxer);
 }
-const mediainfo *demuxer_get_info(const MediaDemuxer *demuxer) { return &demuxer->info; }
-mediastatus media_demuxer_seek(MediaDemuxer *demuxer, uint64_t sample) {
- iorc io_status = media_input_check(demuxer->io);
+const mediainfo *demuxer_get_info(const mediademux *demuxer) { return &demuxer->info; }
+mediastatus media_demuxer_seek(mediademux *demuxer, uint64_t sample) {
+ iorc io_status = iocheck(demuxer->io);
  if(io_status != io_ok) return io_media_status(io_status);
  const mediastatus status = demuxer->ops->seek(demuxer + 1, sample);
- io_status = media_input_check(demuxer->io);
+ io_status = iocheck(demuxer->io);
  if(io_status != io_ok) return io_media_status(io_status);
  return status;
 }
-mediastatus media_demuxer_next(MediaDemuxer *demuxer, packet_view *packet) {
- iorc io_status = media_input_check(demuxer->io);
+mediastatus media_demuxer_next(mediademux *demuxer, packet_view *packet) {
+ iorc io_status = iocheck(demuxer->io);
  if(io_status != io_ok) {
   *packet = (packet_view){};
   return io_status == io_eof ? invalid_state : io_media_status(io_status);
@@ -78,7 +78,7 @@ mediastatus media_demuxer_next(MediaDemuxer *demuxer, packet_view *packet) {
  const mediastatus status = demuxer->ops->next(demuxer + 1, packet);
  if(status == media_ok) return media_ok;
  *packet = (packet_view){};
- io_status = media_input_check(demuxer->io);
+ io_status = iocheck(demuxer->io);
  if(io_status != io_ok) return io_status == io_eof ? invalid_state : io_media_status(io_status);
  return status;
 }

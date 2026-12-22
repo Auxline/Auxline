@@ -2,6 +2,17 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+static constexpr size_t keepalive_size = 8;
+typedef struct {
+ int64_t next_due_ns;
+ uint32_t counter;
+ bool active;
+} pingtimer;
+void keepalive_start(pingtimer *schedule, int64_t now_ns);
+void keepalive_reset(pingtimer *schedule);
+bool keepalive_left(const pingtimer *schedule, int64_t now_ns, int64_t *remaining_ns);
+bool next_keepalive(pingtimer *schedule, int64_t now_ns, uint8_t packet[keepalive_size]);
+int64_t voice_idle_ns(int64_t now_ns, int64_t normal_by_ns, bool haspingleft, int64_t pingleft);
 static constexpr int voice_bad_udp = -1;
 typedef enum udp_send_result : uint8_t { udp_send_sent, send_temp_error, send_fatal_error } udp_send_result;
 typedef enum udp_recv_result : uint8_t { udp_recv_data, recv_would_block, recv_fatal_error } udp_recv_result;

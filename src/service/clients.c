@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "grow.h"
-#include "service-state.h"
+#include "state.h"
 #include "decks.h"
 #include "lyrics-live.h"
 #include "log/log.h"
@@ -8,14 +8,14 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
-struct ServiceClient {
+struct svcclient {
  uint64_t connection;
  char session_id[session_id_cap];
  bool v1;
- struct HeldEvent *head, *tail;
+ struct heldevent *head, *tail;
 };
-struct HeldEvent {
- struct HeldEvent *next;
+struct heldevent {
+ struct heldevent *next;
  char *data;
  size_t size;
 };
@@ -27,31 +27,31 @@ static size_t client_index(const Service *service, strview session_id, size_t co
 void deliver_event(Service *service, strview session_id, char **data, size_t size) {
  const size_t i = client_index(service, session_id, service->session_count);
  if(i == service->session_count) return;
- struct ServiceClient *client = &service->clients[i];
+ struct svcclient *client = &service->clients[i];
  if(i < service->connected_count && !client->head) {
-  service->send(service->transport_context, client->connection, *data, size);
+  service->send(service->voicectx, client->connection, *data, size);
   return;
  }
- struct HeldEvent *event = malloc(sizeof(*event));
+ struct heldevent *event = malloc(sizeof(*event));
  if(!event) return;
- *event = (struct HeldEvent){.data = *data, .size = size};
+ *event = (struct heldevent){.data = *data, .size = size};
  *data = nullptr;
  if(client->tail) client->tail->next = event;
  else client->head = event;
  client->tail = event;
 }
-static void release_held(Service *service, struct ServiceClient *client, bool send) {
+static void release_held(Service *service, struct svcclient *client, bool send) {
  while(client->head) {
-  struct HeldEvent *event = client->head;
-  if(send && !service->send(service->transport_context, client->connection, event->data, event->size)) return;
+  struct heldevent *event = client->head;
+  if(send && !service->send(service->voicectx, client->connection, event->data, event->size)) return;
   client->head = event->next;
   free(event->data);
   free(event);
  }
  client->tail = nullptr;
 }
-static void swap_clients(struct ServiceClient *a, struct ServiceClient *b) {
- struct ServiceClient temp = *a;
+static void swap_clients(struct svcclient *a, struct svcclient *b) {
+ struct svcclient temp = *a;
  *a = *b;
  *b = temp;
 }
@@ -59,15 +59,15 @@ static bool client_attach(Service *service, strview session_id, uint64_t connect
  const size_t slot = resumed ? client_index(service, session_id, service->session_count) : service->session_count;
  if(slot == service->session_count) {
   if(slot == service->session_capacity) {
-   struct ServiceClient *clients = grow_array(service->clients, &service->session_capacity, slot + 1U, 16, SIZE_MAX, sizeof(*clients));
+   struct svcclient *clients = grow_array(service->clients, &service->session_capacity, slot + 1U, 16, SIZE_MAX, sizeof(*clients));
    if(!clients) return false;
    service->clients = clients;
   }
-  struct ServiceClient *client = &service->clients[service->session_count++];
-  *client = (struct ServiceClient){};
+  struct svcclient *client = &service->clients[service->session_count++];
+  *client = (struct svcclient){};
   text_copyz(client->session_id, session_id);
  }
- struct ServiceClient *client = &service->clients[service->connected_count++];
+ struct svcclient *client = &service->clients[service->connected_count++];
  swap_clients(client, &service->clients[slot]);
  client->connection = connection;
  client->v1 = v1;
@@ -98,15 +98,15 @@ void clients_free(Service *service) {
  for(size_t i = 0; i < service->session_count; ++i) release_held(service, &service->clients[i], false);
  free(service->clients);
 }
-service_rc service_ws_open(Service *service, uint64_t connection, bool v1, strview user_id, strview client_name, strview wanted_session_id, uint64_t now_ms) {
+service_rc service_ws_open(Service *service, uint64_t connection, bool v1, strview user_id, strview client_name, strview wantedsess, uint64_t now_ms) {
  service_prune(service, now_ms);
  char session_buf[session_id_cap] = {};
  const strview session_id = {session_buf, session_id_len};
- const bool resumed = registry_resume(service->registry, wanted_session_id, user_id, now_ms);
- if(resumed) memcpy(session_buf, wanted_session_id.data, session_id_len);
+ const bool resumed = registry_resume(service->registry, wantedsess, user_id, now_ms);
+ if(resumed) memcpy(session_buf, wantedsess.data, session_id_len);
  else {
   if(!new_session_id(session_buf)) return svc_rejected;
-  const registry_rc status = registry_new_session(service->registry, session_id, user_id, now_ms);
+  const registry_rc status = reg_newsess(service->registry, session_id, user_id, now_ms);
   if(status == registry_nomem) return service_oom;
   if(status != registry_ok) return svc_rejected;
  }
@@ -116,7 +116,7 @@ service_rc service_ws_open(Service *service, uint64_t connection, bool v1, strvi
  }
  jsonreply ready = {};
  const bool ready_written = response_ready(session_id, resumed, &ready);
- const bool ready_sent = ready_written && service->send(service->transport_context, connection, ready.data, ready.size);
+ const bool ready_sent = ready_written && service->send(service->voicectx, connection, ready.data, ready.size);
  if(ready_written) json_reply_free(&ready);
  if(!ready_sent) {
   --service->connected_count;
@@ -126,7 +126,7 @@ service_rc service_ws_open(Service *service, uint64_t connection, bool v1, strvi
  if(resumed) release_held(service, &service->clients[service->connected_count - 1U], true);
  route_reply stats_response = {};
  if(!v1 && stats_reply(service, &stats_response, false, true)) {
-  service->send(service->transport_context, connection, stats_response.body.data, stats_response.body.size);
+  service->send(service->voicectx, connection, stats_response.body.data, stats_response.body.size);
   http_reply_free(&stats_response);
  }
  log_line(log_info, "session", "%s · %.4s · bot %.*s · %.*s", resumed ? "resumed" : "connected", session_buf, (int)user_id.size, user_id.data, (int)client_name.size,
@@ -137,7 +137,7 @@ void service_ws_close(Service *service, uint64_t connection, uint64_t now_ms) {
  size_t i = 0;
  while(i < service->connected_count && service->clients[i].connection != connection) ++i;
  if(i == service->connected_count) return;
- struct ServiceClient *client = &service->clients[--service->connected_count];
+ struct svcclient *client = &service->clients[--service->connected_count];
  swap_clients(client, &service->clients[i]);
  const strview session_id = {client->session_id, session_id_len};
  const int64_t resumable = registry_drop(service->registry, session_id, now_ms);
@@ -148,7 +148,7 @@ void service_ws_close(Service *service, uint64_t connection, uint64_t now_ms) {
 bool session_up(const Service *service, strview session_id) { return client_index(service, session_id, service->connected_count) < service->connected_count; }
 bool send_to_session(Service *service, strview session_id, const char *data, size_t size) {
  const size_t i = client_index(service, session_id, service->connected_count);
- return i < service->connected_count && service->send(service->transport_context, service->clients[i].connection, data, size);
+ return i < service->connected_count && service->send(service->voicectx, service->clients[i].connection, data, size);
 }
 void service_tick(Service *service, uint64_t now_ms) {
  service_prune(service, now_ms);
@@ -162,6 +162,6 @@ void service_tick(Service *service, uint64_t now_ms) {
  route_reply response = {};
  if(!stats_reply(service, &response, false, true)) return;
  for(; index < service->connected_count; ++index)
-  if(!service->clients[index].v1) service->send(service->transport_context, service->clients[index].connection, response.body.data, response.body.size);
+  if(!service->clients[index].v1) service->send(service->voicectx, service->clients[index].connection, response.body.data, response.body.size);
  http_reply_free(&response);
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "internal/error.h"
-#include "internal/source-url.h"
+#include "internal/url.h"
 #include "ascii.h"
 #include "json.h"
 #include "sources.h"

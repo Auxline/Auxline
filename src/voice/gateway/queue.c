@@ -26,7 +26,7 @@ void queue_pop_gw(gateway_queue *queue, gateway_message *message) {
  --queue->count;
 }
 bool queue_empty_gw(const gateway_queue *queue) { return queue->count == 0; }
-void gateway_message_clear(gateway_message *message) {
+void gwmsg_clear(gateway_message *message) {
  free(message->bytes);
  *message = (typeof(*message)){};
 }

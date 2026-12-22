@@ -14,7 +14,7 @@ strview deezer_artwork(yyjson_val *metadata, bool album) {
  }
  return (strview){};
 }
-static bool deezer_kind_matches(yyjson_val *metadata, strview expected) {
+static bool deezer_kindok(yyjson_val *metadata, strview expected) {
  yyjson_val *type = yyjson_obj_get(metadata, "type");
  return !type || text_equal(json_text(type), expected);
 }
@@ -30,7 +30,7 @@ bool deezer_item_id(yyjson_val *item, char buffer[21], strview *id) {
  return true;
 }
 bool deezer_parse_track(yyjson_val *metadata, strview id, trackref *track, char uri[64], char isrc[13]) {
- if(!yyjson_is_obj(metadata) || !deezer_kind_matches(metadata, text_from("track")) || yyjson_obj_get(metadata, "error")) return false;
+ if(!yyjson_is_obj(metadata) || !deezer_kindok(metadata, text_from("track")) || yyjson_obj_get(metadata, "error")) return false;
  yyjson_val *readable = yyjson_obj_get(metadata, "readable");
  if(readable && !yyjson_is_true(readable)) return false;
  strview title;

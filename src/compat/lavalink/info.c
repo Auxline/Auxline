@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "lavalink.h"
-#include "../../protocol/response-writer.h"
+#include "protocol/writer.h"
 bool lavalink_info(const infoview *info, jsonreply *out) {
  jsonreply buffer = {};
  const bool ok = lit(&buffer, "{\"version\":{\"semver\":\"" appver "\",\"major\":") && unsigned_number(&buffer, version_major) && lit(&buffer, ",\"minor\":") &&

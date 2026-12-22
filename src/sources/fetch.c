@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "fetch.h"
-#include "fetch-body.h"
+#include "body.h"
 #include "http/connection.h"
 #include "internal/error.h"
 #include <stdlib.h>
 #include <string.h>
 #include "webcurl.h"
-bool url_append_encoded(char *output, size_t capacity, size_t *length, strview input) {
+bool urlencode(char *output, size_t capacity, size_t *length, strview input) {
  static constexpr char hex[] = "0123456789ABCDEF";
  size_t end = *length;
  if(end >= capacity) return false;
@@ -38,24 +38,24 @@ static bool cancel_latched(void *context) {
 }
 static webcurl_bytes bytes(const char *data, size_t size) { return (webcurl_bytes){(const uint8_t *)data, size}; }
 static webcurl_bytes literal(const char *data) { return bytes(data, strlen(data)); }
-bool http_initialize(void) { return web_tls_context() != nullptr; }
+bool http_init(void) { return web_tls_context() != nullptr; }
 void fetch_close(fetch_session *session) {
- web_transfer_free(session->transfer);
+ xferfree(session->transfer);
  *session = (fetch_session){};
 }
-media_result sources_fetch(const fetch_request *request, HttpReply **body, long *http_status, media_error_view *error) {
+media_result sources_fetch(const fetch_request *request, httpreply **body, long *http_status, media_error_view *error) {
  *body = nullptr;
  *http_status = 0;
- if(request->redirect_location) request->redirect_location[0] = 0;
+ if(request->redirurl) request->redirurl[0] = 0;
  const uint32_t timeout_ms = request->timeout_ms == 0 ? 10000 : request->timeout_ms;
- uint32_t connect_timeout_ms = request->connect_timeout_ms == 0 ? 5000 : request->connect_timeout_ms;
- if(connect_timeout_ms > timeout_ms) connect_timeout_ms = timeout_ms;
+ uint32_t connect_ms = request->connect_ms == 0 ? 5000 : request->connect_ms;
+ if(connect_ms > timeout_ms) connect_ms = timeout_ms;
  cancel_state cancellation = {.callback = request->is_cancelled, .context = request->cancel_context};
  fetch_request active_request = *request;
  active_request.is_cancelled = cancel_latched;
  active_request.cancel_context = &cancellation;
  request = &active_request;
- if(provider_cancelled(request)) return error_set(error, result_cancelled, error_cancelled, "metadata request cancelled");
+ if(opcancelled(request)) return error_set(error, result_cancelled, error_cancelled, "metadata request cancelled");
  webcurl_url *url = malloc(sizeof(*url));
  if(!url) return error_oom(error);
  if(!webcurl_url_parse(bytes(request->url.data, request->url.size), url)) {
@@ -66,11 +66,11 @@ media_result sources_fetch(const fetch_request *request, HttpReply **body, long 
  webcurl_result result = wc_invalid;
  fetch_session *session = request->session;
  web_transfer *transfer = nullptr;
- HttpReply *response = nullptr;
+ httpreply *response = nullptr;
  long status = 0;
  media_result final_status = op_failed;
  const int64_t now = webcurl_now_ms();
- const int64_t deadline = now + timeout_ms, connect_by = now + connect_timeout_ms;
+ const int64_t deadline = now + timeout_ms, connect_by = now + connect_ms;
  char authority[url_host_max + 8U];
  size_t authority_size;
  result = webcurl_url_authority(url, authority, sizeof(authority), &authority_size);
@@ -114,11 +114,11 @@ media_result sources_fetch(const fetch_request *request, HttpReply **body, long 
  bool reused = transfer != nullptr;
  bool fully_read = false;
  for(;;) {
-  result = reused ? web_transfer_restart(transfer, &wire_request, &check, connect_by) : web_transfer_open(url, &wire_request, false, &check, connect_by, &transfer);
+  result = reused ? xferretry(transfer, &wire_request, &check, connect_by) : xferopen(url, &wire_request, false, &check, connect_by, &transfer);
   if(result == wc_ok) result = fetch_receive(request, transfer, response, deadline, &status, &fully_read);
   if(result == wc_ok) break;
-  if(!reused || status || provider_cancelled(request) || (result != wc_io_error && result != wc_tls_error && result != wc_invalid)) goto cleanup;
-  web_transfer_free(transfer);
+  if(!reused || status || opcancelled(request) || (result != wc_io_error && result != wc_tls_error && result != wc_invalid)) goto cleanup;
+  xferfree(transfer);
   transfer = nullptr;
   reused = false;
  }
@@ -126,19 +126,19 @@ media_result sources_fetch(const fetch_request *request, HttpReply **body, long 
  *body = response;
  response = nullptr;
  final_status = result_ok;
- const bool redirect = request->method == fetch_get && request->redirect_location && request->redirect_location[0] && status >= 300 && status < 400;
+ const bool redirect = request->method == fetch_get && request->redirurl && request->redirurl[0] && status >= 300 && status < 400;
  if(session && fully_read && (status == 200 || redirect) && web_reusable(transfer)) {
-  web_transfer_finish(transfer);
+  xferdone(transfer);
   session->transfer = transfer;
   memcpy(session->host, url->host, strlen(url->host) + 1U);
   transfer = nullptr;
  }
 cleanup:
- web_transfer_free(transfer);
+ xferfree(transfer);
  reply_free(response);
  free(url);
  if(final_status == result_ok) return final_status;
- if(provider_cancelled(request)) return error_set(error, result_cancelled, error_cancelled, "metadata request cancelled");
+ if(opcancelled(request)) return error_set(error, result_cancelled, error_cancelled, "metadata request cancelled");
  if(result == wc_timeout) return error_set(error, result_timeout, error_timeout, "metadata provider request timed out");
  if(result == wc_limit) return error_set(error, media_rejected, bad_media_err, "provider response exceeds the permitted size");
  if(result == wc_nomem) return error_oom(error);

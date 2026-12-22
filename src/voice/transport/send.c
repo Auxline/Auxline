@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "send.h"
-#include "byte-order.h"
+#include "bytes.h"
 #include "../timing.h"
 static atomic_uint_fast64_t packets_sent, packets_lost;
 packettotals voice_packet_totals(void) {
  return (packettotals){atomic_load_explicit(&packets_sent, memory_order_relaxed), atomic_load_explicit(&packets_lost, memory_order_relaxed)};
 }
-static udp_send_result fail_send(VoiceTransport *transport, voice_retry_error failure) {
+static udp_send_result fail_send(voiceconn *transport, voiceretry failure) {
  if(failure == retry_bad_nonce) transport->nonce_unusable = true;
  request_retry(transport, failure);
  return send_fatal_error;
 }
-static udp_send_result send_encrypted(VoiceTransport *transport, const uint8_t *opus, size_t opus_length, int64_t rtp_ns) {
+static udp_send_result send_encrypted(voiceconn *transport, const uint8_t *opus, size_t opus_length, int64_t rtp_ns) {
  if(opus_length > 4096) return send_fatal_error;
  uint32_t nonce_counter;
  if(!nonces_next(&transport->nonce_history, &nonce_counter)) return fail_send(transport, retry_bad_nonce);
@@ -34,13 +34,13 @@ static udp_send_result send_encrypted(VoiceTransport *transport, const uint8_t *
  ++transport->rtp_sequence;
  transport->rtp_timestamp += framesamples;
  size_t packet_size = 0;
- if(!encrypt_rtp(transport->aead_context, transport->cipher, packet, enc_length, nonce_counter, &packet_size)) return fail_send(transport, retry_crypto_error);
+ if(!encrypt_rtp(transport->aead_context, transport->cipher, packet, enc_length, nonce_counter, &packet_size)) return fail_send(transport, badcrypto);
  return udp_send_datagram(transport->udp, packet, packet_size);
 }
-void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queued_by_ns) {
+void voice_send_frames(voiceconn *transport, int64_t now_ns, int64_t *queued_by_ns) {
  if(!atomic_load_explicit(&transport->ready, memory_order_acquire)) return;
  const bool awaiting = atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire);
- if(!awaiting && (!dave_send_ready(transport->dave) || transport->speak_refresh_pending)) return;
+ if(!awaiting && (!dave_send_ready(transport->dave) || transport->speakpending)) return;
  bool notify = false, wake = false, speaking_stop = false, reconnect = false;
  mtx_lock(&transport->send_mutex);
  mtx_lock(&transport->queue_mutex);
@@ -75,7 +75,7 @@ void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queue
   if(transport->speaking && !transport->last_packet_ns) {
    speaking_stop = transport->stop_speaking;
    transport->speaking = false;
-   transport->speak_refresh_dirty = false;
+   transport->speakdirty = false;
    transport->silence_left = 0;
    notify = true;
    goto done;
@@ -124,14 +124,14 @@ void voice_send_frames(VoiceTransport *transport, int64_t now_ns, int64_t *queue
   if(!--transport->silence_left) {
    speaking_stop = transport->stop_speaking;
    transport->speaking = false;
-   transport->speak_refresh_dirty = false;
+   transport->speakdirty = false;
   }
  }
  const int64_t slot_ns = resync ? media_phase_ns(now_ns + frame_spacing_ns) : next_ns;
  transport->frame_slot_ns = slot_ns;
  if(result == udp_send_sent && has_media && !remaining) transport->next_frame_ns = now_ns + INT64_C(250'000'000);
  else transport->next_frame_ns = slot_ns;
- if(result == udp_send_sent && has_media && remaining && !transport->speak_refresh_pending && !transport->speak_refresh_dirty) *queued_by_ns = slot_ns;
+ if(result == udp_send_sent && has_media && remaining && !transport->speakpending && !transport->speakdirty) *queued_by_ns = slot_ns;
 done:
  mtx_unlock(&transport->queue_mutex);
  mtx_unlock(&transport->send_mutex);

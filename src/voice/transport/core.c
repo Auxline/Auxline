@@ -3,40 +3,38 @@
 #include "voice.h"
 #include "../dave/context.h"
 #include "../gateway/control.h"
-#include "../gateway/credentials.h"
+#include "gateway/creds.h"
 #include "../gateway/queue.h"
 #include "crypto.h"
 #include "discovery.h"
-#include "gateway-link.h"
-#include "gateway-messages.h"
-#include "nonce.h"
+#include "link.h"
+#include "messages.h"
 #include "queue.h"
-#include "rtp-cipher.h"
+#include "cipher.h"
 #include "send.h"
 #include "status.h"
-#include "transport-state.h"
-#include "udp-keepalive.h"
+#include "state.h"
 #include "udp.h"
 #include "../timing.h"
 #include <threads.h>
 #include <unistd.h>
-#include "event-loop.h"
+#include "loop.h"
 #include <stdatomic.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <openssl/rand.h>
-void voice_link_notify(VoiceTransport *transport) { wake_notify(transport->wake_signal); }
-void voice_publish(VoiceTransport *transport) {
- publish_voice_status(&transport->status_store, atomic_load_explicit(&transport->connected, memory_order_acquire), atomic_load_explicit(&transport->ready, memory_order_acquire),
-                      atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire), atomic_load_explicit(&transport->ping_ms, memory_order_acquire),
-                      transport->reconnecting, transport->last_failure, transport->close_code);
+void voice_link_notify(voiceconn *transport) { wake_notify(transport->wake_signal); }
+void voice_publish(voiceconn *transport) {
+ pushvoice(&transport->status_store, atomic_load_explicit(&transport->connected, memory_order_acquire), atomic_load_explicit(&transport->ready, memory_order_acquire),
+           atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire), atomic_load_explicit(&transport->ping_ms, memory_order_acquire), transport->reconnecting,
+           transport->last_failure, transport->close_code);
  voice_link_notify(transport);
 }
-static void set_connected(VoiceTransport *transport, bool connected) {
+static void set_connected(voiceconn *transport, bool connected) {
  atomic_store_explicit(&transport->connected, connected, memory_order_release);
  voice_publish(transport);
 }
-static void set_ready(VoiceTransport *transport, bool ready) {
+static void set_ready(voiceconn *transport, bool ready) {
  const bool previous = atomic_exchange_explicit(&transport->ready, ready, memory_order_acq_rel);
  if(ready) {
   backoff_reset(&transport->retry_backoff);
@@ -46,12 +44,12 @@ static void set_ready(VoiceTransport *transport, bool ready) {
  }
  if(previous != ready || ready) voice_publish(transport);
 }
-void wake_serve(VoiceTransport *transport) {
+void wake_serve(voiceconn *transport) {
  mtx_lock(&transport->context_mutex);
  if(transport->context) (void)webcurl_loop_wake(transport->context);
  mtx_unlock(&transport->context_mutex);
 }
-static void close_udp(VoiceTransport *transport) {
+static void close_udp(voiceconn *transport) {
  close(transport->udp);
  transport->udp = voice_bad_udp;
  aead_free(transport->aead_context);
@@ -60,32 +58,32 @@ static void close_udp(VoiceTransport *transport) {
  transport->cipher = voice_cipher_none;
  transport->udp_key_ready = false;
  transport->protocol_selected = false;
- transport->discovery_pending = false;
+ transport->probing = false;
  transport->ssrc = 0;
  reset_udp_timing(transport);
  atomic_store_explicit(&transport->ping_ms, -1, memory_order_release);
 }
-void reset_gateway(VoiceTransport *transport) {
+void reset_gateway(voiceconn *transport) {
  queue_clear_gw(&transport->pending_ws);
  seq_reset(&transport->gateway_seq);
- heartbeat_reset(&transport->heartbeat_watchdog);
+ heartbeat_reset(&transport->beatdog);
  handshake_reset(&transport->handshake_by);
  transport->speaking = false;
  transport->speaking_pending = false;
- transport->speak_refresh_pending = false;
- transport->speak_refresh_dirty = false;
- transport->last_speak_refresh_ns = 0;
+ transport->speakpending = false;
+ transport->speakdirty = false;
+ transport->lastspeak = 0;
  transport->heartbeat_due = false;
- transport->pending_heartbeat_nonce = 0;
+ transport->beatnonce = 0;
  transport->heartbeat_ms = 0;
- transport->next_heartbeat_ns = 0;
+ transport->nextbeat = 0;
  transport->last_packet_ns = 0;
  transport->rtp_clock_ns = 0;
  transport->silence_left = 0;
  transport->pending_failure = reconnect_none;
  atomic_store_explicit(&transport->awaiting_dave, false, memory_order_release);
 }
-void reset_conn(VoiceTransport *transport) {
+void reset_conn(voiceconn *transport) {
  close_udp(transport);
  transport->gateway_up = false;
  set_ready(transport, false);
@@ -104,7 +102,7 @@ void reset_conn(VoiceTransport *transport) {
  mtx_unlock(&transport->send_mutex);
  reset_gateway(transport);
 }
-void voice_schedule_retry(VoiceTransport *transport, voice_retry_error failure) {
+void voice_retry(voiceconn *transport, voiceretry failure) {
  transport->last_failure = failure;
  transport->pending_failure = reconnect_none;
  if(transport->terminal_close || transport->nonce_unusable) {
@@ -121,8 +119,8 @@ void voice_schedule_retry(VoiceTransport *transport, voice_retry_error failure) 
  transport->reconnecting = true;
  voice_publish(transport);
 }
-void request_retry(VoiceTransport *transport, voice_retry_error failure) {
- if(transport->terminal_close || transport->gateway_peer_closed || (transport->nonce_unusable && failure != retry_bad_nonce)) return;
+void request_retry(voiceconn *transport, voiceretry failure) {
+ if(transport->terminal_close || transport->peergone || (transport->nonce_unusable && failure != retry_bad_nonce)) return;
  if(transport->pending_failure == reconnect_none) {
   transport->pending_failure = failure;
   transport->last_failure = failure;
@@ -132,46 +130,46 @@ void request_retry(VoiceTransport *transport, voice_retry_error failure) {
  set_ready(transport, false);
  set_connected(transport, false);
  transport->gateway_invalid = true;
- if(!transport->client && !transport->upgrade && !transport->resolution) voice_schedule_retry(transport, transport->pending_failure);
+ if(!transport->client && !transport->upgrade && !transport->resolution) voice_retry(transport, transport->pending_failure);
  else voice_publish(transport);
 }
-bool queue_speaking(VoiceTransport *transport, bool speaking, gateway_control control) {
+bool queue_speaking(voiceconn *transport, bool speaking, gateway_control control) {
  char payload[64];
  const int length = snprintf(payload, sizeof(payload), "{\"op\":5,\"d\":{\"speaking\":%d,\"delay\":0,\"ssrc\":%" PRIu32 "}}", speaking, transport->ssrc);
  return queue_payload(transport, payload, length, control);
 }
-void refresh_speaking(VoiceTransport *transport) {
- if(!transport->speak_refresh_dirty || transport->speak_refresh_pending || !transport->speaking || transport->silence_left || transport->speaking_pending ||
+void refresh_speaking(voiceconn *transport) {
+ if(!transport->speakdirty || transport->speakpending || !transport->speaking || transport->silence_left || transport->speaking_pending ||
     !atomic_load_explicit(&transport->ready, memory_order_acquire) || !dave_send_ready(transport->dave))
   return;
- const int64_t refresh_deadline = transport->last_speak_refresh_ns + INT64_C(100'000'000);
+ const int64_t refresh_deadline = transport->lastspeak + INT64_C(100'000'000);
  if(monotonic_ns() < refresh_deadline) return;
  if(!queue_speaking(transport, true, speaking_refresh)) return;
- transport->speak_refresh_pending = true;
- transport->speak_refresh_dirty = false;
+ transport->speakpending = true;
+ transport->speakdirty = false;
 }
-void send_heartbeat(VoiceTransport *transport) {
+void send_heartbeat(voiceconn *transport) {
  if(!transport->gateway_up || transport->heartbeat_ms <= 0) return;
- if(transport->heartbeat_due || !heartbeat_ok(&transport->heartbeat_watchdog)) {
-  request_retry(transport, retry_heartbeat_timeout);
+ if(transport->heartbeat_due || !heartbeat_ok(&transport->beatdog)) {
+  request_retry(transport, beattimeout);
   return;
  }
- const int64_t nonce = heartbeat_nonce(&transport->heartbeat_watchdog, wall_ms());
+ const int64_t nonce = heartbeat_nonce(&transport->beatdog, wall_ms());
  char payload[88];
  const int length = snprintf(payload, sizeof(payload), "{\"op\":3,\"d\":{\"t\":%" PRId64 ",\"seq_ack\":%d}}", nonce, sequence_ack(&transport->gateway_seq));
  if(queue_payload(transport, payload, length, control_heartbeat)) {
   transport->heartbeat_due = true;
-  transport->pending_heartbeat_nonce = nonce;
-  transport->next_heartbeat_ns = monotonic_ns() + (int64_t)transport->heartbeat_ms * INT64_C(1'000'000);
+  transport->beatnonce = nonce;
+  transport->nextbeat = monotonic_ns() + (int64_t)transport->heartbeat_ms * INT64_C(1'000'000);
  }
 }
-static void queue_select_udp(VoiceTransport *transport, const discovered_addr *address) {
+static void queue_select_udp(voiceconn *transport, const discovered_addr *address) {
  char payload[160];
  const int length = snprintf(payload, sizeof(payload), "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%s\",\"port\":%u,\"mode\":\"%s\"}}}", address->ip,
                              (unsigned)address->port, cipher_mode(transport->cipher));
  if(queue_payload(transport, payload, length, control_none)) transport->protocol_selected = true;
 }
-void voice_sync_ready(VoiceTransport *transport) {
+void voice_sync_ready(voiceconn *transport) {
  const bool link_ready = transport->gateway_up && transport->heartbeat_ms > 0 && transport->udp != voice_bad_udp && transport->udp_key_ready;
  const bool media_ready = link_ready && transport->dave && dave_send_ready(transport->dave);
  const bool group_pending = link_ready && transport->dave && dave_awaiting_group(transport->dave);
@@ -185,14 +183,14 @@ void voice_sync_ready(VoiceTransport *transport) {
  set_ready(transport, link_ready);
  set_connected(transport, link_ready);
 }
-bool voice_start_udp(VoiceTransport *transport, const char *host, size_t host_length, int port) {
+bool voice_start_udp(voiceconn *transport, const char *host, size_t host_length, int port) {
  close_udp(transport);
  transport->udp = udp_connect_ipv4(host, host_length, port);
  return transport->udp != voice_bad_udp;
 }
-static void serve_discovery(VoiceTransport *transport, int64_t now_ns) {
- if(discovery_late(&transport->discovery_schedule, now_ns)) {
-  request_retry(transport, retry_udp_discovery);
+static void serve_discovery(voiceconn *transport, int64_t now_ns) {
+ if(discovery_late(&transport->probetime, now_ns)) {
+  request_retry(transport, badprobe);
   return;
  }
  uint8_t response[discovery_size + 1U];
@@ -201,25 +199,25 @@ static void serve_discovery(VoiceTransport *transport, int64_t now_ns) {
   const udp_recv_result result = udp_recv_datagram(transport->udp, response, sizeof(response), &received);
   if(result == recv_would_block) break;
   if(result == recv_fatal_error) {
-   request_retry(transport, retry_udp_discovery);
+   request_retry(transport, badprobe);
    break;
   }
   discovered_addr address = {};
   if(parse_discovery(response, received, transport->ssrc, &address)) {
-   transport->discovery_pending = false;
-   discovery_reset(&transport->discovery_schedule);
+   transport->probing = false;
+   discovery_reset(&transport->probetime);
    keepalive_start(&transport->udp_keepalive, now_ns);
    queue_select_udp(transport, &address);
    return;
   }
  }
- if(!udp_probe_due(&transport->discovery_schedule, now_ns)) return;
+ if(!udp_probe_due(&transport->probetime, now_ns)) return;
  uint8_t request[discovery_size];
  make_discovery(transport->ssrc, request);
  const udp_send_result sent = udp_send_datagram(transport->udp, request, sizeof(request));
- if(sent == send_fatal_error) request_retry(transport, retry_udp_discovery);
+ if(sent == send_fatal_error) request_retry(transport, badprobe);
 }
-static void serve_keepalive(VoiceTransport *transport, int64_t now_ns) {
+static void serve_keepalive(voiceconn *transport, int64_t now_ns) {
  uint8_t packet[keepalive_size];
  if(!next_keepalive(&transport->udp_keepalive, now_ns, packet)) return;
  const udp_send_result result = udp_send_datagram(transport->udp, packet, sizeof(packet));
@@ -228,29 +226,28 @@ static void serve_keepalive(VoiceTransport *transport, int64_t now_ns) {
 static bool heartbeat_late(const heartbeat_watch *watchdog, int heartbeat_ms, int64_t now_ns) {
  return watchdog->count >= 2 && now_ns - watchdog->pending[0].sent_at_ns >= (int64_t)heartbeat_ms * INT64_C(2'000'000);
 }
-static void service_heartbeat(VoiceTransport *transport, int64_t now_ns) {
+static void service_heartbeat(voiceconn *transport, int64_t now_ns) {
  if(!transport->gateway_up || transport->heartbeat_ms <= 0) return;
- if(heartbeat_late(&transport->heartbeat_watchdog, transport->heartbeat_ms, now_ns)) {
-  request_retry(transport, retry_heartbeat_timeout);
+ if(heartbeat_late(&transport->beatdog, transport->heartbeat_ms, now_ns)) {
+  request_retry(transport, beattimeout);
   return;
  }
- if(!transport->heartbeat_due && now_ns >= transport->next_heartbeat_ns) send_heartbeat(transport);
+ if(!transport->heartbeat_due && now_ns >= transport->nextbeat) send_heartbeat(transport);
 }
 static int64_t clamp_us(int64_t value, int64_t maximum) { return value < 1000 ? 1000 : value > maximum ? maximum : value; }
-static int64_t serve_interval_us(VoiceTransport *transport, int64_t now_ns, int64_t queued_by_ns) {
+static int64_t serve_interval_us(voiceconn *transport, int64_t now_ns, int64_t queued_by_ns) {
  int64_t normal_by = now_ns + INT64_C(1'000'000'000);
- if(transport->next_heartbeat_ns > now_ns && transport->next_heartbeat_ns < normal_by) normal_by = transport->next_heartbeat_ns;
+ if(transport->nextbeat > now_ns && transport->nextbeat < normal_by) normal_by = transport->nextbeat;
  if(transport->handshake_by.active && transport->handshake_by.expires_at_ns > now_ns && transport->handshake_by.expires_at_ns < normal_by)
   normal_by = transport->handshake_by.expires_at_ns;
- if(transport->discovery_pending && transport->discovery_schedule.next_probe_atns > now_ns && transport->discovery_schedule.next_probe_atns < normal_by)
-  normal_by = transport->discovery_schedule.next_probe_atns;
+ if(transport->probing && transport->probetime.next_probe_atns > now_ns && transport->probetime.next_probe_atns < normal_by) normal_by = transport->probetime.next_probe_atns;
  if(!transport->client && !transport->upgrade && !transport->resolution && transport->next_attempt_ns > now_ns && transport->next_attempt_ns < normal_by)
   normal_by = transport->next_attempt_ns;
  if(transport->resolution) return clamp_us((normal_by - now_ns) / INT64_C(1000), INT64_C(100'000));
- int64_t keepalive_left_count = 0;
- const bool has_keepalive = keepalive_left(&transport->udp_keepalive, now_ns, &keepalive_left_count);
- const bool control_quiet = transport->gateway_up && atomic_load_explicit(&transport->ready, memory_order_acquire) && !transport->discovery_pending &&
-                            transport->heartbeat_ms > 0 && queue_empty_gw(&transport->pending_ws) && !transport->outgoing.bytes && !transport->control_valid;
+ int64_t pingleft_n = 0;
+ const bool has_keepalive = keepalive_left(&transport->udp_keepalive, now_ns, &pingleft_n);
+ const bool control_quiet = transport->gateway_up && atomic_load_explicit(&transport->ready, memory_order_acquire) && !transport->probing && transport->heartbeat_ms > 0 &&
+                            queue_empty_gw(&transport->pending_ws) && !transport->outgoing.bytes && !transport->control_valid;
  int64_t next_frame_ns = queued_by_ns;
  bool no_media_deadline = false, refresh_pending = false, refresh_dirty = false;
  int64_t refresh_by_ns = 0;
@@ -258,14 +255,14 @@ static int64_t serve_interval_us(VoiceTransport *transport, int64_t now_ns, int6
   mtx_lock(&transport->queue_mutex);
   no_media_deadline = transport->paused || (!transport->speaking && !transport->frames.count && !transport->silence_left);
   next_frame_ns = transport->next_frame_ns;
-  refresh_pending = transport->speak_refresh_pending;
-  refresh_dirty = transport->speak_refresh_dirty;
-  refresh_by_ns = transport->last_speak_refresh_ns + INT64_C(100'000'000);
+  refresh_pending = transport->speakpending;
+  refresh_dirty = transport->speakdirty;
+  refresh_by_ns = transport->lastspeak + INT64_C(100'000'000);
   mtx_unlock(&transport->queue_mutex);
  }
  if(control_quiet && (no_media_deadline || (!refresh_pending && !refresh_dirty && next_frame_ns > now_ns))) {
   if(!no_media_deadline && next_frame_ns < normal_by) normal_by = next_frame_ns;
-  const int64_t wait_ns = voice_idle_ns(now_ns, normal_by, has_keepalive, keepalive_left_count);
+  const int64_t wait_ns = voice_idle_ns(now_ns, normal_by, has_keepalive, pingleft_n);
   return clamp_us(wait_ns / INT64_C(1000), INT64_C(100'000));
  }
  int64_t frame_left = next_frame_ns > now_ns ? next_frame_ns - now_ns : 0;
@@ -277,7 +274,7 @@ static int64_t serve_interval_us(VoiceTransport *transport, int64_t now_ns, int6
  }
  return clamp_us(frame_left / INT64_C(1000), 10000);
 }
-bool voice_poll_open(VoiceTransport *transport) {
+bool voice_poll_open(voiceconn *transport) {
  if(!gateway_ctx_create(transport)) {
   transport->last_failure = retry_init_error;
   transport->reconnecting = false;
@@ -293,7 +290,7 @@ bool voice_poll_open(VoiceTransport *transport) {
  transport->reactor_poll_fd = wc_borrow_poll(transport->context);
  return true;
 }
-void voice_poll_close(VoiceTransport *transport) {
+void voice_poll_close(voiceconn *transport) {
  gateway_ctx_free(transport);
  reset_conn(transport);
  set_connected(transport, false);
@@ -305,7 +302,7 @@ void voice_poll_close(VoiceTransport *transport) {
  cnd_broadcast(&transport->life_cond);
  mtx_unlock(&transport->life_mutex);
 }
-bool voice_poll_step(VoiceTransport *transport) {
+bool voice_poll_step(voiceconn *transport) {
  if(atomic_load_explicit(&transport->stop_requested, memory_order_acquire) || transport->terminal_close || transport->nonce_unusable) return false;
  bool gateway_event = false;
  if(transport->reactor_event) {
@@ -322,13 +319,13 @@ bool voice_poll_step(VoiceTransport *transport) {
  if(!transport->client && !transport->upgrade && !transport->resolution && now_ns >= transport->next_attempt_ns) gateway_open(transport);
  if((transport->client || transport->upgrade || transport->resolution) && handshake_late(&transport->handshake_by, now_ns) &&
     (!atomic_load_explicit(&transport->ready, memory_order_acquire) || atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire)))
-  request_retry(transport, retry_handshake_timeout);
- if(gateway_event || transport->reactor_drain || !transport->client || transport->gateway_invalid || transport->gateway_peer_closed || transport->gateway_interest != wc_readable ||
+  request_retry(transport, shaketimeout);
+ if(gateway_event || transport->reactor_drain || !transport->client || transport->gateway_invalid || transport->peergone || transport->gateway_interest != wc_readable ||
     transport->outgoing.bytes || transport->control_valid || !queue_empty_gw(&transport->pending_ws) || ws_conn_queued(transport->client) ||
     !atomic_load_explicit(&transport->ready, memory_order_acquire))
   gateway_serve(transport, &transport->reactor_drain);
  service_heartbeat(transport, now_ns);
- if(transport->discovery_pending) serve_discovery(transport, monotonic_ns());
+ if(transport->probing) serve_discovery(transport, monotonic_ns());
  serve_keepalive(transport, now_ns);
  refresh_speaking(transport);
  int64_t queued_by_ns = 0;
@@ -339,5 +336,5 @@ bool voice_poll_step(VoiceTransport *transport) {
  transport->reactor_due_ns = now + interval_us * INT64_C(1000);
  return true;
 }
-bool voice_link_ready(const VoiceTransport *transport) { return transport && atomic_load_explicit(&transport->ready, memory_order_acquire); }
-bool voice_snapshot(VoiceTransport *transport, voice_status_snapshot *snapshot, uint64_t *revision) { return status_load(&transport->status_store, snapshot, revision); }
+bool voice_link_ready(const voiceconn *transport) { return transport && atomic_load_explicit(&transport->ready, memory_order_acquire); }
+bool voice_snapshot(voiceconn *transport, voicesnap *snapshot, uint64_t *revision) { return status_load(&transport->status_store, snapshot, revision); }

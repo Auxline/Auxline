@@ -96,7 +96,7 @@ void client_allow_icy(webcurl_http_client *client);
 webcurl_result http_client_begin(webcurl_http_client *client, const webcurl_request *request);
 webcurl_result http_client_step(webcurl_http_client *client, webcurl_bytes *body);
 [[nodiscard]] const webcurl_http_head *http_client_head(const webcurl_http_client *client);
-bool http_client_reusable(const webcurl_http_client *client);
+bool canreuse(const webcurl_http_client *client);
 int http_client_fd(const webcurl_http_client *client);
 typedef struct ws_link ws_link;
 static inline bool ws_code_valid(uint16_t code) { return (code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006) || (code >= 3000 && code <= 4999); }

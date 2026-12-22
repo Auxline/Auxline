@@ -11,15 +11,15 @@ static void adjust_playing(Registry *registry, bool before, const plr *after) {
  if(playing && !before) ++registry->playing_count;
  else if(!playing && before) --registry->playing_count;
 }
-static sess **find_session_hashed(Registry *registry, strview id, uint64_t hash) {
+static sess **findhash(Registry *registry, strview id, uint64_t hash) {
  sess **slot = &registry->buckets[(size_t)hash & (registry->bucket_count - 1U)];
  while(*slot && !text_equal((*slot)->id, id)) slot = &(*slot)->next;
  return slot;
 }
-[[nodiscard]] static sess **find_session_slot(Registry *registry, strview id) { return find_session_hashed(registry, id, text_hash(id)); }
+[[nodiscard]] static sess **findslot(Registry *registry, strview id) { return findhash(registry, id, text_hash(id)); }
 [[nodiscard]] static sess *find_session(Registry *registry, strview id, uint64_t now_ms) {
  registry_prune(registry, now_ms);
- return *find_session_slot(registry, id);
+ return *findslot(registry, id);
 }
 static size_t find_player_slot(const sess *session, strview guild_id) {
  size_t first = 0;
@@ -82,13 +82,13 @@ void registry_prune(Registry *registry, uint64_t now_ms) {
  while(registry->expiry_count && registry->expiries[0]->deadline <= now_ms) {
   sess *session = registry->expiries[0];
   log_line(log_info, "session", "expired · %.4s · %zu player%s removed", session->id.data, session->player_count, session->player_count == 1 ? "" : "s");
-  erase_session(registry, find_session_slot(registry, session->id));
+  erase_session(registry, findslot(registry, session->id));
  }
 }
-registry_rc registry_new_session(Registry *registry, strview id, strview user_id, uint64_t now_ms) {
+registry_rc reg_newsess(Registry *registry, strview id, strview user_id, uint64_t now_ms) {
  registry_prune(registry, now_ms);
  if(registry->session_count >= registry->capacity) return reg_rejected;
- sess **slot = find_session_slot(registry, id);
+ sess **slot = findslot(registry, id);
  if(*slot) return reg_rejected;
  sess *session = calloc(1, sizeof(*session) + id.size + user_id.size + 2U);
  if(!session) return registry_nomem;
@@ -106,7 +106,7 @@ bool registry_resume(Registry *registry, strview id, strview user_id, uint64_t n
  return true;
 }
 int64_t registry_drop(Registry *registry, strview id, uint64_t now_ms) {
- sess **slot = find_session_slot(registry, id);
+ sess **slot = findslot(registry, id);
  sess *session = *slot;
  if(!session || !session->connected) return 0;
  if(!session->settings.resuming || session->settings.timeout_seconds <= 0) {
@@ -121,7 +121,7 @@ int64_t registry_drop(Registry *registry, strview id, uint64_t now_ms) {
 }
 registry_rc registry_setup(Registry *registry, strview id, sesspatch patch, uint64_t now_ms, sess_settings *out) {
  registry_prune(registry, now_ms);
- sess **slot = find_session_slot(registry, id);
+ sess **slot = findslot(registry, id);
  if(!*slot) return reg_not_found;
  sess *session = *slot;
  sess_settings settings = session->settings;
@@ -147,10 +147,10 @@ strview registry_user_id(Registry *registry, strview id, uint64_t now_ms) {
  const sess *session = find_session(registry, id, now_ms);
  return session ? session->user_id : (strview){};
 }
-bool registry_exists(Registry *registry, strview id, uint64_t now_ms) { return registry_has_hashed(registry, id, text_hash(id), now_ms); }
-bool registry_has_hashed(Registry *registry, strview id, uint64_t hash, uint64_t now_ms) {
+bool registry_exists(Registry *registry, strview id, uint64_t now_ms) { return hashas(registry, id, text_hash(id), now_ms); }
+bool hashas(Registry *registry, strview id, uint64_t hash, uint64_t now_ms) {
  registry_prune(registry, now_ms);
- return *find_session_hashed(registry, id, hash) != nullptr;
+ return *findhash(registry, id, hash) != nullptr;
 }
 size_t registry_size(Registry *registry) { return registry->session_count; }
 void registry_counts(Registry *registry, size_t *players, size_t *playing) {
@@ -159,7 +159,7 @@ void registry_counts(Registry *registry, size_t *players, size_t *playing) {
 }
 static plr *lookup_player(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms) { return find_player(find_session(registry, session_id, now_ms), guild_id); }
 const plr *registry_peek(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms) { return lookup_player(registry, session_id, guild_id, now_ms); }
-registry_rc registry_peek_all(Registry *registry, strview session_id, uint64_t now_ms, plr *const **out, size_t *count) {
+registry_rc reg_peekall(Registry *registry, strview session_id, uint64_t now_ms, plr *const **out, size_t *count) {
  *count = 0;
  sess *session = find_session(registry, session_id, now_ms);
  if(!session) return reg_not_found;
@@ -204,7 +204,7 @@ static bool apply_patch(plr *player, const plrpatch *patch) {
  }
  return true;
 }
-registry_rc registry_set_player(Registry *registry, strview session_id, strview guild_id, const plrpatch *patch, uint64_t now_ms, plr **out) {
+registry_rc reg_setplr(Registry *registry, strview session_id, strview guild_id, const plrpatch *patch, uint64_t now_ms, plr **out) {
  *out = nullptr;
  sess *session = find_session(registry, session_id, now_ms);
  if(!session) return reg_not_found;
@@ -257,7 +257,7 @@ registry_rc registry_set_player(Registry *registry, strview session_id, strview 
  return registry_ok;
 }
 static plr *matching_track(plr *player, uint64_t generation) { return player && player->track && player->track_gen == generation ? player : nullptr; }
-static const plr *apply_voice_status(Registry *registry, plr *player, uint64_t generation, const voicestatus *status) {
+static const plr *applyvoice(Registry *registry, plr *player, uint64_t generation, const voicestatus *status) {
  if(!player || !player->voice || player->voice_gen != generation) return nullptr;
  bool was_playing = is_playing(player);
  player->voice_status = status->connected ? *status : (voicestatus){.ping_ms = -1};
@@ -266,8 +266,8 @@ static const plr *apply_voice_status(Registry *registry, plr *player, uint64_t g
  adjust_playing(registry, was_playing, player);
  return player;
 }
-const plr *registry_set_voice(Registry *registry, strview session_id, strview guild_id, uint64_t generation, const voicestatus *status, uint64_t now_ms) {
- return apply_voice_status(registry, lookup_player(registry, session_id, guild_id, now_ms), generation, status);
+const plr *reg_setvoice(Registry *registry, strview session_id, strview guild_id, uint64_t generation, const voicestatus *status, uint64_t now_ms) {
+ return applyvoice(registry, lookup_player(registry, session_id, guild_id, now_ms), generation, status);
 }
 static void apply_playing(Registry *registry, plr *player, bool playing) {
  bool was_playing = is_playing(player);
@@ -280,7 +280,7 @@ static int64_t clamp_position(const plr *player, int64_t position) {
  if(track->has_source_range) return clamp_ms(position, track->source_start_ms, track->source_end_ms - 1);
  return clamp_ms(position, 0, track->length_ms);
 }
-void registry_set_position(Registry *registry, strview session_id, strview guild_id, uint64_t generation, int64_t position_ms, uint64_t now_ms) {
+void reg_setpos(Registry *registry, strview session_id, strview guild_id, uint64_t generation, int64_t position_ms, uint64_t now_ms) {
  plr *player = matching_track(lookup_player(registry, session_id, guild_id, now_ms), generation);
  if(player) player->position_ms = clamp_position(player, position_ms);
 }
@@ -304,10 +304,10 @@ const plr *registry_apply(Registry *registry, strview session_id, strview guild_
  plr *player = lookup_player(registry, session_id, guild_id, now_ms);
  plr *track = matching_track(player, update->track_gen);
  update_track_state(registry, track, update->position_ms, update->playing);
- apply_voice_status(registry, player, update->voice_gen, &update->voice_status);
+ applyvoice(registry, player, update->voice_gen, &update->voice_status);
  return player;
 }
-bool registry_newer_seek(Registry *registry, strview session_id, strview guild_id, uint64_t src_rev, uint64_t seek_generation, uint64_t now_ms) {
+bool reg_newerseek(Registry *registry, strview session_id, strview guild_id, uint64_t src_rev, uint64_t seek_generation, uint64_t now_ms) {
  const plr *player = lookup_player(registry, session_id, guild_id, now_ms);
  return player && player->track && player->src_rev == src_rev && player->seek_generation != seek_generation;
 }
@@ -319,7 +319,7 @@ bool clear_finished(Registry *registry, strview session_id, strview guild_id, ui
  store_clear_track(player);
  return true;
 }
-registry_rc registry_del_player(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms) {
+registry_rc reg_delplr(Registry *registry, strview session_id, strview guild_id, uint64_t now_ms) {
  sess *session = find_session(registry, session_id, now_ms);
  if(!session) return reg_not_found;
  size_t slot = find_player_slot(session, guild_id);

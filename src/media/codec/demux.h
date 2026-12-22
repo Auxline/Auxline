@@ -4,7 +4,7 @@
 #include "media-io.h"
 #include <stddef.h>
 #include <stdint.h>
-typedef struct MediaDemuxer MediaDemuxer;
+typedef struct mediademux mediademux;
 typedef struct demux_source {
  const media_input *io;
  uint64_t origin, size;
@@ -23,14 +23,14 @@ typedef struct mediainfo {
 } mediainfo;
 typedef struct packet_view {
  const void *data;
- int64_t timestamp_samples;
+ int64_t ts_samples;
  uint32_t frames;
  uint32_t opus_bytes;
  uint32_t trim_start;
  uint32_t trim_end;
 } packet_view;
-mediastatus demux_open(const media_input *io, int64_t want_duration_ms, MediaDemuxer **out);
-void media_demuxer_close(MediaDemuxer *demuxer);
-const mediainfo *demuxer_get_info(const MediaDemuxer *demuxer);
-mediastatus media_demuxer_seek(MediaDemuxer *demuxer, uint64_t sample);
-mediastatus media_demuxer_next(MediaDemuxer *demuxer, packet_view *packet);
+mediastatus demux_open(const media_input *io, int64_t want_duration_ms, mediademux **out);
+void media_demuxer_close(mediademux *demuxer);
+const mediainfo *demuxer_get_info(const mediademux *demuxer);
+mediastatus media_demuxer_seek(mediademux *demuxer, uint64_t sample);
+mediastatus media_demuxer_next(mediademux *demuxer, packet_view *packet);

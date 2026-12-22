@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "catalog-http.h"
-#include "http-media.h"
-#include "../http/outbound-policy.h"
+#include "source.h"
+#include "http/policy.h"
 #include "clock.h"
 #include "../codec/demux.h"
 bool http_scheme(strview identifier) { return text_starts_ci(identifier, "http://") || text_starts_ci(identifier, "https://"); }
@@ -30,7 +30,7 @@ typedef struct http_error {
 media_result http_open_error(media_error_view *error, iorc status, const char *detail) {
  const http_error mapped = (const http_error[]){
  [io_eof] = {op_failed, error_network},          [io_cancelled] = {result_cancelled, error_cancelled},
- [io_timeout] = {result_timeout, error_timeout}, [io_no_source] = {media_unsupported, access_err},
+ [io_timeout] = {result_timeout, error_timeout}, [io_no_source] = {badmedia, access_err},
  [io_busy] = {result_busy, error_congested},     [io_invalid_state] = {op_failed, error_internal},
  [io_bad_arg] = {result_bad_arg, bad_media_err}, [io_oom] = {result_oom, error_internal},
  [io_failure] = {op_failed, error_network},
@@ -42,7 +42,7 @@ static media_result inspect_input(media_input *input, cancel_token *cancel, uint
  *duration_ms = 0;
  io_status = in_begin_op(input, cancel, deadline_ns);
  if(io_status != io_ok) return http_open_error(error, io_status, "media metadata inspection could not start");
- MediaDemuxer *demuxer = nullptr;
+ mediademux *demuxer = nullptr;
  mediastatus media_status = demux_open(input, 0, &demuxer);
  if(media_status == media_ok) {
   const int64_t duration = demuxer_get_info(demuxer)->duration_ms;
@@ -63,7 +63,7 @@ media_result http_load_track(strview identifier, cancel_token *cancel, trackref 
  media_result status = inspect_input(input, cancel, 0, &duration_ms, error);
  input_release(input);
  bool live = false;
- if(status == media_unsupported) {
+ if(status == badmedia) {
   *error = (media_error_view){};
   const uint64_t deadline = mono_now_ns() + UINT64_C(8'000'000'000);
   open_status = http_stream_open(identifier.data, identifier.size, cancel, deadline, &input);

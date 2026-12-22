@@ -5,7 +5,7 @@
 #include "ascii.h"
 #include "grow.h"
 #include "../http/response.h"
-#include "http-fetch.h"
+#include "http.h"
 #include <stdatomic.h>
 #include <stdckdint.h>
 #include <stdlib.h>
@@ -19,8 +19,8 @@ typedef struct hlssource {
  web_transfer *connection;
  char connection_host[255UL + 1U];
  uint16_t connection_port;
- HttpReply *manifest;
- HttpReply *body;
+ httpreply *manifest;
+ httpreply *body;
  strview init;
  strview *segments;
  uint64_t *end_us;
@@ -31,13 +31,13 @@ typedef struct hlssource {
  size_t prefetch_index;
  atomic_uchar prefetch_state;
  iorc prefetch_status;
- HttpReply *prefetched;
+ httpreply *prefetched;
 } hlssource;
 typedef struct hls_xfer_check {
  hlssource *source;
  bool speculative;
 } hls_xfer_check;
-static iorc hls_op_check(hlssource *source) { return media_input_check(&source->input); }
+static iorc hls_op_check(hlssource *source) { return iocheck(&source->input); }
 static iorc checked_xfer(const hls_xfer_check *check) {
  hlssource *source = check->source;
  if(!check->speculative) return hls_op_check(source);
@@ -48,7 +48,7 @@ static iorc checked_xfer(const hls_xfer_check *check) {
 }
 static webcurl_result transfer_check(const void *opaque) { return http_checked(checked_xfer(opaque)); }
 static iorc transfer_status(const hls_xfer_check *check, webcurl_result result) { return http_xfer_error(checked_xfer(check), result); }
-static iorc fetch(hlssource *source, outbound_url *target, bool speculative, HttpReply **out) {
+static iorc fetch(hlssource *source, outbound_url *target, bool speculative, httpreply **out) {
  *out = nullptr;
  const hls_xfer_check check_context = {source, speculative};
  const media_web_check check = {transfer_check, &check_context};
@@ -70,9 +70,8 @@ static iorc fetch(hlssource *source, outbound_url *target, bool speculative, Htt
   if(!reused) http_close(&source->connection);
   webcurl_bytes chunk;
   for(;;) {
-   webcurl_result result =
-   reused ? web_transfer_restart(source->connection, &request, &check, connect_by) : web_transfer_open(&url, &request, false, &check, connect_by, &source->connection);
-   if(result == wc_ok) result = web_transfer_step(source->connection, &check, deadline, &chunk);
+   webcurl_result result = reused ? xferretry(source->connection, &request, &check, connect_by) : xferopen(&url, &request, false, &check, connect_by, &source->connection);
+   if(result == wc_ok) result = xferstep(source->connection, &check, deadline, &chunk);
    if(result == wc_headers) break;
    const iorc status = transfer_status(&check_context, result);
    http_close(&source->connection);
@@ -80,8 +79,8 @@ static iorc fetch(hlssource *source, outbound_url *target, bool speculative, Htt
    reused = false;
   }
   defer if(!*out) http_close(&source->connection);
-  const webcurl_http_head *head = web_transfer_head(source->connection);
-  if(http_redirect_status(head->status)) {
+  const webcurl_http_head *head = xferhead(source->connection);
+  if(isredirect(head->status)) {
    webcurl_bytes location;
    outbound_url next;
    if(webcurl_http_find(head, "Location", &location) != 1 || !resolve_redirect(target->value, target->value_length, (const char *)location.data, location.len, &next))
@@ -94,11 +93,11 @@ static iorc fetch(hlssource *source, outbound_url *target, bool speculative, Htt
    const webcurl_field field = head->fields[i];
    if(http_field_is(field.name, "content-encoding") && !http_field_is(field.value, "identity")) return io_failure;
   }
-  HttpReply *response = reply_create(SIZE_MAX);
+  httpreply *response = reply_create(SIZE_MAX);
   if(!response) return io_oom;
   defer if(!*out) reply_free(response);
   for(;;) {
-   const webcurl_result result = web_transfer_step(source->connection, &check, deadline, &chunk);
+   const webcurl_result result = xferstep(source->connection, &check, deadline, &chunk);
    if(result == wc_done) {
     memcpy(source->connection_host, target->host, target->host_length + 1U);
     source->connection_port = target->port;
@@ -107,7 +106,7 @@ static iorc fetch(hlssource *source, outbound_url *target, bool speculative, Htt
     return io_ok;
    }
    if(result != wc_body) return transfer_status(&check_context, result);
-   if(reply_append_sized(response, chunk.data, chunk.len, 0) != http_reply_ok) return io_oom;
+   if(reply_add(response, chunk.data, chunk.len, 0) != http_reply_ok) return io_oom;
   }
  }
  return io_no_source;
@@ -199,7 +198,7 @@ static iorc hls_segments(void *opaque, const uint64_t **end_us, size_t *count) {
  *count = source->count;
  return io_ok;
 }
-static iorc fetch_segment(hlssource *source, size_t index, bool speculative, HttpReply **out) {
+static iorc fetch_segment(hlssource *source, size_t index, bool speculative, httpreply **out) {
  const strview uri = index == SIZE_MAX ? source->init : source->segments[index];
  outbound_url url;
  if(!resolve_redirect(source->base.value, source->base.value_length, uri.data, uri.size, &url)) return io_no_source;

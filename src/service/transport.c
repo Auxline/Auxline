@@ -3,20 +3,20 @@
 #include "catalog.h"
 #include "lyrics.h"
 #include "migrate.h"
-#include "service-state.h"
+#include "state.h"
 #include "../protocol/responses.h"
 #include "../log/log.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #define ws_unavailable "service is unavailable"
-struct ServiceAdapter {
+struct svcadapter {
  Service *service;
  ws_server *server;
  bool stopping;
  media_catalog *catalog;
  media_resolver *resolver;
- LyricsRuntime *lyrics;
+ lyricstate *lyrics;
  migration *migration;
 };
 static strview request_header(const ws_req *request, const char *name) {
@@ -27,7 +27,7 @@ static strview request_header(const ws_req *request, const char *name) {
 static void send_error(ws_reply *response, unsigned int status, const char *body) { (void)reply_send(response, status, "application/json", body, strlen(body)); }
 static bool versioned_path(strview path, const char *suffix) { return (text_take(&path, "/v1/") || (lavalink && text_take(&path, "/v4/"))) && text_is(path, suffix); }
 static void on_http_request(void *user_data, const ws_req *request, ws_reply *link_reply) {
- ServiceAdapter *adapter = user_data;
+ svcadapter *adapter = user_data;
  if(!adapter->service || adapter->stopping) {
   send_error(link_reply, 503, "{\"error\":\"Service Unavailable\"}");
   return;
@@ -67,7 +67,7 @@ static bool reject_ws(unsigned int *status, const char **body, unsigned int code
  return false;
 }
 static bool on_ws_upgrade(void *user_data, const ws_req *request, unsigned int *reject_status, const char **reject_mime, const char **reject_body) {
- ServiceAdapter *adapter = user_data;
+ svcadapter *adapter = user_data;
  *reject_status = 400;
  *reject_mime = "application/json";
  *reject_body = "{\"error\":\"invalid websocket request\"}";
@@ -84,7 +84,7 @@ static bool on_ws_upgrade(void *user_data, const ws_req *request, unsigned int *
  return true;
 }
 static void on_ws_open(void *user_data, uint64_t connection_id, const ws_req *request) {
- ServiceAdapter *adapter = user_data;
+ svcadapter *adapter = user_data;
  if(!adapter->service || adapter->stopping) {
   ws_ws_close(adapter->server, connection_id, 1011, ws_unavailable, sizeof(ws_unavailable) - 1U);
   return;
@@ -92,35 +92,35 @@ static void on_ws_open(void *user_data, uint64_t connection_id, const ws_req *re
  const uint64_t now_ms = mono_ms();
  const strview user_id = request_header(request, "user-id");
  const strview client_name = request_header(request, "client-name");
- const strview wanted_session_id = request_header(request, "session-id");
+ const strview wantedsess = request_header(request, "session-id");
  const bool v1 = text_is(text_view(request->path, request->path_length), "/v1/websocket");
- const service_rc status = service_ws_open(adapter->service, connection_id, v1, user_id, client_name, wanted_session_id, now_ms);
+ const service_rc status = service_ws_open(adapter->service, connection_id, v1, user_id, client_name, wantedsess, now_ms);
  if(status != service_ok) {
   const uint16_t close_code = status == svc_rejected ? 1008 : 1011;
   ws_ws_close(adapter->server, connection_id, close_code, "websocket session initialization failed", sizeof("websocket session initialization failed") - 1U);
  }
 }
 static void on_ws_close(void *user_data, uint64_t connection_id, uint16_t, const uint8_t *, size_t) {
- ServiceAdapter *adapter = user_data;
+ svcadapter *adapter = user_data;
  if(!adapter->service) return;
  service_ws_close(adapter->service, connection_id, mono_ms());
 }
 static void link_shutdown(void *user_data) {
- ServiceAdapter *adapter = user_data;
+ svcadapter *adapter = user_data;
  adapter->stopping = true;
 }
-ServiceAdapter *adapter_create(void) { return calloc(1, sizeof(ServiceAdapter)); }
+svcadapter *adapter_create(void) { return calloc(1, sizeof(svcadapter)); }
 static void adapter_wake(void *context) {
- ServiceAdapter *adapter = context;
+ svcadapter *adapter = context;
  ws_server_post(adapter->server, adapter_tick, adapter, nullptr);
 }
-void bind_service(ServiceAdapter *adapter, Service *service) {
+void bind_service(svcadapter *adapter, Service *service) {
  if(!adapter) return;
  adapter->service = service;
  if(service) service->wake = adapter_wake;
 }
-void bind_server(ServiceAdapter *adapter, ws_server *server) { adapter->server = server; }
-bool start_catalog(ServiceAdapter *adapter, const config *config) {
+void bind_server(svcadapter *adapter, ws_server *server) { adapter->server = server; }
+bool start_catalog(svcadapter *adapter, const config *config) {
  if(catalog_create(config, &adapter->catalog) != result_ok || resolver_create(adapter->catalog, adapter->server, &adapter->resolver) != result_ok) return false;
  if(config->lyrics) {
   adapter->lyrics = lyrics_create();
@@ -131,7 +131,7 @@ bool start_catalog(ServiceAdapter *adapter, const config *config) {
  adapter->service->catalog = adapter->catalog;
  return true;
 }
-void stop_catalog(ServiceAdapter *adapter) {
+void stop_catalog(svcadapter *adapter) {
  if(!adapter) return;
  migrate_stop(&adapter->migration);
  lyrics_stop(adapter->lyrics);
@@ -140,7 +140,7 @@ void stop_catalog(ServiceAdapter *adapter) {
   resolver_stop(adapter->resolver);
  }
 }
-bool free_catalog(ServiceAdapter *adapter) {
+bool free_catalog(svcadapter *adapter) {
  if(!adapter) return true;
  if(resolver_release(adapter->resolver) != result_ok) return false;
  free(adapter->catalog);
@@ -157,11 +157,11 @@ ws_callbacks adapter_cbs(void) {
  };
 }
 bool adapter_send(void *context, uint64_t connection, const char *data, size_t size) {
- ServiceAdapter *adapter = context;
+ svcadapter *adapter = context;
  return ws_ws_send(adapter->server, connection, data, size, ws_text) == ws_ok;
 }
 void adapter_tick(void *user_data) {
- ServiceAdapter *adapter = user_data;
+ svcadapter *adapter = user_data;
  if(!adapter->service || adapter->stopping) return;
  const uint64_t now_ms = mono_ms();
  service_tick(adapter->service, now_ms);

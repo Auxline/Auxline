@@ -15,9 +15,9 @@ typedef struct {
 typedef struct {
  int64_t nonce;
  int64_t sent_at_ns;
-} heartbeat_pending;
+} beatpending;
 typedef struct {
- heartbeat_pending pending[2];
+ beatpending pending[2];
  size_t count;
  int64_t last_sent;
  bool has_last_sent;

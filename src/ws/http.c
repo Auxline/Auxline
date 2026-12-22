@@ -2,7 +2,7 @@
 #include "grow.h"
 #include "http-syntax.h"
 #include "http-status.h"
-#include "connection-state.h"
+#include "conn.h"
 #include <stdlib.h>
 #include <string.h>
 static bool ws_stopping(struct ws_server *server) {

@@ -3,7 +3,7 @@
 #include "shared.h"
 #include "log/log.h"
 #include "oauth.h"
-#include "player-api.h"
+#include "player.h"
 #include "route.h"
 #include "webcurl.h"
 #include <inttypes.h>
@@ -19,7 +19,7 @@ static const struct {
                   "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 "
                   "CrKey/1.54.248666"},
 };
-static media_result fetch_tv(sources_host *host, const char *url, strview payload, strview agent, const strview *headers, size_t header_count, strview *body, HttpReply **owner,
+static media_result fetch_tv(sources_host *host, const char *url, strview payload, strview agent, const strview *headers, size_t header_count, strview *body, httpreply **owner,
                              media_error_view *error) {
  const strview json = text_from("Content-Type: application/json");
  const sources_http request = {.url = text_from(url),
@@ -73,7 +73,7 @@ media_result yt_cast_resolve(sources_host *host, strview form, strview direct, s
  yyjson_mut_doc_free(payload);
  if(!json) return error_oom(error);
  strview body = {};
- HttpReply *owner = nullptr;
+ httpreply *owner = nullptr;
  const media_result status = fetch_tv(host, "https://cipher.kikkia.dev/resolve_url", (strview){json, length}, (strview){}, nullptr, 0, &body, &owner, error);
  free(json);
  if(status != result_ok) return status;
@@ -94,12 +94,12 @@ media_result yt_tv_media(sources_host *host, strview id, youtube_client client, 
  char url[512], path[256], script[sizeof("https://www.youtube.com") + sizeof(path)];
  snprintf(url, sizeof(url), "https://www.youtube.com/embed/%.*s", (int)id.size, id.data);
  strview body = {};
- HttpReply *owner = nullptr;
+ httpreply *owner = nullptr;
  status = fetch_tv(host, url, (strview){}, (strview){}, nullptr, 0, &body, &owner, error);
  if(status != result_ok) return status;
  const bool has_script = player_path(body, path);
  reply_free(owner);
- if(!has_script) return error_set(error, media_unsupported, error_no_source, "youtube embed player unavailable");
+ if(!has_script) return error_set(error, badmedia, error_no_source, "youtube embed player unavailable");
  snprintf(script, sizeof(script), "https://www.youtube.com%s", path);
  char sts_payload[sizeof(script) + 32];
  const int sts_length = snprintf(sts_payload, sizeof(sts_payload), "{\"player_url\":\"%s\"}", script);
@@ -112,7 +112,7 @@ media_result yt_tv_media(sources_host *host, strview id, youtube_client client, 
   yyjson_doc_free(sts_doc);
  }
  if(status != result_ok) return status;
- if(!timestamp) return error_set(error, media_unsupported, error_no_source, "youtube player timestamp unavailable");
+ if(!timestamp) return error_set(error, badmedia, error_no_source, "youtube player timestamp unavailable");
  char payload[1024];
  const int n = snprintf(payload, sizeof(payload),
                         "{\"videoId\":\"%.*s\",\"playbackContext\":{\"contentPlaybackContext\":{"

@@ -4,20 +4,20 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 static_assert(resampler_taps % 4U == 0, "stereo resampler tap count must be divisible by four");
-struct MediaResampler {
+struct resamp {
  unsigned rate;
  size_t phase_count;
  size_t references;
  float weights[];
 };
-static MediaResampler identity = {.rate = pcm_rate};
+static resamp identity = {.rate = pcm_rate};
 static atomic_flag phase_mutex = ATOMIC_FLAG_INIT;
-static MediaResampler *phase_live[16];
+static resamp *phase_live[16];
 static void phase_lock(void) {
  while(atomic_flag_test_and_set_explicit(&phase_mutex, memory_order_acquire)) {}
 }
 static void phase_unlock(void) { atomic_flag_clear_explicit(&phase_mutex, memory_order_release); }
-static MediaResampler *drop_phases_locked(MediaResampler *table) {
+static resamp *drop_phases_locked(resamp *table) {
  --table->references;
  if(table->references) return nullptr;
  for(size_t index = 0; index < 16; ++index) {
@@ -28,11 +28,11 @@ static MediaResampler *drop_phases_locked(MediaResampler *table) {
  }
  return table;
 }
-static MediaResampler *phase_table(unsigned rate, MediaResampler *created) {
+static resamp *phase_table(unsigned rate, resamp *created) {
  phase_lock();
- MediaResampler **empty = nullptr;
+ resamp **empty = nullptr;
  for(size_t index = 0; index < 16; ++index) {
-  MediaResampler *table = phase_live[index];
+  resamp *table = phase_live[index];
   if(table && table->rate == rate) {
    ++table->references;
    phase_unlock();
@@ -57,7 +57,7 @@ static unsigned common_divisor(unsigned left) {
  return left;
 }
 static_assert(414'720'000'000 + framesamples + resampler_radius < UINT64_MAX / 192'000);
-mediastatus get_window(const MediaResampler *resampler, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window) {
+mediastatus get_window(const resamp *resampler, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window) {
  if(output_start > 414'720'000'000) return invalid_media;
  const unsigned rate = resampler->rate;
  const uint64_t first_base = output_start * rate / pcm_rate;
@@ -72,7 +72,7 @@ mediastatus get_window(const MediaResampler *resampler, uint64_t source_samples,
  }
  return media_ok;
 }
-static void generate_phases(MediaResampler *table) {
+static void generate_phases(resamp *table) {
  const size_t phase_count = table->phase_count;
  float *phases = table->weights;
  const double pi = 3.14159265358979323846264338327950288;
@@ -96,10 +96,10 @@ static void generate_phases(MediaResampler *table) {
   }
  }
 }
-static MediaResampler *new_phase_table(unsigned rate) {
+static resamp *new_phase_table(unsigned rate) {
  size_t phase_count = pcm_rate / common_divisor(rate);
  if(phase_count > 1024) phase_count = 1024;
- MediaResampler *table = malloc(sizeof(*table) + phase_count * resampler_taps * sizeof(float));
+ resamp *table = malloc(sizeof(*table) + phase_count * resampler_taps * sizeof(float));
  if(table) {
   table->rate = rate;
   table->phase_count = phase_count;
@@ -107,16 +107,16 @@ static MediaResampler *new_phase_table(unsigned rate) {
  }
  return table;
 }
-mediastatus resampler_create(unsigned rate, MediaResampler **output) {
+mediastatus resampler_create(unsigned rate, resamp **output) {
  *output = nullptr;
  if(rate < 7350 || rate > 192'000) return no_source;
  if(rate == pcm_rate) {
   *output = &identity;
   return media_ok;
  }
- MediaResampler *table = phase_table(rate, nullptr);
+ resamp *table = phase_table(rate, nullptr);
  if(!table) {
-  MediaResampler *created = new_phase_table(rate);
+  resamp *created = new_phase_table(rate);
   if(!created) return media_oom;
   table = phase_table(rate, created);
   if(table != created) free(created);
@@ -124,15 +124,15 @@ mediastatus resampler_create(unsigned rate, MediaResampler **output) {
  *output = table;
  return media_ok;
 }
-void resampler_free(MediaResampler *resampler) {
+void resampler_free(resamp *resampler) {
  if(!resampler || resampler == &identity) return;
  phase_lock();
- MediaResampler *garbage = drop_phases_locked(resampler);
+ resamp *garbage = drop_phases_locked(resampler);
  phase_unlock();
  free(garbage);
 }
-void resampler_render(const MediaResampler *resampler, const float *samples, resampler_window range, uint64_t source_samples, unsigned channels, uint64_t output_start,
-                      unsigned count, float *output) {
+void resampler_render(const resamp *resampler, const float *samples, resampler_window range, uint64_t source_samples, unsigned channels, uint64_t output_start, unsigned count,
+                      float *output) {
  const unsigned rate = resampler->rate;
  const float normalize = 1.0f / 32768.0f;
  if(rate == pcm_rate) {
@@ -171,12 +171,12 @@ void resampler_render(const MediaResampler *resampler, const float *samples, res
     }
     left = (left0 + left1) + (left2 + left3);
    } else {
-    typedef float MediaStereoTaps [[gnu::vector_size(32), gnu::aligned(4)]];
-    typedef float MediaMonoTaps [[gnu::vector_size(16), gnu::aligned(4)]];
-    MediaStereoTaps sums = {};
+    typedef float stereotaps [[gnu::vector_size(32), gnu::aligned(4)]];
+    typedef float monotaps [[gnu::vector_size(16), gnu::aligned(4)]];
+    stereotaps sums = {};
     for(unsigned tap = 0; tap < resampler_taps; tap += 4) {
-     const MediaMonoTaps taps = *(const MediaMonoTaps *)(weights + tap);
-     sums += *(const MediaStereoTaps *)(input + 2U * tap) * __builtin_shufflevector(taps, taps, 0, 0, 1, 1, 2, 2, 3, 3);
+     const monotaps taps = *(const monotaps *)(weights + tap);
+     sums += *(const stereotaps *)(input + 2U * tap) * __builtin_shufflevector(taps, taps, 0, 0, 1, 1, 2, 2, 3, 3);
     }
     left = (sums[0] + sums[2]) + (sums[4] + sums[6]);
     right = (sums[1] + sums[3]) + (sums[5] + sums[7]);

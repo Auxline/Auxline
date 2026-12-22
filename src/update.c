@@ -7,9 +7,9 @@
 #include <string.h>
 #include <threads.h>
 static constexpr char revision[] = git_rev;
-static HttpReply *github(strview url, strview accept) {
+static httpreply *github(strview url, strview accept) {
  const fetch_request request = {.url = url, .headers = &accept, .header_count = 1};
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long code = 0;
  media_error_view error = {};
  if(sources_fetch(&request, &body, &code, &error) != result_ok) return nullptr;
@@ -18,7 +18,7 @@ static HttpReply *github(strview url, strview accept) {
  return nullptr;
 }
 static void check_once(char announced[8]) {
- HttpReply *body = github(text_from("https://api.github.com/repos/Auxline/Auxline/commits/dev"), text_from("Accept: application/vnd.github.sha"));
+ httpreply *body = github(text_from("https://api.github.com/repos/Auxline/Auxline/commits/dev"), text_from("Accept: application/vnd.github.sha"));
  if(!body) return;
  const char *latest = (const char *)reply_data(body);
  const bool fresh = reply_size(body) >= sizeof(revision) - 1U && memcmp(latest, revision, sizeof(revision) - 1U) && memcmp(announced, latest, 7) != 0;
@@ -29,7 +29,7 @@ static void check_once(char announced[8]) {
            announced);
 }
 static void check_release(unsigned long announced[3]) {
- HttpReply *body = github(text_from("https://api.github.com/repos/Auxline/Auxline/releases/latest"), text_from("Accept: application/vnd.github+json"));
+ httpreply *body = github(text_from("https://api.github.com/repos/Auxline/Auxline/releases/latest"), text_from("Accept: application/vnd.github+json"));
  if(!body) return;
  yyjson_doc *document = json_parse(reply_text(body));
  unsigned long latest[3];

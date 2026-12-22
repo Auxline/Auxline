@@ -2,9 +2,9 @@
 #include "queue.h"
 #include <stddefer.h>
 #include "send.h"
-#include "transport-state.h"
+#include "state.h"
 #include "../timing.h"
-voice_result voice_send_frame(VoiceTransport *transport, encoded_frame frame) {
+voice_result voice_send_frame(voiceconn *transport, encoded_frame frame) {
  bool queue_was_empty, deadline_moved = false;
  {
   mtx_lock(&transport->queue_mutex);
@@ -27,12 +27,12 @@ voice_result voice_send_frame(VoiceTransport *transport, encoded_frame frame) {
  if(queue_was_empty || deadline_moved) wake_serve(transport);
  return voice_ok;
 }
-void voice_guard_refill(VoiceTransport *transport, unsigned int duration_ms) {
+void voice_guard_refill(voiceconn *transport, unsigned int duration_ms) {
  mtx_lock(&transport->queue_mutex);
  transport->refill_streak = -1 - (int)(duration_ms / (frame_spacing_ns / 1'000'000));
  mtx_unlock(&transport->queue_mutex);
 }
-void voice_clear_queue(VoiceTransport *transport) {
+void voice_clear_queue(voiceconn *transport) {
  if(!transport) return;
  mtx_lock(&transport->queue_mutex);
  transport->counts.discarded += frameq_clear(&transport->frames);
@@ -41,7 +41,7 @@ void voice_clear_queue(VoiceTransport *transport) {
  wake_serve(transport);
  voice_link_notify(transport);
 }
-void voice_set_paused(VoiceTransport *transport, bool paused) {
+void voice_set_paused(voiceconn *transport, bool paused) {
  if(!transport) return;
  mtx_lock(&transport->send_mutex);
  mtx_lock(&transport->queue_mutex);
@@ -56,13 +56,13 @@ void voice_set_paused(VoiceTransport *transport, bool paused) {
  wake_serve(transport);
  voice_link_notify(transport);
 }
-static size_t buffered_frames(const VoiceTransport *transport) { return transport->frames.count + transport->sending_frame; }
-queuestate voice_link_queue(VoiceTransport *transport) {
+static size_t buffered_frames(const voiceconn *transport) { return transport->frames.count + transport->sending_frame; }
+queuestate voice_link_queue(voiceconn *transport) {
  mtx_lock(&transport->queue_mutex);
  defer mtx_unlock(&transport->queue_mutex);
  return (queuestate){.buffered = buffered_frames(transport), .ready = atomic_load_explicit(&transport->ready, memory_order_acquire)};
 }
-framestats voice_frame_counts(VoiceTransport *transport, size_t *buffered, stutterlog *report) {
+framestats voice_frame_counts(voiceconn *transport, size_t *buffered, stutterlog *report) {
  mtx_lock(&transport->queue_mutex);
  *buffered = buffered_frames(transport);
  const framestats snapshot = transport->counts;
@@ -70,7 +70,7 @@ framestats voice_frame_counts(VoiceTransport *transport, size_t *buffered, stutt
  mtx_unlock(&transport->queue_mutex);
  return snapshot;
 }
-stutterlog voice_stutter_flush(VoiceTransport *transport) {
+stutterlog voice_stutter_flush(voiceconn *transport) {
  if(!transport) return (stutterlog){};
  mtx_lock(&transport->send_mutex);
  mtx_lock(&transport->queue_mutex);
@@ -82,7 +82,7 @@ stutterlog voice_stutter_flush(VoiceTransport *transport) {
  mtx_unlock(&transport->send_mutex);
  return report;
 }
-bool voice_has_audio(VoiceTransport *transport) {
+bool voice_has_audio(voiceconn *transport) {
  if(!transport) return false;
  mtx_lock(&transport->queue_mutex);
  defer mtx_unlock(&transport->queue_mutex);

@@ -7,7 +7,7 @@
 #include "../media/fetch/isrc.h"
 #include "json.h"
 #include "internal/error.h"
-#include "internal/source-url.h"
+#include "internal/url.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,10 +25,10 @@ bool search_append(char *output, size_t capacity, size_t *length, const char *da
  return true;
 }
 bool token_char(char c) { return ascii_alnum((unsigned char)c) || c == '-' || c == '_'; }
-media_result search_get_session(const search_context *context, fetch_session *session, strview url, const strview *headers, size_t header_count, HttpReply **body, long *code,
+media_result search_get_session(const search_context *context, fetch_session *session, strview url, const strview *headers, size_t header_count, httpreply **body, long *code,
                                 media_error_view *error) {
  const fetch_request request = {.url = url,
-                                .user_agent = text_from(browser_user_agent),
+                                .user_agent = text_from(browserua),
                                 .headers = headers,
                                 .header_count = header_count,
                                 .is_cancelled = context->is_cancelled,
@@ -36,7 +36,7 @@ media_result search_get_session(const search_context *context, fetch_session *se
                                 .session = session};
  return sources_fetch(&request, body, code, error);
 }
-media_result search_get(const search_context *context, strview url, const strview *headers, size_t header_count, HttpReply **body, long *code, media_error_view *error) {
+media_result search_get(const search_context *context, strview url, const strview *headers, size_t header_count, httpreply **body, long *code, media_error_view *error) {
  return search_get_session(context, nullptr, url, headers, header_count, body, code, error);
 }
 bool token_copy(anonymous_token *token, bool refresh, char *output) {
@@ -65,7 +65,7 @@ results_builder *search_tracks(yyjson_val *items, bool (*parse)(results_builder 
 bool search_label(yyjson_val *value, strview *output) { return json_string_view(value, output) && output->size; }
 void search_set_isrc(trackref *track, yyjson_val *value, char isrc[13]) {
  strview text;
- if(json_string_view(value, &text) && catalog_isrc_normalize(text, isrc)) {
+ if(json_string_view(value, &text) && isrc_fix(text, isrc)) {
   track->isrc = (strview){isrc, 12};
   track->has_isrc = true;
  }
@@ -90,7 +90,7 @@ typedef struct {
 } provider;
 static const provider providers[] = {
 {"soundcloud", "https://api-v2.soundcloud.com/search/tracks?q=", "&client_id=", {"collection", nullptr, nullptr}, sc_client_id, false, sc_track},
-{"applemusic", "https://amp-api.music.apple.com/v1/catalog/us/search?types=songs&term=", "", {"results", "songs", "data"}, search_apple_token, true, apple_track},
+{"applemusic", "https://amp-api.music.apple.com/v1/catalog/us/search?types=songs&term=", "", {"results", "songs", "data"}, appletoken, true, apple_track},
 };
 media_result provider_search(strview source, strview query, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
  *out = nullptr;
@@ -114,14 +114,14 @@ media_result provider_search(strview source, strview query, cancel_check is_canc
   size_t header_length = 0;
   char limit[24];
   const int limit_length = snprintf(limit, sizeof(limit), "&limit=%zu", search_max);
-  if(!search_append(url, sizeof(url), &url_length, p->url_prefix, strlen(p->url_prefix)) || !url_append_encoded(url, sizeof(url), &url_length, query) ||
+  if(!search_append(url, sizeof(url), &url_length, p->url_prefix, strlen(p->url_prefix)) || !urlencode(url, sizeof(url), &url_length, query) ||
      !search_append(url, sizeof(url), &url_length, limit, (size_t)limit_length) ||
      (!p->header_token &&
       (!search_append(url, sizeof(url), &url_length, p->url_suffix, strlen(p->url_suffix)) || !search_append(url, sizeof(url), &url_length, token, strlen(token)))) ||
      !search_append(header, sizeof(header), &header_length, "Authorization: Bearer ", 22) || !search_append(header, sizeof(header), &header_length, token, strlen(token)))
    return error_bad_media(error, "provider search query is too long");
   const strview headers[] = {{header, header_length}, text_from("Origin: https://music.apple.com")};
-  HttpReply *body = nullptr;
+  httpreply *body = nullptr;
   defer reply_free(body);
   long code = 0;
   status = search_get(&context, (strview){url, url_length}, p->header_token ? headers : nullptr, p->header_token ? 2 : 0, &body, &code, error);

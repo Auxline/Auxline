@@ -3,7 +3,7 @@
 #include "clock.h"
 #include <stddefer.h>
 #include "../search-internal.h"
-#include "parsing.h"
+#include "parser.h"
 #include "catalog-limits.h"
 #include "internal/error.h"
 #include <stdckdint.h>
@@ -11,19 +11,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static once_flag spotify_tokens_once = ONCE_FLAG_INIT;
+static once_flag tokens_once = ONCE_FLAG_INIT;
 static anonymous_token spotify_token;
 static anonymous_token spotify_hash;
-static void spotify_tokens_init(void) {
+static void tokens_init(void) {
  mtx_init(&spotify_token.mutex, mtx_plain);
  mtx_init(&spotify_hash.mutex, mtx_plain);
 }
 static media_result spotify_token_get(const search_context *context, bool refresh, char *output, media_error_view *error) {
- call_once(&spotify_tokens_once, spotify_tokens_init);
+ call_once(&tokens_once, tokens_init);
  mtx_lock(&spotify_token.mutex);
  defer mtx_unlock(&spotify_token.mutex);
  if(token_copy(&spotify_token, refresh, output)) return result_ok;
- HttpReply *page = nullptr;
+ httpreply *page = nullptr;
  long code = 0;
  media_result status = search_get(context, text_from("https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT"), nullptr, 0, &page, &code, error);
  bool found = false;
@@ -64,11 +64,11 @@ static bool hex_run(strview text, size_t at, size_t length) {
  return true;
 }
 static media_result hash_get(const search_context *context, bool refresh, char *output, media_error_view *error) {
- call_once(&spotify_tokens_once, spotify_tokens_init);
+ call_once(&tokens_once, tokens_init);
  mtx_lock(&spotify_hash.mutex);
  defer mtx_unlock(&spotify_hash.mutex);
  if(token_copy(&spotify_hash, refresh, output)) return result_ok;
- HttpReply *page = nullptr, *player = nullptr;
+ httpreply *page = nullptr, *player = nullptr;
  long code = 0;
  char url[search_url_len];
  size_t url_length = 0;
@@ -106,7 +106,7 @@ static media_result hash_get(const search_context *context, bool refresh, char *
                     sizeof("https://open.spotifycdn.com/cdn/build/web-player/xpui-routes-search.") - 1U) ||
      !search_append(chunk, sizeof(chunk), &chunk_length, js.data + hash_at, 8) || !search_append(chunk, sizeof(chunk), &chunk_length, ".js", 3))
    continue;
-  HttpReply *script = nullptr;
+  httpreply *script = nullptr;
   long chunk_code = 0;
   media_error_view ignored = {};
   if(search_get(context, (strview){chunk, chunk_length}, nullptr, 0, &script, &chunk_code, &ignored) == result_ok && chunk_code == 200) {
@@ -145,7 +145,7 @@ static bool spotify_track(results_builder *builder, yyjson_val *item) {
  track.uri = (strview){uri, uri_length};
  yyjson_val *images = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(item, "albumOfTrack"), "coverArt"), "sources");
  if(yyjson_arr_size(images) && json_string_view(yyjson_obj_get(yyjson_arr_get(images, 0), "url"), &artwork)) search_set_artwork(&track, artwork);
- return results_add_track(builder, &track);
+ return addtrack(builder, &track);
 }
 media_result spotify_search(const search_context *context, strview query, results_builder **out, media_error_view *error) {
  yyjson_mut_doc *json = yyjson_mut_doc_new(nullptr);
@@ -156,7 +156,7 @@ media_result spotify_search(const search_context *context, strview query, result
  if(!quoted) return result_oom;
  char token[token_bytes + 1U], header[token_bytes + 32U], hash[65], payload[4096];
  strview headers[] = {{}, text_from("Accept: application/json"), text_from("Content-Type: application/json")};
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  media_result status = result_ok;
  long code = 0;
  bool refresh_token = false, refresh_hash = false, token_refreshed = false, hash_refreshed = false;

@@ -11,7 +11,7 @@ static constexpr size_t ts_match_group = 20;
 static constexpr size_t ts_match_span = ts_overlap + (timescale_seek - 1U) / ts_seek_step * ts_seek_step;
 static constexpr size_t ts_step_out = timescale_seq - ts_overlap;
 static constexpr size_t ts_out_cap = 4096;
-struct MediaTimescale {
+struct stretcher {
  float input[8192UL * 2];
  float output[ts_out_cap * 2];
  float tail[ts_overlap * 2];
@@ -29,16 +29,16 @@ struct MediaTimescale {
  bool draining;
  bool primed;
 };
-MediaTimescale *ts_create(void) {
- MediaTimescale *timescale = calloc(1, sizeof(*timescale));
+stretcher *ts_create(void) {
+ stretcher *timescale = calloc(1, sizeof(*timescale));
  if(timescale) ts_configure(timescale, 1.0, 1.0);
  return timescale;
 }
-void ts_configure(MediaTimescale *timescale, double resample_step, double tempo) {
+void ts_configure(stretcher *timescale, double resample_step, double tempo) {
  timescale->resample_step = resample_step;
  timescale->tempo = tempo;
 }
-void ts_reset(MediaTimescale *timescale) {
+void ts_reset(stretcher *timescale) {
  memset(timescale->window, 0, sizeof(timescale->window));
  timescale->input_read = 0;
  timescale->input_frames = 0;
@@ -51,32 +51,32 @@ void ts_reset(MediaTimescale *timescale) {
  timescale->draining = false;
  timescale->primed = false;
 }
-static size_t input_space(const MediaTimescale *timescale) { return 8192UL - timescale->input_read - timescale->input_frames; }
+static size_t input_space(const stretcher *timescale) { return 8192UL - timescale->input_read - timescale->input_frames; }
 static void compact(float *frames, size_t *read, size_t count) {
  if(!*read) return;
  memmove(frames, frames + *read * 2U, count * 2U * sizeof(float));
  *read = 0;
 }
-static bool input_room(MediaTimescale *timescale, size_t count) {
+static bool input_room(stretcher *timescale, size_t count) {
  if(input_space(timescale) >= count) return true;
  if(8192UL - timescale->input_frames < count) return false;
  compact(timescale->input, &timescale->input_read, timescale->input_frames);
  return true;
 }
-static float *output_add(MediaTimescale *timescale, size_t count) {
+static float *output_add(stretcher *timescale, size_t count) {
  if(ts_out_cap - timescale->output_read - timescale->output_frames < count) compact(timescale->output, &timescale->output_read, timescale->output_frames);
  float *output = timescale->output + (timescale->output_read + timescale->output_frames) * 2U;
  timescale->output_frames += count;
  return output;
 }
-static void output_append(MediaTimescale *timescale, const float *frames, size_t count) { memcpy(output_add(timescale, count), frames, count * 2U * sizeof(float)); }
-static void input_consume(MediaTimescale *timescale, size_t count) {
+static void output_append(stretcher *timescale, const float *frames, size_t count) { memcpy(output_add(timescale, count), frames, count * 2U * sizeof(float)); }
+static void input_consume(stretcher *timescale, size_t count) {
  timescale->input_read += count;
  timescale->input_frames -= count;
  if(!timescale->input_frames) timescale->input_read = 0;
  timescale->continuation = timescale->continuation > count ? timescale->continuation - count : 0;
 }
-static size_t best_offset(const MediaTimescale *timescale) {
+static size_t best_offset(const stretcher *timescale) {
  float tail_mono[ts_overlap];
  static_assert(ts_match_span % 2U == 0 && ts_overlap % 2U == 0);
  double candidate_mono[2][ts_match_span / 2U];
@@ -91,18 +91,18 @@ static size_t best_offset(const MediaTimescale *timescale) {
  double best_score = -HUGE_VAL;
  static_assert(timescale_seek % (ts_match_group * ts_seek_step) == 0);
  static_assert(ts_seek_step == 2);
- typedef double MediaMatchLanes [[gnu::vector_size(32)]];
+ typedef double matchlanes [[gnu::vector_size(32)]];
  static_assert(ts_match_group % 4U == 0);
  for(size_t offset = 0; offset < timescale_seek; offset += ts_match_group * ts_seek_step) {
-  MediaMatchLanes correlation[ts_match_group / 4U] = {};
-  MediaMatchLanes energy[ts_match_group / 4U];
-  for(size_t vector = 0; vector < ts_match_group / 4U; ++vector) energy[vector] = (MediaMatchLanes){1e-9, 1e-9, 1e-9, 1e-9};
+  matchlanes correlation[ts_match_group / 4U] = {};
+  matchlanes energy[ts_match_group / 4U];
+  for(size_t vector = 0; vector < ts_match_group / 4U; ++vector) energy[vector] = (matchlanes){1e-9, 1e-9, 1e-9, 1e-9};
   for(size_t frame = 0; frame < ts_overlap; frame += 2) {
    const size_t start = (offset + frame) / 2U;
    const double even_tail = (double)tail_mono[frame], odd_tail = (double)tail_mono[frame + 1U];
    for(size_t vector = 0; vector < ts_match_group / 4U; ++vector) {
     const size_t lane = start + vector * 4U;
-    MediaMatchLanes even, odd;
+    matchlanes even, odd;
     memcpy(&even, candidate_mono[0] + lane, sizeof(even));
     memcpy(&odd, candidate_mono[1] + lane, sizeof(odd));
     correlation[vector] += even * even_tail;
@@ -121,7 +121,7 @@ static size_t best_offset(const MediaTimescale *timescale) {
  }
  return best;
 }
-static bool stretch_step(MediaTimescale *timescale) {
+static bool stretch_step(stretcher *timescale) {
  const double skip = timescale->skip_error + (double)ts_step_out * timescale->tempo;
  const size_t consume = (size_t)skip;
  const size_t required = timescale_seq + timescale_seek > consume ? timescale_seq + timescale_seek : consume;
@@ -151,7 +151,7 @@ static bool stretch_step(MediaTimescale *timescale) {
  input_consume(timescale, consume);
  return true;
 }
-static void drain_input(MediaTimescale *timescale) {
+static void drain_input(stretcher *timescale) {
  if(timescale->has_tail) {
   if(ts_out_cap - timescale->output_frames < ts_overlap) return;
   output_append(timescale, timescale->tail, ts_overlap);
@@ -163,14 +163,14 @@ static void drain_input(MediaTimescale *timescale) {
  output_append(timescale, timescale->input + timescale->input_read * 2U, count);
  input_consume(timescale, count);
 }
-static void process(MediaTimescale *timescale) {
+static void process(stretcher *timescale) {
  if(timescale->tempo == 1.0) {
   drain_input(timescale);
   return;
  }
  while(stretch_step(timescale)) {}
 }
-static size_t push_resample(MediaTimescale *timescale, const float *frames, size_t count) {
+static size_t push_resample(stretcher *timescale, const float *frames, size_t count) {
  size_t used = 0;
  while(used < count) {
   if(!input_room(timescale, 2)) break;
@@ -190,7 +190,7 @@ static size_t push_resample(MediaTimescale *timescale, const float *frames, size
  process(timescale);
  return used;
 }
-size_t timescale_push(MediaTimescale *restrict timescale, const float *restrict frames, size_t count) {
+size_t timescale_push(stretcher *restrict timescale, const float *restrict frames, size_t count) {
  size_t used = 0;
  if(!timescale->primed && count) {
   for(size_t index = 0; index < 8; index += 2) {
@@ -203,8 +203,8 @@ size_t timescale_push(MediaTimescale *restrict timescale, const float *restrict 
  const double step = timescale->resample_step;
  if(step == 1.0 && phase == 0.0) return push_resample(timescale, frames, count);
  const size_t max_emit = (size_t)ceil(1.0 / step) + 1U;
- typedef float TsPair [[gnu::vector_size(8)]];
- TsPair window[4];
+ typedef float tspair [[gnu::vector_size(8)]];
+ tspair window[4];
  memcpy(window, timescale->window, sizeof(window));
  while(used < count) {
   if(!input_room(timescale, max_emit)) break;
@@ -214,14 +214,14 @@ size_t timescale_push(MediaTimescale *restrict timescale, const float *restrict 
   memcpy(&window[3], frames + used * 2, sizeof(window[3]));
   ++used;
   if(phase < 1.0) {
-   const TsPair a = -0.5f * window[0] + 1.5f * window[1] - 1.5f * window[2] + 0.5f * window[3];
-   const TsPair b = window[0] - 2.5f * window[1] + 2.0f * window[2] - 0.5f * window[3];
-   const TsPair c = -0.5f * window[0] + 0.5f * window[2];
+   const tspair a = -0.5f * window[0] + 1.5f * window[1] - 1.5f * window[2] + 0.5f * window[3];
+   const tspair b = window[0] - 2.5f * window[1] + 2.0f * window[2] - 0.5f * window[3];
+   const tspair c = -0.5f * window[0] + 0.5f * window[2];
    float *destination = timescale->input + (timescale->input_read + timescale->input_frames) * 2U;
    size_t emitted = 0;
    do {
     const float t = (float)phase;
-    const TsPair value = ((a * t + b) * t + c) * t + window[1];
+    const tspair value = ((a * t + b) * t + c) * t + window[1];
     memcpy(destination + emitted * 2U, &value, sizeof(value));
     ++emitted;
     phase += step;
@@ -235,13 +235,13 @@ size_t timescale_push(MediaTimescale *restrict timescale, const float *restrict 
  process(timescale);
  return used;
 }
-void ts_flush(MediaTimescale *timescale) {
+void ts_flush(stretcher *timescale) {
  timescale->draining = true;
  compact(timescale->output, &timescale->output_read, timescale->output_frames);
  drain_input(timescale);
 }
-bool ts_drained(const MediaTimescale *timescale) { return timescale->draining && !timescale->has_tail && !timescale->input_frames && timescale->output_frames == 0; }
-size_t timescale_pull(MediaTimescale *timescale, float *frames, size_t count) {
+bool ts_drained(const stretcher *timescale) { return timescale->draining && !timescale->has_tail && !timescale->input_frames && timescale->output_frames == 0; }
+size_t timescale_pull(stretcher *timescale, float *frames, size_t count) {
  const size_t available = timescale->output_frames < count ? timescale->output_frames : count;
  memcpy(frames, timescale->output + timescale->output_read * 2, available * 2 * sizeof(float));
  timescale->output_read += available;

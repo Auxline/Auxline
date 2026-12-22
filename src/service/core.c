@@ -8,13 +8,13 @@
 #include "http-status.h"
 #include "service.h"
 #include "sources.h"
-#include "service-state.h"
+#include "state.h"
 #include "decks.h"
 #include "metrics.h"
 #include "lyrics-live.h"
 #include "player.h"
 #include "route.h"
-#include "../protocol/response-writer.h"
+#include "protocol/writer.h"
 #include "voice.h"
 #include "log/log.h"
 #include <stdatomic.h>
@@ -120,7 +120,7 @@ static bool response_info(Service *service, route_reply *response, strview path,
 static bool reply_health(Service *service, route_reply *response, strview path) {
  if(!service->resolver) return response_error(response, 503, "source resolver unavailable", path);
  resolver_snapshot snapshot;
- resolver_snapshot_take(service->resolver, &snapshot);
+ takesnap(service->resolver, &snapshot);
  size_t players = 0, playing = 0;
  size_t decks_active = 0, decks_retiring = 0;
  deck_counts(service, &decks_active, &decks_retiring);
@@ -143,7 +143,7 @@ static bool decode_error(route_reply *response, strview path, codecrc status) {
  return response_error(response, 500, "could not decode track", path);
 }
 static codecrc append_decoded(jsonreply *reply, strview encoded, bool comma) {
- DecodedTrack *decoded;
+ decodedtrack *decoded;
  const codecrc status = track_decode(encoded, &decoded);
  if(status != codec_ok) return status;
  defer free(decoded);
@@ -217,7 +217,7 @@ static bool on_session_patch(Service *service, const routerequest *request, rout
 static bool on_players_get(Service *service, const routerequest *request, route_reply *response, strview session_id, uint64_t now_ms) {
  plr *const *players;
  size_t player_count = 0;
- const registry_rc status = registry_peek_all(service->registry, session_id, now_ms, &players, &player_count);
+ const registry_rc status = reg_peekall(service->registry, session_id, now_ms, &players, &player_count);
  if(status == reg_not_found) return response_error(response, 404, "session not found", request->path);
  json_ok(response);
  return reply_players(players, player_count, wall_ms(), &response->body);
@@ -248,7 +248,7 @@ static bool check_position(plrpatch *patch, const plr *current) {
 static bool on_player_patch(Service *service, const routerequest *request, route_reply *response, strview session_id, strview guild_id, uint64_t now_ms, bool compat) {
  const bool no_replace = route_no_replace(request->query);
  patchstatus parse_status = patch_invalid;
- ParsedPatch *owned_patch = patch_parse(request->body, request->body_size, &parse_status, compat);
+ parsedpatch *owned_patch = patch_parse(request->body, request->body_size, &parse_status, compat);
  if(!owned_patch) {
   if(parse_status == patch_nomem) return response_error(response, 500, "could not parse player patch", request->path);
   return response_error(response, 400, "invalid player patch", request->path);
@@ -261,20 +261,20 @@ static bool on_player_patch(Service *service, const routerequest *request, route
  if(!current && !registry_exists(service->registry, session_id, now_ms)) return response_error(response, 404, "session not found", request->path);
  if(no_replace && current && current->track && track_requested(owned_patch)) keep_track(owned_patch);
  if(!check_position(patch, current)) return response_error(response, 400, "position is outside the seekable track range", request->path);
- const player_result result = service_update_player(service, session_id, guild_id, current, patch, now_ms, &response->body);
+ const player_result result = svc_update(service, session_id, guild_id, current, patch, now_ms, &response->body);
  if(result.status) return response_error(response, result.status, result.message, request->path);
  json_ok(response);
  return true;
 }
-player_result service_update_player(Service *service, strview session_id, strview guild_id, const plr *current, const plrpatch *patch, uint64_t now_ms, jsonreply *body) {
- struct ServiceDeck *entry = deck_find(service, session_id, guild_id);
+player_result svc_update(Service *service, strview session_id, strview guild_id, const plr *current, const plrpatch *patch, uint64_t now_ms, jsonreply *body) {
+ struct svcdeck *entry = deck_find(service, session_id, guild_id);
  const deckstatus deck_check = check_update(service, entry, patch, current);
  if(deck_check != deck_ok) {
   if(deck_check == deck_full || deck_check == deck_stopping) return (player_result){503, "playback worker capacity is unavailable"};
   return (player_result){500, "could not prepare playback worker"};
  }
  plr *updated = nullptr;
- const registry_rc update_status = registry_set_player(service->registry, session_id, guild_id, patch, now_ms, &updated);
+ const registry_rc update_status = reg_setplr(service->registry, session_id, guild_id, patch, now_ms, &updated);
  if(update_status != registry_ok) {
   if(update_status == registry_nomem) return (player_result){500, "could not update player"};
   if(update_status == reg_not_found) return (player_result){404, "session not found"};
@@ -292,26 +292,26 @@ player_result service_update_player(Service *service, strview session_id, strvie
   return (player_result){500, deck_status != deck_ok ? "could not update playback worker" : "could not serialize player state"};
  }
  jsonreply event = {};
- if(reply_player_update(&update, wall_ms(), &event)) {
+ if(reply_plrupdate(&update, wall_ms(), &event)) {
   send_to_session(service, session_id, event.data, event.size);
   json_reply_free(&event);
  }
  return (player_result){};
 }
-bool service_delete_player(Service *service, strview session_id, strview guild_id, uint64_t now_ms) {
- if(registry_del_player(service->registry, session_id, guild_id, now_ms) == reg_not_found) return false;
+bool svc_delete(Service *service, strview session_id, strview guild_id, uint64_t now_ms) {
+ if(reg_delplr(service->registry, session_id, guild_id, now_ms) == reg_not_found) return false;
  lyrics_subscribe(service, session_id, guild_id, false, now_ms);
  core_request_stop(service, session_id, guild_id);
  return true;
 }
-Service *service_create(const config *config, Registry *registry, StatsCollector *stats, send_fn send, void *transport_context) {
+Service *service_create(const config *config, Registry *registry, procstats *stats, send_fn send, void *voicectx) {
  Service *service = calloc(1, sizeof(*service));
  if(!service) return nullptr;
  service->config = config;
  service->registry = registry;
  service->stats = stats;
  service->send = send;
- service->transport_context = transport_context;
+ service->voicectx = voicectx;
  atomic_init(&service->events_pending, false);
  return service;
 }
@@ -378,7 +378,7 @@ bool service_http(Service *service, const routerequest *request, route_reply *re
    if(!authorize(service, request->authorization)) return response_error(response, 401, "invalid authorization", request->path);
    if(get) return player ? on_player_get(service, request, response, session_id, guild_id, now_ms) : on_players_get(service, request, response, session_id, now_ms);
    if(remove) {
-    if(!service_delete_player(service, session_id, guild_id, now_ms)) return response_error(response, 404, "session not found", request->path);
+    if(!svc_delete(service, session_id, guild_id, now_ms)) return response_error(response, 404, "session not found", request->path);
     response->status = 204;
     return true;
    }

@@ -5,7 +5,7 @@
 #include "../search-internal.h"
 #include "../json.h"
 #include "internal/error.h"
-media_result apple_parse_catalog(yyjson_doc *document, const apple_resource *resource, results_builder **out, media_error_view *error) {
+media_result apple_catalog(yyjson_doc *document, const apple_resource *resource, results_builder **out, media_error_view *error) {
  defer yyjson_doc_free(document);
  yyjson_val *item = yyjson_arr_get(yyjson_obj_get(yyjson_doc_get_root(document), "data"), 0);
  yyjson_val *attributes = yyjson_obj_get(item, "attributes");
@@ -24,7 +24,7 @@ media_result apple_parse_catalog(yyjson_doc *document, const apple_resource *res
   const bool album = resource->kind == apple_album;
   strview name, author;
   char artwork_url[search_url_len];
-  collection_view collection = {.kind = album ? collection_album : collection_playlist, .source_name = text_from("applemusic"), .identifier = resource->identifier};
+  collection_view collection = {.kind = album ? collection_album : kind_playlist, .source_name = text_from("applemusic"), .identifier = resource->identifier};
   collection.uri = json_field(attributes, "url");
   if(search_label(yyjson_obj_get(attributes, album ? "artistName" : "curatorName"), &author)) collection.author = author;
   collection.artwork_url = apple_artwork(attributes, artwork_url);
@@ -34,8 +34,8 @@ media_result apple_parse_catalog(yyjson_doc *document, const apple_resource *res
    collection.has_total = true;
   }
   if(results_count(result) && search_label(yyjson_obj_get(attributes, "name"), &name)) {
-   if(!results_set_collection(result, name, &collection)) return error_oom(error);
-   results_set_partial(result, results_count(result) < count || yyjson_obj_get(tracks, "next"));
+   if(!setlist(result, name, &collection)) return error_oom(error);
+   setpartial(result, results_count(result) < count || yyjson_obj_get(tracks, "next"));
   }
  }
  if(!results_count(result)) return error_bad_media(error, "apple music catalog metadata is missing");

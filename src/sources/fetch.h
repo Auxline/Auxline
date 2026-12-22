@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#define browser_user_agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+#define browserua "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 #include "http/response.h"
 #include "http/connection.h"
 #include "../media/media.h"
@@ -12,10 +12,10 @@ typedef struct fetch_session {
  web_transfer *transfer;
  char host[url_host_max + 1U];
 } fetch_session;
-typedef struct sources_html_part {
+typedef struct htmlpart {
  const char *open;
  const char *close;
-} sources_html_part;
+} htmlpart;
 typedef struct fetch_request {
  strview url;
  strview user_agent;
@@ -23,21 +23,21 @@ typedef struct fetch_request {
  size_t header_count;
  strview body;
  uint32_t timeout_ms;
- uint32_t connect_timeout_ms;
+ uint32_t connect_ms;
  fetch_method method;
  cancel_check is_cancelled;
  void *cancel_context;
- char *redirect_location;
- size_t redirect_capacity;
+ char *redirurl;
+ size_t redirmax;
  char *retry_after;
- size_t retry_after_capacity;
+ size_t retryslot;
  fetch_session *session;
- const sources_html_part *html_parts;
+ const htmlpart *html_parts;
  size_t html_part_count;
  bool (*body_enough)(void *context, strview prefix);
  void *body_context;
 } fetch_request;
-bool url_append_encoded(char *output, size_t capacity, size_t *length, strview input);
-bool http_initialize(void);
+bool urlencode(char *output, size_t capacity, size_t *length, strview input);
+bool http_init(void);
 void fetch_close(fetch_session *session);
-media_result sources_fetch(const fetch_request *request, HttpReply **body, long *http_status, media_error_view *error);
+media_result sources_fetch(const fetch_request *request, httpreply **body, long *http_status, media_error_view *error);

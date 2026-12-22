@@ -97,9 +97,9 @@ media_result yt_innertube(sources_host *host, yt_client client, const char *endp
  yyjson_mut_doc_free(payload);
  if(!json) return error_oom(error);
  const strview headers[] = {text_from("Content-Type: application/json"), text_from("Accept-Language: en-US,en;q=0.9")};
- const sources_http request = {.url = text_from(url), .user_agent = text_from(browser_user_agent), .body = {json, length}, .headers = headers, .header_count = _Countof(headers)};
+ const sources_http request = {.url = text_from(url), .user_agent = text_from(browserua), .body = {json, length}, .headers = headers, .header_count = _Countof(headers)};
  strview body = {};
- HttpReply *owner = nullptr;
+ httpreply *owner = nullptr;
  media_result status = sources_get(host, &request, &body, &owner, error);
  free(json);
  if(status != result_ok) return status;
@@ -150,5 +150,5 @@ media_result yt_music_search(sources_host *host, strview query, media_error_view
    if(status != result_ok) return status;
   }
  }
- return found ? result_ok : error_set(error, media_unsupported, error_no_matches, "no supported youtube music results");
+ return found ? result_ok : error_set(error, badmedia, error_no_matches, "no supported youtube music results");
 }

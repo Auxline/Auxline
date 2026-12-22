@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "connection-state.h"
+#include "conn.h"
 ws_conn *ws_find_locked(struct ws_server *server, uint64_t id);
 void ws_ws_remove(struct ws_server *server, ws_conn *connection);
 void ws_ws_read(ws_conn *connection);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
 #include "links.h"
-#include "internal/source-url.h"
+#include "internal/url.h"
 #include <string.h>
 bool sc_urn_valid(strview value) {
  static const char prefix[] = "soundcloud:tracks:";
@@ -11,7 +11,7 @@ bool sc_urn_valid(strview value) {
   if(!ascii_digit((unsigned char)value.data[index])) return false;
  return true;
 }
-static bool public_url_chars_ok(strview value) { return value.size && url_text_ok(value, true) && url_escapes_valid(value.data, value.size); }
+static bool public_url_chars_ok(strview value) { return value.size && url_text_ok(value, true) && escapesok(value.data, value.size); }
 static bool public_path(strview value, const char *const *hosts, size_t host_count, strview *path) {
  static const char prefix[] = "https://";
  const size_t prefix_length = sizeof(prefix) - 1;

@@ -28,8 +28,8 @@ static const char *version_string(char out[16]) {
 int main(void) {
  config *config = nullptr;
  Registry *registry = nullptr;
- StatsCollector *stats = nullptr;
- ServiceAdapter *adapter = nullptr;
+ procstats *stats = nullptr;
+ svcadapter *adapter = nullptr;
  Service *service = nullptr;
  ws_server *server = nullptr;
  ws_callbacks callbacks;

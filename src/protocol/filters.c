@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "filters.h"
-#include "response-writer.h"
+#include "writer.h"
 #include "filter-names.h"
 #include "../media/media.h"
 #include <ctype.h>

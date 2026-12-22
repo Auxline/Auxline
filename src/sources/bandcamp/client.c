@@ -3,13 +3,13 @@
 #include "ascii.h"
 #include "search.h"
 #include "catalog-limits.h"
-#include "../public-streams.h"
+#include "streams.h"
 #include "html.h"
-#include "internal/source-url.h"
+#include "internal/url.h"
 #include <stdio.h>
 #include <stdlib.h>
 static bool bc_host_matches(strview host) {
- if(host.size <= 13 || !srcurl_matches_domain(host.data, host.size, "bandcamp.com", 12)) return false;
+ if(host.size <= 13 || !ondomain(host.data, host.size, "bandcamp.com", 12)) return false;
  for(size_t i = 0; i < host.size - 13; ++i) {
   const char c = host.data[i];
   if(!ascii_alnum((unsigned char)c) && c != '-') return false;
@@ -54,7 +54,7 @@ media_result bc_details(uint64_t band, uint64_t track, fetch_session *session, c
                             .is_cancelled = cancelled,
                             .cancel_context = context,
                             .session = session};
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long code = 0;
  media_result status = sources_fetch(&req, &body, &code, error);
  if(status == result_ok) {
@@ -93,10 +93,10 @@ static int read_attribute(strview html, const char *key, yyjson_doc **doc) {
 static media_result bc_page(strview id, cancel_check cancelled, void *context, yyjson_doc **doc, strview *canonical, bool *album, uint64_t *band, media_error_view *error) {
  strview host;
  if(!bc_url(id, &host, canonical, album)) return error_bad_media(error, "invalid bandcamp request");
- static const sources_html_part parts[] = {{"data-band=\"", "\""}, {"data-tralbum=\"", "\""}};
+ static const htmlpart parts[] = {{"data-band=\"", "\""}, {"data-tralbum=\"", "\""}};
  const fetch_request request = {
  .url = *canonical, .user_agent = text_from("Mozilla/5.0"), .is_cancelled = cancelled, .cancel_context = context, .html_parts = parts, .html_part_count = _Countof(parts)};
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long code = 0;
  media_result status = sources_fetch(&request, &body, &code, error);
  if(status != result_ok) return status;
@@ -204,7 +204,7 @@ media_result bc_load(strview id, bool search, cancel_check cancelled, void *cont
     status = result_oom;
   }
   if(status == result_ok) status = bc_append(builder, root, canonical, album, band, album ? collection_max : 1);
-  if(album && yyjson_arr_size(yyjson_obj_get(root, "trackinfo")) > results_count(builder)) results_set_partial(builder, true);
+  if(album && yyjson_arr_size(yyjson_obj_get(root, "trackinfo")) > results_count(builder)) setpartial(builder, true);
  }
  return results_finish(out, builder, status);
 }
@@ -212,7 +212,7 @@ media_result bc_media(sources_host *host, strview id, uint32_t, strview, media_e
  yyjson_doc *doc = nullptr;
  uint64_t band, track;
  if(!bc_parse_id(id, &band, &track)) return error_bad_media(error, "invalid bandcamp request");
- media_result status = bc_details(band, track, nullptr, sources_cancelled, host, &doc, error);
+ media_result status = bc_details(band, track, nullptr, srccancelled, host, &doc, error);
  if(status != result_ok) return status;
  const strview url = bc_details_stream(bc_details_track(yyjson_doc_get_root(doc), band, track));
  status = publish_mp3(host, url, error);

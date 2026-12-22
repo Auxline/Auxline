@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "server-state.h"
+#include "state.h"
 static inline void server_fail_loop(struct ws_server *server) {
  ws_lock(server);
  server->loop_failed = true;

@@ -5,11 +5,11 @@
 #include "catalog-http.h"
 #include "catalog-state.h"
 #include "hls.h"
-#include "http-media.h"
+#include "source.h"
 #include "results.h"
 #include "webcurl.h"
-#include "../http/outbound-policy.h"
-#include "../internal/media-input.h"
+#include "http/policy.h"
+#include "internal/input.h"
 #include "clock.h"
 #include "log/log.h"
 #include <stdlib.h>
@@ -20,7 +20,7 @@ struct media_play_id {
  bool live;
  char storage[];
 };
-static media_result copy_source_error(media_error_view *out, const media_error_view *source, media_result status) {
+static media_result copyerr(media_error_view *out, const media_error_view *source, media_result status) {
  if(source->detail.data && source->detail.size) {
   *out = *source;
   return status;
@@ -33,13 +33,13 @@ static media_result copy_source_error(media_error_view *out, const media_error_v
  } else if(status == result_timeout) {
   code = error_timeout;
   detail = "catalog request timed out";
- } else if(status == media_unsupported) {
+ } else if(status == badmedia) {
   code = error_no_source;
   detail = "catalog source is not supported";
  }
  return error_set(out, status, code, detail);
 }
-static const sources_entry *catalog_match_src(strview identifier) {
+static const sources_entry *matchsrc(strview identifier) {
  outbound_url url = {};
  const char *fragment = memchr(identifier.data, '#', identifier.size);
  const size_t url_size = fragment ? (size_t)(fragment - identifier.data) : identifier.size;
@@ -64,7 +64,7 @@ media_result catalog_create(const config *cfg, media_catalog **out) {
   }
   catalog->enabled[j] = true;
  }
- const media_result status = sources_initialize(cfg);
+ const media_result status = sources_init(cfg);
  if(status != result_ok) {
   free(catalog);
   return status;
@@ -88,7 +88,7 @@ media_result catalog_load(const sources_entry *source, strview identifier, cance
   const size_t index = (size_t)(source - sources_entries);
   metric_resolved(index, status);
   if(status != result_ok) {
-   copy_source_error(error, &provider_error, status);
+   copyerr(error, &provider_error, status);
    metric_load(index, status, load_empty, error->code);
    return status;
   }
@@ -105,10 +105,10 @@ media_result catalog_load(const sources_entry *source, strview identifier, cance
  return status;
 }
 media_result catalog_match(const media_catalog *catalog, strview identifier, const sources_entry **out) {
- const sources_entry *source = catalog_match_src(identifier);
+ const sources_entry *source = matchsrc(identifier);
  *out = source;
- if(source) return catalog->enabled[source - sources_entries] ? result_ok : media_unsupported;
- return http_scheme(identifier) ? result_ok : media_unsupported;
+ if(source) return catalog->enabled[source - sources_entries] ? result_ok : badmedia;
+ return http_scheme(identifier) ? result_ok : badmedia;
 }
 static media_result make_identity(const sources_entry *source, strview id, bool live, media_play_id **out) {
  media_play_id *identity = malloc(sizeof(*identity) + id.size + 1U);
@@ -125,13 +125,13 @@ static const sources_entry *enabled_source(const media_catalog *catalog, strview
 }
 static media_result select_play(media_catalog *catalog, const trackref *track, cancel_token *cancel, media_play_id **out, media_error_view *error) {
  const sources_entry *source = enabled_source(catalog, track->source_name);
- if(!source) return error_set(error, media_unsupported, error_no_source, "playback source unavailable");
+ if(!source) return error_set(error, badmedia, error_no_source, "playback source unavailable");
  if(source->media) {
   if(track->has_source_range) return error_set(error, result_bad_arg, bad_media_err, "unsupported source track bounds");
   return make_identity(source, track->identifier, false, out);
  }
  source = enabled_source(catalog, text_from("youtube"));
- if(!source || track->has_source_range) return error_set(error, media_unsupported, error_no_source, "youtube playback resolver unavailable");
+ if(!source || track->has_source_range) return error_set(error, badmedia, error_no_source, "youtube playback resolver unavailable");
  const bool author = track->author.size && !text_is(track->author, "unknown artist");
  if(!track->title.size || track->title.size > 512 || (author && track->author.size >= 512u - track->title.size))
   return error_set(error, result_bad_arg, bad_media_err, "invalid playback search query");
@@ -152,17 +152,17 @@ static media_result select_play(media_catalog *catalog, const trackref *track, c
                       : text_is(track->source_name, "deezer")    ? "deezer"
                                                                  : "spotify";
  media_result status = sources_resolve(source, (strview){query, size}, true, cancel, started + 20000, &builder, &source_error);
- if(status != result_ok) return copy_source_error(error, &source_error, status);
+ if(status != result_ok) return copyerr(error, &source_error, status);
  load_result_view matches;
  results_view(builder, &matches);
- const trackref *match = catalog_best_match(track, &matches);
+ const trackref *match = bestmatch(track, &matches);
  if(match) log_line(log_debug, name, "match · %.*s · %s", (int)match->identifier.size, match->identifier.data, log_ms(webcurl_now_ms() - started).text);
  if(match && text_equal(match->source_name, source->name)) status = make_identity(source, match->identifier, false, out);
  else status = error_set(error, op_failed, error_no_matches, "no playable youtube catalog match");
  results_free(builder);
  return status;
 }
-media_result catalog_select_play(media_catalog *catalog, const trackref *track, cancel_token *cancel, media_play_id **out, media_error_view *error) {
+media_result pickplay(media_catalog *catalog, const trackref *track, cancel_token *cancel, media_play_id **out, media_error_view *error) {
  *out = nullptr;
  *error = (media_error_view){};
  if(track->has_source_range && track->position_ms == track->source_end_ms) return error_set(error, result_bad_arg, bad_media_err, "invalid playback track metadata");
@@ -173,7 +173,7 @@ media_result catalog_select_play(media_catalog *catalog, const trackref *track, 
  if(!http_id_valid(url)) return error_set(error, result_bad_arg, bad_media_err, live ? "live http tracks require a valid http url" : "invalid direct http media identifier");
  return make_identity(nullptr, url, live, out) == result_ok ? result_ok : error_oom(error);
 }
-media_result catalog_resolve_play(const media_play_id *identity, uint32_t attempt, cancel_token *cancel, strview rendition, media_reference *out, media_error_view *error) {
+media_result resolveplay(const media_play_id *identity, uint32_t attempt, cancel_token *cancel, strview rendition, media_reference *out, media_error_view *error) {
  *out = (media_reference){};
  *error = (media_error_view){};
  ref_view media = {};
@@ -181,11 +181,10 @@ media_result catalog_resolve_play(const media_play_id *identity, uint32_t attemp
  if(identity->source) {
   media_error_view provider_error = {};
   const media_result status = resolve_media(identity->source, identity->identifier, attempt, rendition, cancel, webcurl_now_ms() + 10000, &media, &provider_error);
-  if(status != result_ok) return copy_source_error(error, &provider_error, status);
+  if(status != result_ok) return copyerr(error, &provider_error, status);
  } else {
   if(rendition.size)
-   return error_set(error, media_unsupported, error_no_source,
-                    identity->live ? "live http rendition selection is not supported" : "http media rendition selection is not supported");
+   return error_set(error, badmedia, error_no_source, identity->live ? "live http rendition selection is not supported" : "http media rendition selection is not supported");
   media.url = identity->identifier;
  }
  media_input *input = nullptr;

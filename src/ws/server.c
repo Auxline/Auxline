@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "utf8.h"
-#include "connection-state.h"
+#include "conn.h"
 #include "listener.h"
 #include "websocket.h"
 #include "webcurl.h"

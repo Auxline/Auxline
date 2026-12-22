@@ -13,7 +13,7 @@ typedef struct cputicks {
  uint64_t total;
  uint64_t idle;
 } cputicks;
-struct StatsCollector {
+struct procstats {
  uint64_t started_ms;
  uint64_t prev_wall_ms;
  cputicks prev_system;
@@ -60,7 +60,7 @@ static double process_cpu_s(void) {
  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &elapsed);
  return (double)elapsed.tv_sec + (double)elapsed.tv_nsec / 1000000000.0;
 }
-static void refresh_cpu(StatsCollector *collector, uint64_t now) {
+static void refresh_cpu(procstats *collector, uint64_t now) {
  if(now - collector->prev_wall_ms < 1000) return;
  double wall = (double)(now - collector->prev_wall_ms) / 1000.0;
  cputicks current = {};
@@ -76,8 +76,8 @@ static void refresh_cpu(StatsCollector *collector, uint64_t now) {
  collector->prev_process_s = process;
  collector->has_system = has_system;
 }
-StatsCollector *stats_create(void) {
- StatsCollector *collector = calloc(1, sizeof(*collector));
+procstats *stats_create(void) {
+ procstats *collector = calloc(1, sizeof(*collector));
  if(!collector) return nullptr;
  collector->started_ms = mono_ms();
  collector->prev_wall_ms = collector->started_ms;
@@ -87,7 +87,7 @@ StatsCollector *stats_create(void) {
  collector->prev_process_s = process_cpu_s();
  return collector;
 }
-void stats_sample(StatsCollector *collector, size_t players, size_t playing_players, statssnap *out) {
+void stats_sample(procstats *collector, size_t players, size_t playing_players, statssnap *out) {
  const uint64_t now = mono_ms();
  refresh_cpu(collector, now);
  *out = (statssnap){.players = (int)players,

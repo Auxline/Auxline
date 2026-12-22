@@ -5,13 +5,13 @@
 #include "catalog-limits.h"
 #include <stddefer.h>
 #include <stdio.h>
-typedef struct artist_queue_state {
+typedef struct artistq {
  size_t count;
  bool skipped;
  bool truncated;
  strview continuation;
  char ids[collection_cap][11];
-} artist_queue_state;
+} artistq;
 static strview artist_byline(yyjson_val *value, strview fallback, char output[1024]) {
  const strview names = yt_music_authors(yyjson_obj_get(value, "runs"), output);
  if(names.size) return names;
@@ -38,8 +38,7 @@ static bool artist_track(yyjson_val *node, strview fallback_author, strview fall
  *track = yt_track(id, name, artist, length, artwork.size ? artwork : fallback_artwork, true, uri);
  return true;
 }
-static media_result music_queue_entries(sources_host *host, yyjson_val *panel, const artist_info *artist, strview seed, size_t limit, artist_queue_state *progress,
-                                        media_error_view *error) {
+static media_result music_queue_entries(sources_host *host, yyjson_val *panel, const artist_info *artist, strview seed, size_t limit, artistq *progress, media_error_view *error) {
  yyjson_val *contents = yyjson_obj_get(panel, "contents");
  if(!yyjson_is_arr(contents)) return error_set(error, media_rejected, bad_media_err, "invalid youtube music response");
  const size_t count = yyjson_arr_size(contents);
@@ -69,7 +68,7 @@ static media_result music_queue_entries(sources_host *host, yyjson_val *panel, c
 }
 media_result yt_music_queue(sources_host *host, const artist_info *artist, bool radio, const artist_queue *endpoint, media_error_view *error) {
  yyjson_doc *doc = nullptr;
- artist_queue_state progress = {};
+ artistq progress = {};
  const size_t limit = artist ? collection_max : search_max;
  const strview seed = artist ? (strview){} : endpoint->video_id;
  strview seen[continue_limit] = {};
@@ -79,7 +78,7 @@ media_result yt_music_queue(sources_host *host, const artist_info *artist, bool 
  defer yt_free_continues(seen);
  yyjson_val *panel;
  status = !yt_find_renderer(yyjson_doc_get_root(doc), "playlistPanelRenderer", 65, &panel) || !panel
-          ? error_set(error, media_unsupported, error_no_matches, "youtube music queue is unavailable")
+          ? error_set(error, badmedia, error_no_matches, "youtube music queue is unavailable")
           : music_queue_entries(host, panel, artist, seed, limit, &progress, error);
  if(status != result_ok) return status;
  strview token = progress.continuation;
@@ -95,13 +94,13 @@ media_result yt_music_queue(sources_host *host, const artist_info *artist, bool 
   if(status != result_ok) return status;
   token = progress.continuation;
  }
- if(!progress.count) return error_set(error, media_unsupported, error_no_matches, "no available youtube music queue tracks");
+ if(!progress.count) return error_set(error, badmedia, error_no_matches, "no available youtube music queue tracks");
  if(!artist) return result_ok;
  const bool partial = progress.continuation.size || progress.truncated || progress.skipped;
  char playlist_name[1100], artist_url[96];
  const char *suffix = radio ? " - radio" : " - top tracks";
  const int name_length = snprintf(playlist_name, sizeof(playlist_name), "%.*s%s", (int)artist->name.size, artist->name.data, suffix);
- collection_view collection = {.kind = radio ? collection_radio : collection_artist,
+ collection_view collection = {.kind = radio ? collection_radio : kind_artist,
                                .identifier = radio ? endpoint->playlist_id : artist->id,
                                .author = artist->name,
                                .artwork_url = artist->artwork,

@@ -17,18 +17,17 @@ typedef struct {
  uint64_t track_gen;
  uint64_t voice_gen;
  uint64_t link_gen;
- uint64_t last_frame_pos_ms;
+ uint64_t lastpos;
  uint64_t pending_since_ms;
 } deckwatch;
-static inline void deck_watchdog_init(deckwatch *watchdog) {
+static inline void doginit(deckwatch *watchdog) {
  atomic_init(&watchdog->active, false);
  atomic_init(&watchdog->track_started, false);
  atomic_init(&watchdog->pending_frame, false);
  atomic_init(&watchdog->frame_pos_ms, 0);
  atomic_init(&watchdog->position_ms, 0);
 }
-void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, uint64_t now_ms);
-void watchdog_suspend_locked(deckwatch *watchdog, uint64_t now_ms);
+void dogpush(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, uint64_t now_ms);
+void dogpause(deckwatch *watchdog, uint64_t now_ms);
 void dog_reset_locked(deckwatch *watchdog);
-bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, const voice_status_snapshot *status, const queuestate *buffer,
-                           deckevent *stuck);
+bool dogcheck(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, const voicesnap *status, const queuestate *buffer, deckevent *stuck);

@@ -4,7 +4,7 @@
 #include "ascii.h"
 #include "youtube/shared.h"
 #include "youtube/music.h"
-#include "youtube/player-api.h"
+#include "youtube/player.h"
 #include "youtube/route.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,7 +58,7 @@ bool yt_find_renderer(yyjson_val *root, const char *key, size_t levels, yyjson_v
 media_result yt_add_unique(sources_host *host, const trackref *track, char seen[][11], size_t *count, media_error_view *error) {
  for(size_t i = 0; i < *count; ++i)
   if(!memcmp(seen[i], track->identifier.data, 11)) return result_ok;
- if(!results_add_track(host->builder, track)) return error_oom(error);
+ if(!addtrack(host->builder, track)) return error_oom(error);
  memcpy(seen[(*count)++], track->identifier.data, 11);
  return result_ok;
 }
@@ -91,12 +91,12 @@ static media_result related(sources_host *host, strview seed, media_error_view *
    if(status != result_ok) return status;
   }
  }
- return found ? result_ok : error_set(error, media_unsupported, error_no_matches, "no supported recommendations");
+ return found ? result_ok : error_set(error, badmedia, error_no_matches, "no supported recommendations");
 }
 void yt_capture_token(strview candidate, strview *token) {
  if(!token->size && candidate.size) *token = candidate;
 }
-static void continuation_entries(yyjson_val *items, strview *token, const char *key, bool nested) {
+static void nextitems(yyjson_val *items, strview *token, const char *key, bool nested) {
  for(size_t i = 0; i < yyjson_arr_size(items); ++i) {
   yyjson_val *entry = yyjson_arr_get(items, i);
   if(nested) entry = yyjson_obj_get(entry, "continuation");
@@ -107,8 +107,8 @@ void yt_list_token(yyjson_val *list, strview *token, yt_token_kind kind) {
  const bool radio = kind == token_radio;
  if(radio) *token = (strview){};
  yyjson_val *items = yyjson_obj_get(list, "continuations");
- continuation_entries(items, token, radio ? "nextRadioContinuationData" : "nextContinuationData", false);
- if(kind == token_album) continuation_entries(items, token, "reloadContinuationData", true);
+ nextitems(items, token, radio ? "nextRadioContinuationData" : "nextContinuationData", false);
+ if(kind == token_album) nextitems(items, token, "reloadContinuationData", true);
 }
 strview yt_bullet(strview *rest) {
  strview part = *rest;
@@ -130,8 +130,8 @@ strview yt_trim(strview value) {
 }
 media_result sources_load(sources_host *host, strview id, bool search, media_error_view *error) {
  sources_route r = {.type = load_search, .query = id, .music = true, .valid = true};
- if(!search && !route_parse(id, &r)) return error_set(error, media_unsupported, error_no_source, "unsupported identifier");
- if(!r.valid) return error_set(error, media_unsupported, error_no_source, "unsupported youtube identifier");
+ if(!search && !route_parse(id, &r)) return error_set(error, badmedia, error_no_source, "unsupported identifier");
+ if(!r.valid) return error_set(error, badmedia, error_no_source, "unsupported youtube identifier");
  host->builder = results_create(r.type);
  if(!host->builder) return error_oom(error);
  if(r.artist) return yt_artist_load(host, r.artist_id, r.radio, error);
@@ -153,7 +153,7 @@ media_result sources_load(sources_host *host, strview id, bool search, media_err
  const strview title = json_field(details, "title"), author = json_field(details, "author");
  const int64_t duration = yt_seconds_ms(json_field(details, "lengthSeconds"));
  if(!title.size || !author.size || !duration || !yt_finite_renderer(details)) {
-  status = error_set(error, media_unsupported, error_no_source, "unsupported youtube video metadata");
+  status = error_set(error, badmedia, error_no_source, "unsupported youtube video metadata");
  } else if(r.has_position && r.position >= duration) {
   status = error_set(error, media_rejected, bad_media_err, "youtube start timestamp is outside the track");
  } else {
@@ -170,7 +170,7 @@ media_result sources_load(sources_host *host, strview id, bool search, media_err
   if(track.audio_track_count) track.audio_tracks = options;
   track.artwork_url = yt_thumbnail(yyjson_obj_get(details, "thumbnail"));
   track.has_artwork_url = track.artwork_url.size != 0;
-  if(!results_add_track(host->builder, &track)) status = error_oom(error);
+  if(!addtrack(host->builder, &track)) status = error_oom(error);
  }
  yyjson_doc_free(doc);
  return status;

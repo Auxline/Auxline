@@ -44,7 +44,7 @@ static bool artist_match(strview original, const char *candidate) {
  }
  return false;
 }
-const trackref *catalog_best_match(const trackref *target, const load_result_view *matches) {
+const trackref *bestmatch(const trackref *target, const load_result_view *matches) {
  char title[1025], author[1025], cand_title[1025], cand_author[1025];
  normalize(target->title, title);
  normalize(target->author, author);

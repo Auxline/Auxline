@@ -48,7 +48,7 @@ int64_t heartbeat_nonce(const heartbeat_watch *watchdog, int64_t now_ms) {
  return now_ms > next ? now_ms : next;
 }
 void heartbeat_sent(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns) {
- watchdog->pending[watchdog->count++] = (heartbeat_pending){nonce, now_ns};
+ watchdog->pending[watchdog->count++] = (beatpending){nonce, now_ns};
  watchdog->last_sent = nonce;
  watchdog->has_last_sent = true;
 }
@@ -58,7 +58,7 @@ bool heartbeat_ack(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns, int
  if(match == watchdog->count) return false;
  *rtt_ms = time_diff_sat(now_ns, watchdog->pending[match].sent_at_ns) / INT64_C(1'000'000);
  for(size_t i = match + 1; i < watchdog->count; ++i) watchdog->pending[i - 1] = watchdog->pending[i];
- watchdog->pending[watchdog->count - 1] = (heartbeat_pending){};
+ watchdog->pending[watchdog->count - 1] = (beatpending){};
  --watchdog->count;
  return true;
 }

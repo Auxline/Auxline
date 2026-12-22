@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>
-struct DecodedTrack {
+struct decodedtrack {
  trackref view;
  char storage[];
 };
@@ -60,11 +60,11 @@ static bool read_int(yyjson_val *root, const char *key, bool required, bool *pre
  *out = yyjson_get_sint(value);
  return true;
 }
-codecrc track_decode(strview encoded, DecodedTrack **out) {
+codecrc track_decode(strview encoded, decodedtrack **out) {
  *out = nullptr;
  if(!encoded.size || encoded.size % 4 != 0) return codec_invalid;
  const size_t capacity = encoded.size / 4 * 3 + YYJSON_PADDING_SIZE;
- DecodedTrack *track = calloc(1, sizeof(*track) + capacity);
+ decodedtrack *track = calloc(1, sizeof(*track) + capacity);
  if(!track) return codec_nomem;
  defer {
   if(!*out) free(track);
@@ -93,4 +93,4 @@ codecrc track_decode(strview encoded, DecodedTrack **out) {
  *out = track;
  return codec_ok;
 }
-const trackref *decoded_view(const DecodedTrack *track) { return &track->view; }
+const trackref *decoded_view(const decodedtrack *track) { return &track->view; }

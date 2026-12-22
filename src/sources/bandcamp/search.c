@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "search.h"
 #include "catalog-limits.h"
-#include "../public-streams.h"
+#include "streams.h"
 #include "text-pack.h"
 #include <stdlib.h>
 #include <threads.h>

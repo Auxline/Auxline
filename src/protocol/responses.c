@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
-#include "response-writer.h"
+#include "writer.h"
 #include <stdlib.h>
 void json_reply_free(jsonreply *response) {
  free(response->data);
@@ -67,7 +67,7 @@ static bool append_collection(jsonreply *buffer, const load_result_view *load) {
  static const char *const kinds[] = {nullptr, "playlist", "album", "artist", "mix", "radio"};
  bool ok =
  lit(buffer, "\"collection\":{\"sourceName\":") && string(buffer, collection->source_name) && lit(buffer, ",\"loadedTracks\":") && unsigned_number(buffer, load->track_count);
- if(ok && collection->kind != collection_unknown) ok = lit(buffer, ",\"kind\":") && string(buffer, text_from(kinds[collection->kind]));
+ if(ok && collection->kind != kind_unknown) ok = lit(buffer, ",\"kind\":") && string(buffer, text_from(kinds[collection->kind]));
  const struct {
   const char *key;
   strview value;
@@ -80,7 +80,7 @@ static bool append_collection(jsonreply *buffer, const load_result_view *load) {
  if(ok && collection->has_duration) ok = lit(buffer, ",\"loadedDurationMs\":") && unsigned_number(buffer, collection->known_dur_ms);
  return ok && byte(buffer, '}');
 }
-bool reply_load_failure(media_error_code code, jsonreply *out) {
+bool reply_loadfail(media_error_code code, jsonreply *out) {
  if(code == error_no_matches || code == error_no_source) return reply_empty_load(out);
  const char *message = "audio source resolution failed";
  if(code == error_network || code == error_timeout) message = "audio source request failed";
@@ -92,7 +92,7 @@ bool reply_load_failure(media_error_code code, jsonreply *out) {
  return finish(out, &b, ok);
 }
 bool response_load(const load_result_view *load, jsonreply *out) {
- if(load->type == load_track && load->track_count != 1) return reply_load_failure(bad_media_err, out);
+ if(load->type == load_track && load->track_count != 1) return reply_loadfail(bad_media_err, out);
  if(!load->track_count) return reply_empty_load(out);
  jsonreply b = {};
  bool ok = false;
@@ -109,7 +109,7 @@ bool response_load(const load_result_view *load, jsonreply *out) {
   for(size_t i = 0; ok && i < load->track_count; ++i) ok = (!i || byte(&b, ',')) && append_encoded(&b, &load->tracks[i], false, (strview){});
   ok = ok && byte(&b, ']') && (!playlist || byte(&b, '}')) && byte(&b, '}');
  }
- return finish(out, &b, ok) || reply_load_failure(bad_media_err, out);
+ return finish(out, &b, ok) || reply_loadfail(bad_media_err, out);
 }
 bool reply_player(const plr *player, int64_t time_ms, jsonreply *out) {
  jsonreply b = {};

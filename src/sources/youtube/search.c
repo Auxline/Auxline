@@ -23,5 +23,5 @@ media_result yt_search(sources_host *host, strview query, media_error_view *erro
    if(status != result_ok) return status;
   }
  }
- return found ? result_ok : error_set(error, media_unsupported, error_no_matches, "no supported youtube search results");
+ return found ? result_ok : error_set(error, badmedia, error_no_matches, "no supported youtube search results");
 }
