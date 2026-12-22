@@ -60,7 +60,6 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
   return error_set(error, media_rejected, bad_media_err, "youtube music album header unavailable");
  const bool is_album = text_is(kind, "Album");
  strview author = yt_render_text(yyjson_obj_get(header, "straplineTextOne"), author_buffer);
- if(!author.size) author = (strview){};
  yyjson_val *thumb = yyjson_obj_get(header, "thumbnail");
  strview artwork = yt_thumbnail(yyjson_obj_get(yyjson_obj_get(thumb, "musicThumbnailRenderer"), "thumbnail"));
  if(!artwork.size) artwork = yt_thumbnail(yyjson_obj_get(yyjson_obj_get(thumb, "croppedSquareThumbnailRenderer"), "thumbnail"));
@@ -93,7 +92,7 @@ media_result yt_music_album(sources_host *host, strview id, media_error_view *er
  collection_view collection = {
  .has_duration = true, .identifier = id, .uri = text_from(uri), .source_name = text_from("youtube"), .artwork_url = artwork, .known_dur_ms = progress.duration};
  if(is_album) collection.kind = collection_album;
- if(author.size) collection.author = author;
+ collection.author = author;
  if(!sources_collection(host, -1, name, &collection, token.size || progress.count < progress.scanned)) status = error_oom(error);
  return status;
 }

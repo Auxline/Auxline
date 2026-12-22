@@ -6,17 +6,7 @@
 #include <stdint.h>
 typedef struct voice_transport VoiceTransport;
 typedef struct voice_wake_signal VoiceWakeSignal;
-typedef enum voice_result : uint32_t {
- voice_ok = 0,
- voice_bad_creds = 3,
- voice_already_running = 4,
- voice_not_ready = 5,
- voice_congestion = 7,
- voice_shutdown = 8,
- voice_thread_error = 9,
- voice_wrong_thread = 10
-} voice_result;
-typedef enum voice_error_kind : uint32_t { error_bad_creds = 0, voice_error_link = 2 } voice_error_kind;
+typedef enum voice_result : uint32_t { voice_ok = 0, voice_bad_creds = 3, voice_not_ready = 5, voice_congestion = 7, voice_shutdown = 8, voice_thread_error = 9 } voice_result;
 typedef enum voice_retry_error : uint32_t {
  reconnect_none = 0,
  retry_gateway_conn = 1,
@@ -32,10 +22,6 @@ typedef enum voice_retry_error : uint32_t {
  retry_service_error = 11,
  retry_init_error = 12
 } voice_retry_error;
-typedef struct voice_error {
- voice_error_kind kind;
- const char *detail;
-} voice_error;
 typedef struct voice_creds {
  strview bot_user_id;
  strview guild_id;
@@ -87,13 +73,13 @@ typedef struct packettotals {
 packettotals voice_packet_totals(void);
 void wake_free(VoiceWakeSignal *signal);
 void wake_notify(VoiceWakeSignal *signal);
-VoiceTransport *voice_link_create(const voice_config *config, voice_error *error);
-voice_result voice_link_connect(VoiceTransport *transport, const voice_creds *credentials, voice_error *error);
+VoiceTransport *voice_link_create(const voice_config *config);
+voice_result voice_link_connect(VoiceTransport *transport, const voice_creds *credentials);
 voice_result voice_send_frame(VoiceTransport *transport, encoded_frame frame);
 void voice_clear_queue(VoiceTransport *transport);
 void voice_guard_refill(VoiceTransport *transport, unsigned int duration_ms);
 void voice_set_paused(VoiceTransport *transport, bool paused);
-voice_result voice_link_free(VoiceTransport *transport);
+void voice_link_free(VoiceTransport *transport);
 queuestate voice_link_queue(VoiceTransport *transport);
 framestats voice_frame_counts(VoiceTransport *transport, size_t *buffered, stutterlog *report);
 stutterlog voice_stutter_flush(VoiceTransport *transport);

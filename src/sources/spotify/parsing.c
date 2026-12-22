@@ -2,6 +2,7 @@
 #include <stddefer.h>
 #include "ascii.h"
 #include "../metadata.h"
+#include "../search-internal.h"
 #include "catalog-limits.h"
 #include "parsing.h"
 #include "internal/error.h"
@@ -21,7 +22,6 @@ static bool set_collection(results_builder *result, collection_kind kind, strvie
  char uri[96];
  const char *resource = kind == collection_album ? "album" : "playlist";
  const int length = snprintf(uri, sizeof(uri), "https://open.spotify.com/%s/%.*s", resource, (int)identifier.size, identifier.data);
- if((size_t)length >= sizeof(uri)) return false;
  collection_view collection = {
  .source_name = text_from("spotify"),
  .kind = kind,
@@ -70,10 +70,7 @@ static bool append_embed(results_builder *result, yyjson_val *entity, strview id
  memcpy(uri, prefix, sizeof(prefix) - 1U);
  memcpy(uri + sizeof(prefix) - 1U, id.data, id.size);
  trackref track = {.seekable = true, .identifier = id, .source_name = text_from("spotify"), .title = title, .author = author, .uri = {uri, sizeof(uri)}, .length_ms = duration};
- if(artwork.size) {
-  track.artwork_url = artwork;
-  track.has_artwork_url = true;
- }
+ search_set_artwork(&track, artwork);
  return results_add_track(result, &track);
 }
 media_result embed_results(strview response, strview identifier, const char *kind, results_builder **out, media_error_view *error) {
@@ -92,14 +89,14 @@ media_result embed_results(strview response, strview identifier, const char *kin
  bool ok = true;
  if(single) ok = append_embed(result, entity, identifier, artwork, true);
  else {
-  strview title, author = {};
+  strview title;
   yyjson_val *items = yyjson_obj_get(entity, "trackList");
   const size_t count = yyjson_arr_size(items);
   if(!json_string_view(yyjson_obj_get(entity, "title"), &title) || !title.size || !yyjson_is_arr(items)) {
    results_free(result);
    return error_set(error, media_rejected, error_network, "spotify public collection metadata is missing");
   }
-  if(!json_string_view(yyjson_obj_get(entity, "subtitle"), &author) || !author.size) author = (strview){};
+  const strview author = json_field(entity, "subtitle");
   ok = set_collection(result, album ? collection_album : collection_playlist, title, identifier, artwork, author);
   for(size_t i = 0; ok && i < count && i < collection_max; ++i) {
    yyjson_val *item = yyjson_arr_get(items, i);

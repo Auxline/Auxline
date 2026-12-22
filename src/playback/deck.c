@@ -23,11 +23,11 @@ static_assert(frame_ms == 20, "playback requires 20 ms opus frames");
 static bool deck_step(Deck *deck);
 void deck_dog_publish(Deck *deck, bool force, bool resume) {
  const plr *snapshot = deck->current_snapshot;
- const bool active = snapshot != nullptr && snapshot->track && snapshot->voice && !snapshot->paused && !deck->track_completed && !deck->pipeline_eof &&
+ const bool active = snapshot && snapshot->track && snapshot->voice && !snapshot->paused && !deck->track_completed && !deck->pipeline_eof &&
                      (!deck->track_started || deck->pipeline_loaded) && !atomic_load_explicit(&deck->stop_requested, memory_order_acquire);
  if(!force && atomic_load_explicit(&deck->watchdog.active, memory_order_acquire) == active) return;
- const uint64_t track_gen = snapshot != nullptr ? snapshot->track_gen : 0;
- const uint64_t voice_gen = snapshot != nullptr ? snapshot->voice_gen : 0;
+ const uint64_t track_gen = snapshot ? snapshot->track_gen : 0;
+ const uint64_t voice_gen = snapshot ? snapshot->voice_gen : 0;
  mtx_lock(&deck->state_mutex);
  defer mtx_unlock(&deck->state_mutex);
  if(deck->watchdog.suspended && !resume) return;
@@ -91,7 +91,7 @@ static void deck_finish(Deck *deck) {
  mtx_unlock(&deck->state_mutex);
  deck_drop_pipe(deck);
  release_identity(deck);
- if(!deck_drop_link(deck, 0)) deck_link_error(deck, "unable to safely destroy the voice transport");
+ deck_drop_link(deck, 0);
  deck_drop_cancel(deck);
  mtx_lock(&deck->state_mutex);
  plr *pending = atomic_exchange_explicit(&deck->pending_snapshot, nullptr, memory_order_relaxed);
@@ -135,10 +135,7 @@ static bool wait_work_locked(void) {
   const uint64_t idle = now >= work_pressure_ms ? now - work_pressure_ms : 0;
   if(idle >= 5000) return false;
   struct timespec deadline;
-  if(timespec_get(&deadline, TIME_UTC) != TIME_UTC) {
-   cnd_wait(&deck_has_work, &deck_work_mutex);
-   continue;
-  }
+  timespec_get(&deadline, TIME_UTC);
   timespec_add_ms(&deadline, 5000UL - idle);
   cnd_timedwait(&deck_has_work, &deck_work_mutex, &deadline);
  }
@@ -155,7 +152,7 @@ static int deck_worker(void *) {
   }
   --deck_work_queued;
   ++deck_work_running;
-  deckqueue *queue = deck_playing_queue.head != nullptr && (!deck_control_queue.head || playing_burst < 8) ? &deck_playing_queue : &deck_control_queue;
+  deckqueue *queue = deck_playing_queue.head && (!deck_control_queue.head || playing_burst < 8) ? &deck_playing_queue : &deck_control_queue;
   if(queue == &deck_playing_queue) ++playing_burst;
   else playing_burst = 0;
   Deck *deck = queue->head;
@@ -281,18 +278,18 @@ void deck_request_stop(Deck *deck, bool explicit_stop) {
 }
 bool deck_voice_closed(const Deck *deck) { return atomic_load_explicit(&deck->active_voice_gen, memory_order_acquire) == 0; }
 bool deck_finished(const Deck *deck) { return atomic_load_explicit(&deck->finished, memory_order_acquire); }
-deckstatus deck_free(Deck *deck) {
+bool deck_free(Deck *deck) {
  mtx_lock(&deck_work_mutex);
  mtx_unlock(&deck_work_mutex);
- if(!deck_drop_link(deck, 0)) return deck_thread;
- if(deck->terminal_pending) return deck_unready;
+ deck_drop_link(deck, 0);
+ if(deck->terminal_pending) return false;
  mtx_lock(&deck->event_mutex);
  const deck_queue *queue = &deck->event_queue;
  const bool has_events = queue->event_count || queue->overflow.count || queue->terminal_gen || atomic_load_explicit(&deck->levels_ready, memory_order_relaxed);
  mtx_unlock(&deck->event_mutex);
- if(has_events) return deck_unready;
+ if(has_events) return false;
  deck_destroy(deck);
- return deck_ok;
+ return true;
 }
 static bool fail_track(Deck *deck) {
  deck_fail_pipe(deck);
@@ -345,7 +342,7 @@ static bool deck_step(Deck *deck) {
  media_error_view error;
  const media_result status = pipeline_next_frame(deck->pipeline, &frame, &error);
  if(status == result_cancelled) {
-  if(!deck_is_stopping(deck) && deck->current_snapshot->track->view.seekable) { deck->recover_pos_ms = resume_pos(deck); }
+  if(!deck_is_stopping(deck) && deck->current_snapshot->track->view.seekable) deck->recover_pos_ms = resume_pos(deck);
   deck_close_audio(deck);
   deck_drop_cancel(deck);
   return true;

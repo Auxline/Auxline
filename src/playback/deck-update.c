@@ -65,7 +65,7 @@ static void release_track_media(Deck *deck, bool drop_pipe) {
 }
 void deck_process(Deck *deck, plr *snapshot) {
  plr *previous = deck->current_snapshot;
- const bool had_track = previous != nullptr && previous->track;
+ const bool had_track = previous && previous->track;
  const uint64_t prev_track_gen = had_track ? previous->track_gen : 0;
  const bool track_gen_changed = prev_track_gen != snapshot->track_gen;
  const bool track_changed = (previous ? previous->track : nullptr) != snapshot->track;
@@ -76,7 +76,7 @@ void deck_process(Deck *deck, plr *snapshot) {
  const bool end_changed = had_track && !track_changed && deck_end_time(previous) != deck_end_time(snapshot);
  const bool filters_changed = !previous || !deck_filters_equal(previous, snapshot);
  const bool levels_gen_changed = !previous || previous->levels_gen != snapshot->levels_gen;
- const bool previous_paused = previous != nullptr && previous->paused;
+ const bool previous_paused = previous && previous->paused;
  const bool pause_changed = !previous || previous_paused != snapshot->paused || previous->pause_gen != snapshot->pause_gen;
  bool token_refreshed = false;
  bool pipe_moved = false;
@@ -94,18 +94,7 @@ void deck_process(Deck *deck, plr *snapshot) {
   deck->seek_pending = false;
   release_track_media(deck, true);
  }
- if(voice_changed && !deck_drop_link(deck, next_voice_gen)) {
-  deck_link_error(deck, "unable to safely replace the previous voice transport");
-  if(had_track && !deck->track_completed) deck_emit_end(deck, track_changed ? (snapshot->track ? end_replaced : end_stopped) : end_failed, previous);
-  if(reset_events) {
-   mtx_lock(&deck->event_mutex);
-   deck->event_revision = 0;
-   deck->events_resetting = false;
-   mtx_unlock(&deck->event_mutex);
-  }
-  player_free(snapshot);
-  return;
- }
+ if(voice_changed) deck_drop_link(deck, next_voice_gen);
  if(track_changed && had_track && !deck->track_completed) deck_emit_end(deck, snapshot->track ? end_replaced : end_stopped, previous);
  if(track_changed) {
   dog_start_track(deck, false);

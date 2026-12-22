@@ -36,23 +36,21 @@ typedef struct ws_command {
 } ws_command;
 void ws_server_release(struct ws_server *server) {
  ws_lock(server);
- const bool release = server->references != 0 && --server->references == 0 && server->destroyed;
+ const bool release = --server->references == 0;
  ws_unlock(server);
  if(release) ws_server_free(server);
 }
 static void signal_locked(struct ws_server *server) {
- if(!server->destroyed && server->loop && webcurl_loop_wake(server->loop) != wc_ok) {
+ if(webcurl_loop_wake(server->loop) != wc_ok) {
   server->loop_failed = true;
   server->stopping = true;
  }
 }
 static ws_result queue_locked(ws_server *server, ws_command *command) {
- if(server->stopping || !server->loop) return ws_closed;
- command->next = nullptr;
+ if(server->stopping) return ws_closed;
  if(!server->command_tail) server->command_head = command;
  else server->command_tail->next = command;
  server->command_tail = command;
- server->command_count++;
  signal_locked(server);
  return ws_ok;
 }
@@ -76,7 +74,7 @@ void ws_conn_free(ws_conn *connection) {
  if(connection->phase == ws_dead) return;
  if(connection->registered && webcurl_loop_remove(server->loop, connection->fd) != wc_ok) server_fail_loop(server);
  connection->registered = false;
- if(connection->ready && server->ready_count) server->ready_count--;
+ if(connection->ready) server->ready_count--;
  connection->ready = false;
  if(connection->established) {
   ws_ws_remove(server, connection);
@@ -102,7 +100,6 @@ void ws_conn_free(ws_conn *connection) {
  if(connection->next) connection->next->previous = connection->previous;
  connection->next = nullptr;
  connection->previous = nullptr;
- if(server->connection_count) server->connection_count--;
  connection->phase = ws_dead;
  connection->dead_next = server->dead;
  server->dead = connection;
@@ -184,8 +181,7 @@ static void ws_conn_service(ws_conn *connection, uint32_t flags) {
 }
 static void ws_accept(struct ws_server *server) {
  for(unsigned int count = 0; count < 64; count++) {
-  webcurl_result result;
-  webcurl_stream *stream = listener_accept(server->listener, &result);
+  webcurl_stream *stream = listener_accept(server->listener);
   if(!stream) return;
   ws_conn *connection = calloc(1, sizeof(*connection));
   if(!connection) {
@@ -200,12 +196,11 @@ static void ws_accept(struct ws_server *server) {
   connection->server = server;
   connection->fd = http_server_fd(connection->http);
   connection->phase = ws_http_reading;
-  connection->wait = ws_wait_flag(result);
+  connection->wait = wc_readable;
   connection->deadline_ms = webcurl_now_ms() + ws_idle_ms;
   connection->next = server->connections;
   if(server->connections) server->connections->previous = connection;
   server->connections = connection;
-  server->connection_count++;
   ws_conn_service(connection, 0);
  }
 }
@@ -216,15 +211,13 @@ static void ws_run_commands(struct ws_server *server) {
   if(command) {
    server->command_head = command->next;
    if(!server->command_head) server->command_tail = nullptr;
-   command->next = nullptr;
-   server->command_count--;
   }
   const bool stopping = server->stopping;
   ws_unlock(server);
   if(!command) return;
   switch(command->kind) {
   case cmd_task:
-   if(!stopping && command->data.task.callback) command->data.task.callback(command->data.task.user_data);
+   if(!stopping) command->data.task.callback(command->data.task.user_data);
    if(command->data.task.destroy) command->data.task.destroy(command->data.task.user_data);
    break;
   case cmd_http_reply:
@@ -298,7 +291,6 @@ static void ws_drop_commands(struct ws_server *server) {
  ws_command *commands = server->command_head;
  server->command_head = nullptr;
  server->command_tail = nullptr;
- server->command_count = 0;
  ws_unlock(server);
  while(commands) {
   ws_command *next = commands->next;
@@ -314,9 +306,6 @@ void ws_server_set_tick(ws_server *server, uint32_t interval_ms, ws_tick_fn tick
 ws_result ws_server_run(ws_server *server) {
  ws_result status = ws_ok;
  webcurl_event events[128];
- ws_lock(server);
- server->running = true;
- ws_unlock(server);
  int64_t next_sweep = webcurl_now_ms() + 250;
  int64_t shutdown_by = 0;
  for(;;) {
@@ -332,10 +321,7 @@ ws_result ws_server_run(ws_server *server) {
   ws_run_commands(server);
   const int64_t now = webcurl_now_ms();
   if(now >= server->next_tick_ms) {
-   ws_lock(server);
-   const bool active = !server->stopping;
-   ws_unlock(server);
-   if(active) server->tick(server, server->user_data);
+   server->tick(server, server->user_data);
    server->next_tick_ms = webcurl_now_ms() + server->tick_interval_ms;
   }
   if(now >= next_sweep) {
@@ -346,13 +332,10 @@ ws_result ws_server_run(ws_server *server) {
   ws_free_dead(server);
   ws_lock(server);
   const bool loop_failed = server->loop_failed;
-  const size_t queued = server->command_count;
+  const bool queued = server->command_head;
   ws_unlock(server);
-  if(loop_failed) {
-   status = ws_io_error;
-   break;
-  }
-  if(shutdown_by && ((!server->connection_count && !queued) || now >= shutdown_by)) break;
+  if(loop_failed) break;
+  if(shutdown_by && ((!server->connections && !queued) || now >= shutdown_by)) break;
   int64_t deadline = now + 5000;
   if(server->next_tick_ms < deadline) deadline = server->next_tick_ms;
   if(next_sweep < deadline) deadline = next_sweep;
@@ -370,7 +353,7 @@ ws_result ws_server_run(ws_server *server) {
   for(size_t index = 0; index < count; index++) {
    if(!events[index].token) continue;
    if(events[index].token == 1) {
-    if(server->listener != bad_socket) ws_accept(server);
+    ws_accept(server);
     continue;
    }
    ws_conn *connection = (ws_conn *)(uintptr_t)events[index].token;
@@ -382,7 +365,6 @@ ws_result ws_server_run(ws_server *server) {
  ws_destroy_conns(server);
  ws_lock(server);
  if(server->loop_failed) status = ws_io_error;
- server->running = false;
  ws_unlock(server);
  return status;
 }
@@ -395,24 +377,10 @@ void ws_server_stop(ws_server *server) {
 void ws_server_destroy(ws_server *server) {
  ws_lock(server);
  server->stopping = true;
- if(server->running) {
-  signal_locked(server);
-  ws_unlock(server);
-  return;
- }
- if(server->destroyed) {
-  ws_unlock(server);
-  return;
- }
  ws_unlock(server);
  ws_close_listener(server);
  ws_destroy_conns(server);
- ws_lock(server);
- server->destroyed = true;
- webcurl_loop *loop = server->loop;
- server->loop = nullptr;
- ws_unlock(server);
- webcurl_loop_free(loop);
+ webcurl_loop_free(server->loop);
  ws_drop_commands(server);
  ws_server_release(server);
 }
@@ -439,7 +407,7 @@ ws_result reply_send(ws_reply *response, unsigned int status, const char *conten
  *command = (ws_command){.kind = cmd_http_reply, .data.http_reply = {.response = response, .payload = payload}};
  ws_lock(server);
  if(response->state != ws_reply_open) result = response->state == ws_reply_aborted ? ws_closed : ws_responded;
- else if(server->stopping || !server->loop) result = ws_closed;
+ else if(server->stopping) result = ws_closed;
  else if((result = queue_locked(server, command)) == ws_ok) {
   response->references++;
   response->state = ws_reply_queued;
@@ -452,7 +420,7 @@ ws_result reply_send(ws_reply *response, unsigned int status, const char *conten
  return result;
 }
 static ws_conn *open_ws_locked(ws_server *server, uint64_t id) {
- if(server->stopping || !server->loop) return nullptr;
+ if(server->stopping) return nullptr;
  ws_conn *connection = ws_find_locked(server, id);
  return connection && connection->established && !connection->close_requested ? connection : nullptr;
 }

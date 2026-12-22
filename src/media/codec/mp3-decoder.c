@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp3-state.h"
 #include "grow.h"
-#include <math.h>
-#include <stdckdint.h>
 #include <string.h>
 static constexpr uint64_t mp3_index_stride = 16;
 static mediastatus seek_relative(MediaMp3Decoder *decoder, uint64_t offset) {
- uint64_t absolute;
- if(offset > decoder->stream_size || ckd_add(&absolute, decoder->io_origin, offset)) return invalid_media;
- return packet_status(io_view_seek(decoder->io_view, absolute));
+ if(offset > decoder->stream_size) return invalid_media;
+ return packet_status(io_view_seek(decoder->io_view, decoder->io_origin + offset));
 }
 mediastatus mp3_read_at(MediaMp3Decoder *decoder, uint64_t offset, uint8_t *buffer, size_t size, size_t *received) {
  *received = 0;
@@ -90,7 +87,7 @@ static mediastatus record_frame(MediaMp3Decoder *decoder, uint64_t offset, size_
   if(status != media_ok) return status;
  }
  if(frame >= decoder->walked_frames) {
-  if(frame == UINT64_MAX || ckd_add(&decoder->walk_offset, offset, (uint64_t)frame_bytes)) return invalid_media;
+  decoder->walk_offset = offset + frame_bytes;
   decoder->walked_frames = frame + 1U;
   decoder->walk_complete = false;
  }
@@ -128,24 +125,18 @@ static mediastatus decode_next_frame(MediaMp3Decoder *decoder) {
    if(status != media_ok) return status;
   }
   if(!decoder->input.size) return finish_input(decoder);
-  if(decoder->input.offset < decoder->input.size) return invalid_media;
   const uint64_t cur_frame_offset = decoder->input.offset - decoder->input.size;
   l3_frame_info info = {};
   const int samples = l3_decode(&decoder->layer3, decoder->input.bytes + decoder->input.start, (int)decoder->input.size, decoder->pcm, &info);
-  if((size_t)info.frame_bytes > decoder->input.size) return decode_failure;
   if(!info.hz) {
-   if(!info.frame_bytes && decoder->input.eof) return finish_input(decoder);
-   const size_t consumed = info.frame_bytes == 0 ? decoder->input.size : (size_t)info.frame_bytes;
-   mp3_consume(&decoder->input, consumed);
+   mp3_consume(&decoder->input, (size_t)info.frame_bytes);
    continue;
   }
-  if(info.frame_bytes <= 0) return decode_failure;
   if(info.layer != 3 || (unsigned)info.hz != decoder->sample_rate || (unsigned)info.channels != decoder->cursor.channels) return no_source;
   const mediastatus index_status = record_frame(decoder, cur_frame_offset, (size_t)info.frame_bytes);
   if(index_status != media_ok) return index_status;
   mp3_consume(&decoder->input, (size_t)info.frame_bytes);
   if(!samples) memset(decoder->pcm, 0, (size_t)decoder->frame_samples * decoder->cursor.channels * sizeof(*decoder->pcm));
-  else if((uint32_t)samples != decoder->frame_samples) return decode_failure;
   return media_ok;
  }
  return invalid_media;
@@ -159,10 +150,8 @@ static mediastatus reserve_cache(MediaMp3Decoder *decoder, size_t needed) {
 }
 static uint64_t cache_end(const MediaMp3Decoder *decoder) { return decoder->cache_start + (decoder->cache_size - decoder->cache_offset) / decoder->cursor.channels; }
 mediastatus mp3_reposition(MediaMp3Decoder *decoder, uint64_t sample) {
- uint64_t raw;
  uint64_t offset;
- if(ckd_add(&raw, decoder->raw_begin, sample)) return invalid_media;
- const uint64_t target = raw / decoder->frame_samples;
+ const uint64_t target = (decoder->raw_begin + sample) / decoder->frame_samples;
  const uint64_t start = target > 8 ? target - UINT64_C(8) : 0;
  mediastatus status = frame_offset(decoder, start, &offset);
  if(status != media_ok) return status;
@@ -181,12 +170,10 @@ mediastatus mp3_reposition(MediaMp3Decoder *decoder, uint64_t sample) {
  return media_ok;
 }
 static mediastatus append_frame(MediaMp3Decoder *decoder, uint64_t frame) {
- uint64_t raw_first;
- uint64_t raw_end;
- if(ckd_mul(&raw_first, frame, (uint64_t)decoder->frame_samples) || ckd_add(&raw_end, raw_first, (uint64_t)decoder->frame_samples)) return invalid_media;
- uint64_t wanted_raw;
- uint64_t limit_raw;
- if(ckd_add(&wanted_raw, decoder->raw_begin, cache_end(decoder)) || ckd_add(&limit_raw, decoder->raw_begin, decoder->cursor.input_samples)) return invalid_media;
+ const uint64_t raw_first = frame * decoder->frame_samples;
+ const uint64_t raw_end = raw_first + decoder->frame_samples;
+ const uint64_t wanted_raw = decoder->raw_begin + cache_end(decoder);
+ const uint64_t limit_raw = decoder->raw_begin + decoder->cursor.input_samples;
  if(raw_end <= wanted_raw || raw_first >= limit_raw) return media_ok;
  if(raw_first > wanted_raw) return decode_failure;
  const uint64_t copy_end = raw_end < limit_raw ? raw_end : limit_raw;
@@ -198,13 +185,7 @@ static mediastatus append_frame(MediaMp3Decoder *decoder, uint64_t frame) {
  const float *source = decoder->pcm + skip;
  float *destination = decoder->cache + decoder->cache_size;
  const float scale = decoder->sample_rate == pcm_rate ? 1.0f : 32768.0f;
- unsigned int invalid = 0;
- for(size_t index = 0; index < values; ++index) {
-  const float value = source[index];
-  destination[index] = value * scale;
-  invalid |= (unsigned int)!isfinite(value);
- }
- if(invalid) return decode_failure;
+ for(size_t index = 0; index < values; ++index) destination[index] = source[index] * scale;
  decoder->cache_size = needed;
  return media_ok;
 }

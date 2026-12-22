@@ -99,7 +99,7 @@ static unsigned head_rate_hz(const uint8_t *h) {
 static unsigned head_samples(const uint8_t *h) { return head_layer1(h) ? 384 : (1152 >> (int)((h[1] & 14) == 2)); }
 static int head_bytes(const uint8_t *h, int free_format_size) {
  int frame_bytes = (int)(head_samples(h) * head_kbps(h) * 125 / head_rate_hz(h));
- if(head_layer1(h)) { frame_bytes &= ~3; }
+ if(head_layer1(h)) frame_bytes &= ~3;
  return frame_bytes ? frame_bytes : free_format_size;
 }
 static int head_pad_bytes(const uint8_t *h) { return ((h[2]) & 0x2) ? (head_layer1(h) ? 4 : 1) : 0; }
@@ -140,7 +140,7 @@ static int l3_side_info(bitstream *bs, granule *gr, const uint8_t *hdr) {
   main_data_begin = (int)(get_bits(bs, 8 + gr_count) >> gr_count);
  }
  do {
-  if(head_mono(hdr)) { scfsi <<= 4; }
+  if(head_mono(hdr)) scfsi <<= 4;
   gr->part_23_length = (uint16_t)get_bits(bs, 12);
   part_23_sum += gr->part_23_length;
   gr->big_values = (uint16_t)get_bits(bs, 9);
@@ -266,11 +266,11 @@ static void l3_decode_scales(const uint8_t *hdr, uint8_t *ist_pos, bitstream *bs
   }
  } else if(gr->preflag) {
   static const uint8_t preamp[10] = {1, 1, 1, 1, 2, 2, 3, 3, 3, 2};
-  for(i = 0; i < 10; i++) { iscf[11 + i] += preamp[i]; }
+  for(i = 0; i < 10; i++) iscf[11 + i] += preamp[i];
  }
- gain_exp = gr->global_gain + (-1) * 4 - 210 - ((((hdr[3]) & 0xE0) == 0x60) ? 2 : 0);
- gain = l3_ldexp(1 << ((((255 + (-1) * 4 - 210) + 3) & ~3) / 4), (((255 + (-1) * 4 - 210) + 3) & ~3) - gain_exp);
- for(i = 0; i < (int)(gr->n_long_sfb + gr->n_short_sfb); i++) { scf[i] = l3_ldexp(gain, iscf[i] << scf_shift); }
+ gain_exp = gr->global_gain - 214 - ((((hdr[3]) & 0xE0) == 0x60) ? 2 : 0);
+ gain = l3_ldexp(2048, 44 - gain_exp);
+ for(i = 0; i < (int)(gr->n_long_sfb + gr->n_short_sfb); i++) scf[i] = l3_ldexp(gain, iscf[i] << scf_shift);
 }
 static const float pow43_table[129 + 16] = {
 0,           -1,          -2.519842f,  -4.326749f,  -6.349604f,  -8.549880f,  -10.902724f, -13.390518f, -16.000000f, -18.720754f, -21.544347f, -24.463781f, -27.473142f,
@@ -446,9 +446,9 @@ static void l3_huffman(float *dst, bitstream *bs, const granule *gr_info, const 
  for(np = 1 - big_val_cnt;; dst += 4) {
   const uint8_t *codebook_count1 = (gr_info->count1_table) ? tab33 : tab32;
   int leaf = codebook_count1[peek_bits(4)];
-  if(!(leaf & 8)) { leaf = codebook_count1[(uint32_t)(leaf >> 3) + (bs_cache << 4 >> (32 - (leaf & 3)))]; }
+  if(!(leaf & 8)) leaf = codebook_count1[(uint32_t)(leaf >> 3) + (bs_cache << 4 >> (32 - (leaf & 3)))];
   flush_bits(leaf & 7);
-  if(((bs_next_ptr - bs->buf) * 8 - 24 + bs_sh) > layer3gr_limit) { break; }
+  if(((bs_next_ptr - bs->buf) * 8 - 24 + bs_sh) > layer3gr_limit) break;
 #define deq_count1(s) \
  if(leaf & (128 >> s)) { \
   dst[s] = ((int32_t)bs_cache < 0) ? -one : one; \
@@ -481,7 +481,6 @@ static void l3_midside(float *left, int n) {
   vstore(left + i, vadd(vl, vr));
   vstore(right + i, vsub(vl, vr));
  }
- if(__builtin_constant_p(n % 4 == 0) && n % 4 == 0) return;
  for(; i < n; i++) {
   float a = left[i];
   float b = right[i];
@@ -539,7 +538,7 @@ static void l3_intensity(float *left, uint8_t *ist_pos, const granule *gr, const
  int max_band[3], n_sfb = gr->n_long_sfb + gr->n_short_sfb;
  int i, max_blocks = gr->n_short_sfb ? 3 : 1;
  l3_top_band(left + 576, gr->sfbtab, n_sfb, max_band);
- if(gr->n_long_sfb) { max_band[0] = max_band[1] = max_band[2] = mp3_max(mp3_max(max_band[0], max_band[1]), max_band[2]); }
+ if(gr->n_long_sfb) max_band[0] = max_band[1] = max_band[2] = mp3_max(mp3_max(max_band[0], max_band[1]), max_band[2]);
  for(i = 0; i < max_blocks; i++) {
   int default_pos = head_mpeg1(hdr) ? 3 : 0;
   int itop = n_sfb - max_blocks + i;
@@ -715,13 +714,13 @@ static void l3_save_reservoir(mp3_layer3 *h, mp3_scratch *s) {
   pos += remains - max_reservoir_bytes;
   remains = max_reservoir_bytes;
  }
- if(remains > 0) { memmove(h->reserv_buf, s->maindata + pos, (size_t)remains); }
+ if(remains > 0) memmove(h->reserv_buf, s->maindata + pos, (size_t)remains);
  h->reserv = remains;
 }
 static int l3_load_reservoir(mp3_layer3 *h, bitstream *bs, mp3_scratch *s, int main_data_begin) {
  int frame_bytes = (bs->limit - bs->pos) / 8;
  int bytes_have = mp3_min(h->reserv, main_data_begin);
- memcpy(s->maindata, h->reserv_buf + mp3_max(0, h->reserv - main_data_begin), (size_t)mp3_min(h->reserv, main_data_begin));
+ memcpy(s->maindata, h->reserv_buf + h->reserv - bytes_have, (size_t)bytes_have);
  memcpy(s->maindata + bytes_have, bs->buf + bs->pos / 8, (size_t)frame_bytes);
  bs_init(&s->bs, s->maindata, bytes_have + frame_bytes);
  return h->reserv >= main_data_begin;
@@ -928,12 +927,12 @@ static void mp3_synth(float *xl, float *dstl, int nch, float *lins) {
 }
 static void mp3_synth_granule(float *qmf_state, float *grbuf, int nbands, int nch, float *pcm, float *lins) {
  int i;
- for(i = 0; i < nch; i++) { mp3_dct2(grbuf + 576 * i, nbands); }
+ for(i = 0; i < nch; i++) mp3_dct2(grbuf + 576 * i, nbands);
  memcpy(lins, qmf_state, sizeof(float) * 15 * 64);
  memset(lins + 15 * 64, 0, sizeof(float) * 64 * (size_t)nbands);
- for(i = 0; i < nbands; i += 2) { mp3_synth(grbuf + i, pcm + 32 * nch * i, nch, lins + i * 64); }
+ for(i = 0; i < nbands; i += 2) mp3_synth(grbuf + i, pcm + 32 * nch * i, nch, lins + i * 64);
  if(nch == 1) {
-  for(i = 0; i < 15 * 64; i += 2) { qmf_state[i] = lins[nbands * 64 + i]; }
+  for(i = 0; i < 15 * 64; i += 2) qmf_state[i] = lins[nbands * 64 + i];
  } else {
   memcpy(qmf_state, lins + nbands * 64, sizeof(float) * 15 * 64);
  }
@@ -994,7 +993,7 @@ const uint8_t *l3_find_header(const uint8_t *input, int size, l3_header *header)
  const int offset = mp3_find_frame(input, size, &free_format_bytes, &frame_bytes);
  return frame_bytes > 0 && l3_parse_header(input + offset, header) ? input + offset : nullptr;
 }
-bool headers_match(const uint8_t first[4], const uint8_t second[4]) { return first != nullptr && second && head_same(first, second) != 0; }
+bool headers_match(const uint8_t first[4], const uint8_t second[4]) { return head_same(first, second); }
 void l3_init(mp3_layer3 *dec) { dec->header[0] = 0; }
 int l3_decode(mp3_layer3 *dec, const uint8_t *mp3, int mp3_bytes, float *pcm, l3_frame_info *info) {
  int i = 0, igr, frame_size = 0, success = 1;
@@ -1014,7 +1013,7 @@ int l3_decode(mp3_layer3 *dec, const uint8_t *mp3, int mp3_bytes, float *pcm, l3
  if(!frame_size) {
   memset(dec, 0, sizeof(mp3_layer3));
   i = mp3_find_frame(mp3, mp3_bytes, &dec->free_format_bytes, &frame_size);
-  if(!frame_size || i + frame_size > mp3_bytes) {
+  if(!frame_size) {
    info->frame_bytes = i;
    return 0;
   }
@@ -1026,26 +1025,22 @@ int l3_decode(mp3_layer3 *dec, const uint8_t *mp3, int mp3_bytes, float *pcm, l3
  info->channels = head_mono(hdr) ? 1 : 2;
  info->hz = (int)head_rate_hz(hdr);
  info->layer = 4 - head_layer(hdr);
- if(!pcm) return (int)head_samples(hdr);
  bs_init(bs_frame, hdr + hdrsize, frame_size - hdrsize);
- if(!((hdr[1]) & 1)) { get_bits(bs_frame, 16); }
- if(info->layer == 3) {
-  int main_data_begin = l3_side_info(bs_frame, scratch.gr_info, hdr);
-  if(main_data_begin < 0 || bs_frame->pos > bs_frame->limit) {
-   l3_init(dec);
-   return 0;
-  }
-  success = l3_load_reservoir(dec, bs_frame, &scratch, main_data_begin);
-  if(success) {
-   for(igr = 0; igr < (head_mpeg1(hdr) ? 2 : 1); igr++, pcm += 576 * info->channels) {
-    memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
-    l3_decode_granule(dec, &scratch, scratch.gr_info + igr * info->channels, info->channels);
-    mp3_synth_granule(dec->qmf_state, scratch.grbuf[0], 18, info->channels, pcm, scratch.syn[0]);
-   }
-  }
-  l3_save_reservoir(dec, &scratch);
- } else {
+ if(!((hdr[1]) & 1)) get_bits(bs_frame, 16);
+ if(info->layer != 3) return 0;
+ int main_data_begin = l3_side_info(bs_frame, scratch.gr_info, hdr);
+ if(main_data_begin < 0 || bs_frame->pos > bs_frame->limit) {
+  l3_init(dec);
   return 0;
  }
+ success = l3_load_reservoir(dec, bs_frame, &scratch, main_data_begin);
+ if(success) {
+  for(igr = 0; igr < (head_mpeg1(hdr) ? 2 : 1); igr++, pcm += 576 * info->channels) {
+   memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
+   l3_decode_granule(dec, &scratch, scratch.gr_info + igr * info->channels, info->channels);
+   mp3_synth_granule(dec->qmf_state, scratch.grbuf[0], 18, info->channels, pcm, scratch.syn[0]);
+  }
+ }
+ l3_save_reservoir(dec, &scratch);
  return success * (int)head_samples(dec->header);
 }

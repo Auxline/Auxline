@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "transport-state.h"
-#include "../gateway/payload.h"
-bool queue_payload(VoiceTransport *transport, payload_status status, const uint8_t *payload, size_t payload_length, gateway_control control);
+bool queue_payload(VoiceTransport *transport, const char *payload, int length, gateway_control control);
 bool gateway_ctx_create(VoiceTransport *transport);
 void gateway_ctx_free(VoiceTransport *transport);
 void gateway_open(VoiceTransport *transport);

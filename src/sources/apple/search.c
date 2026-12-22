@@ -3,6 +3,7 @@
 #include "clock.h"
 #include <stddefer.h>
 #include "../search-internal.h"
+#include "link.h"
 #include "internal/error.h"
 #include "../json.h"
 #include <stdckdint.h>
@@ -99,12 +100,10 @@ bool apple_track(results_builder *builder, yyjson_val *item) {
  strview id, title, author, uri;
  int64_t length = 0;
  char isrc[13], artwork_url[search_url_len];
- if(!json_string_view(yyjson_obj_get(item, "id"), &id) || !id.size || !search_label(yyjson_obj_get(attributes, "name"), &title) ||
+ if(!json_string_view(yyjson_obj_get(item, "id"), &id) || !valid_id(id) || !search_label(yyjson_obj_get(attributes, "name"), &title) ||
     !search_label(yyjson_obj_get(attributes, "artistName"), &author) || !json_integer(yyjson_obj_get(attributes, "durationInMillis"), 1, INT64_MAX, &length) ||
     !json_string_view(yyjson_obj_get(attributes, "url"), &uri))
   return true;
- for(size_t index = 0; index < id.size; ++index)
-  if(id.data[index] < '0' || id.data[index] > '9') return true;
  trackref track = track_base("applemusic", id, title, author, length);
  track.uri = uri;
  search_set_artwork(&track, apple_artwork(attributes, artwork_url));

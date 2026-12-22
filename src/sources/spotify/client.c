@@ -40,7 +40,6 @@ media_result spotify_client_load(strview identifier, cancel_check is_cancelled, 
  if(!parse_resource(identifier, &resource)) return error_set(error, media_unsupported, error_no_source, "unsupported spotify resource");
  char url[96];
  const int length = snprintf(url, sizeof(url), "https://open.spotify.com/embed/%s/%.*s", resource.kind, (int)resource.identifier.size, resource.identifier.data);
- if((size_t)length >= sizeof(url)) return result_bad_arg;
  static const sources_html_part metadata = {"<script id=\"__NEXT_DATA__\" type=\"application/json\">", "</script>"};
  const fetch_request request = {.url = {url, (size_t)length}, .is_cancelled = is_cancelled, .cancel_context = cancel_context, .html_parts = &metadata, .html_part_count = 1};
  HttpReply *body = nullptr;

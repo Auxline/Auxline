@@ -64,8 +64,8 @@ static void reset_group(dave_ctx *c) {
  clear_pending(c);
  snapshot_free(c->current);
  c->current = nullptr;
- if(c->audio) sender_free(c->audio);
- if(c->next_audio) sender_free(c->next_audio);
+ sender_free(c->audio);
+ sender_free(c->next_audio);
  c->audio = nullptr;
  c->next_audio = nullptr;
  join_keys_cleanup(&c->keys);
@@ -90,7 +90,6 @@ void dave_ctx_free(dave_ctx *c) {
  free(c->known);
  free(c);
 }
-uint16_t dave_max_version(const dave_ctx *c) { return c ? 1 : 0; }
 bool dave_send_ready(const dave_ctx *c) { return !c->failure && (!c->version || c->audio); }
 bool dave_awaiting_group(const dave_ctx *c) { return !c->failure && c->version && !c->audio; }
 void dave_audio_ssrc(dave_ctx *c, uint32_t ssrc) { c->ssrc = ssrc; }
@@ -110,7 +109,7 @@ void dave_execute(dave_ctx *c, int id) {
  if(!c->has_transition || c->transition != id) return;
  c->has_transition = false;
  if(c->keep_audio) return;
- if(c->audio) sender_free(c->audio);
+ sender_free(c->audio);
  c->audio = c->next_audio;
  c->next_audio = nullptr;
  c->version = c->pending_version;
@@ -258,7 +257,7 @@ void dave_on_binary(dave_ctx *c, uint8_t opcode, const uint8_t *data, size_t len
   return;
  }
  if(opcode == proposals) {
-  if(!propose(c, wire)) { c->failure = true; }
+  if(!propose(c, wire)) c->failure = true;
   return;
  }
  if(opcode != 30 && opcode != 29) return;

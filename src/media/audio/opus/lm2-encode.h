@@ -256,7 +256,6 @@ static int encode_lm2(struct no_state *s, float x[2][480], uint8_t *out, int siz
  return size;
 }
 int no_stereo_10x2(struct no_state *s, const float *in, uint8_t *p, int target) {
- if(target < opus_min_bps / opus_byte_rate || target > opus_enc_max) return -1;
  float x[2][2][480], norm[2][2][m];
  double above8 = 0, above12 = 0, power[2];
  bool dual[2];

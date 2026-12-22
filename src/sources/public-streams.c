@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "public-streams.h"
+#include "search-internal.h"
 #include <stddefer.h>
 #include "../media/fetch/isrc.h"
 media_result public_json(strview url, strview payload, cancel_check cancelled, void *context, fetch_session *session, yyjson_doc **doc, media_error_view *error) {
@@ -26,10 +27,7 @@ media_result public_json(strview url, strview payload, cancel_check cancelled, v
 media_result public_add_valid(results_builder *builder, strview source, strview id, strview uri, strview title, strview author, int64_t duration, strview artwork, strview isrc) {
  char normalized[13];
  trackref track = {.seekable = true, .identifier = id, .source_name = source, .uri = uri, .title = title, .author = author, .length_ms = duration};
- if(text_starts(artwork, "https://")) {
-  track.artwork_url = artwork;
-  track.has_artwork_url = true;
- }
+ if(text_starts(artwork, "https://")) search_set_artwork(&track, artwork);
  if(catalog_isrc_normalize(isrc, normalized)) {
   track.isrc = (strview){normalized, 12};
   track.has_isrc = true;
@@ -41,8 +39,7 @@ media_result public_add_track(results_builder *builder, strview source, strview 
  return public_add_valid(builder, source, id, uri, title, author, duration, artwork, isrc);
 }
 bool public_set_list(results_builder *builder, strview source, strview id, strview uri, strview title, strview author, strview artwork, collection_kind kind, uint64_t total) {
- collection_view collection = {.kind = kind, .has_total = true, .identifier = id, .uri = uri, .source_name = source, .total_tracks = total};
- if(author.size) collection.author = author;
+ collection_view collection = {.kind = kind, .has_total = true, .identifier = id, .uri = uri, .source_name = source, .author = author, .total_tracks = total};
  if(text_starts(artwork, "https://")) collection.artwork_url = artwork;
  return results_set_collection(builder, title, &collection);
 }

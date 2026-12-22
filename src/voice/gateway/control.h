@@ -27,7 +27,7 @@ void handshake_reset(handshake_end *deadline);
 bool handshake_late(const handshake_end *deadline, int64_t now_ns);
 bool heartbeat_ok(const heartbeat_watch *watchdog);
 int64_t heartbeat_nonce(const heartbeat_watch *watchdog, int64_t now_ms);
-bool heartbeat_sent(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns);
+void heartbeat_sent(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns);
 bool heartbeat_ack(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns, int64_t *rtt_ms);
 void heartbeat_reset(heartbeat_watch *watchdog);
 typedef struct {

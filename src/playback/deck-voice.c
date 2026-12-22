@@ -4,16 +4,12 @@
 #include "deck-events.h"
 #include "deck-frames.h"
 #include "deck-timeline.h"
-bool deck_drop_link(Deck *deck, uint64_t voice_gen) {
+void deck_drop_link(Deck *deck, uint64_t voice_gen) {
  mtx_lock(&deck->transport_mutex);
  if(deck->transport) {
   deck_stutter_flush(deck);
   reset_link_queue(deck);
-  const voice_result result = voice_link_free(deck->transport);
-  if(result != voice_ok) {
-   mtx_unlock(&deck->transport_mutex);
-   return false;
-  }
+  voice_link_free(deck->transport);
   deck->transport = nullptr;
  }
  mtx_unlock(&deck->transport_mutex);
@@ -31,22 +27,12 @@ bool deck_drop_link(Deck *deck, uint64_t voice_gen) {
  deck_drop_levels(deck);
  levels_reset(deck);
  atomic_store_explicit(&deck->active_voice_gen, voice_gen, memory_order_release);
- return true;
-}
-void deck_link_error(Deck *deck, const char *detail) {
- if(!deck->teardown_reported) {
-  deck_emit_error(deck, nullptr, detail);
-  deck->teardown_reported = true;
- }
- atomic_store_explicit(&deck->stop_requested, true, memory_order_release);
- deck_notify(deck);
 }
 void deck_new_link(Deck *deck, const plr *snapshot) {
  const voice_config config = {.wake_signal = deck->wake_signal, .stop_speaking = true};
- voice_error error = {error_bad_creds, nullptr};
- VoiceTransport *transport = voice_link_create(&config, &error);
+ VoiceTransport *transport = voice_link_create(&config);
  if(!transport) {
-  emit_link_error(deck, &error, "unable to create the voice transport");
+  emit_link_error(deck, voice_thread_error, "unable to create the voice transport");
   return;
  }
  mtx_lock(&deck->transport_mutex);
@@ -61,10 +47,10 @@ void deck_new_link(Deck *deck, const plr *snapshot) {
  .discord_session = voice->session_id,
  .channel_id = voice->channel_id,
  };
- const voice_result result = voice_link_connect(transport, &credentials, &error);
+ const voice_result result = voice_link_connect(transport, &credentials);
  if(result != voice_ok) {
-  emit_link_error(deck, &error, "unable to connect the voice transport");
-  if(!deck_drop_link(deck, snapshot->voice_gen)) deck_link_error(deck, "unable to safely destroy the failed voice transport");
+  emit_link_error(deck, result, "unable to connect the voice transport");
+  deck_drop_link(deck, snapshot->voice_gen);
   return;
  }
  voice_set_paused(transport, snapshot->paused);

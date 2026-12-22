@@ -36,7 +36,7 @@ static bool url_has_scheme(strview value, size_t *colon_position) {
  }
  return false;
 }
-bool url_http_authority(const char *value, size_t length, bool *https, uint16_t *port) {
+static bool url_http_authority(const char *value, size_t length, bool *https, uint16_t *port) {
  size_t colon;
  if(!url_has_scheme((strview){value, length}, &colon) || length - colon < 3 || value[colon + 1U] != '/' || value[colon + 2U] != '/') return false;
  size_t end = colon + 3U;
@@ -77,13 +77,6 @@ source_url_status srcurl_check_ref(const char *value, size_t length) {
 static size_t url_prefix(strview url) {
  if(text_starts_ci(url, "https://")) return 8;
  return text_starts_ci(url, "http://") ? 7 : 0;
-}
-bool url_has_authority(const char *value, size_t length) {
- const size_t prefix_length = url_prefix((strview){value, length});
- if(!prefix_length) return false;
- size_t authority_end = prefix_length;
- while(authority_end < length && value[authority_end] != '/' && value[authority_end] != '?' && value[authority_end] != '#') ++authority_end;
- return authority_end > prefix_length && memchr(value + prefix_length, '@', authority_end - prefix_length) == nullptr;
 }
 bool srcurl_matches_domain(const char *host, size_t host_length, const char *domain, size_t domain_length) {
  if(host_length < domain_length || (host_length > domain_length && host[host_length - domain_length - 1] != '.')) return false;

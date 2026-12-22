@@ -3,7 +3,6 @@
 #include <stddefer.h>
 #include "reactor.h"
 #include "transport-state.h"
-#include <errno.h>
 #include <stdlib.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
@@ -14,9 +13,6 @@ static VoiceTransport *reactor_pending;
 static int reactor_epoll = -1;
 static int reactor_wake = -1;
 static bool reactor_ready;
-static bool reactor_failed;
-static thread_local bool on_voice_reactor;
-bool on_reactor_thread(void) { return on_voice_reactor; }
 static bool reactor_open(VoiceTransport *transport) {
  if(!voice_poll_open(transport)) return false;
  struct epoll_event event = {.events = EPOLLIN, .data.ptr = transport};
@@ -36,7 +32,6 @@ typedef struct {
  int64_t due_ns;
 } reactorslot;
 static int reactor_main(void *) {
- on_voice_reactor = true;
  reactorslot *active = nullptr;
  size_t count = 0, capacity = 0;
  for(;;) {
@@ -94,24 +89,6 @@ static int reactor_main(void *) {
   const int timeout = earliest == INT64_MAX ? -1 : remain <= 0 ? 0 : (int)((remain + INT64_C(999'999)) / INT64_C(1'000'000));
   struct epoll_event events[128];
   const int n = epoll_wait(reactor_epoll, events, (int)_Countof(events), timeout);
-  if(n < 0) {
-   if(errno == EINTR) continue;
-   mtx_lock(&reactor_mutex);
-   reactor_failed = true;
-   pending = reactor_pending;
-   reactor_pending = nullptr;
-   close(reactor_wake);
-   mtx_unlock(&reactor_mutex);
-   while(count) reactor_abort(active[--count].transport);
-   while(pending) {
-    VoiceTransport *transport = pending;
-    pending = transport->reactor_next;
-    reactor_abort(transport);
-   }
-   free(active);
-   close(reactor_epoll);
-   return 1;
-  }
   for(int i = 0; i < n; ++i) {
    VoiceTransport *transport = events[i].data.ptr;
    if(transport) {
@@ -146,11 +123,8 @@ bool reactor_submit(VoiceTransport *transport) {
  if(!reactor_ready) return false;
  mtx_lock(&reactor_mutex);
  defer mtx_unlock(&reactor_mutex);
- if(reactor_failed) return false;
  const uint64_t one = 1;
- ssize_t status;
- do { status = write(reactor_wake, &one, sizeof(one)); } while(status < 0 && errno == EINTR);
- if(status != (ssize_t)sizeof(one) && !(status < 0 && errno == EAGAIN)) return false;
+ write(reactor_wake, &one, sizeof(one));
  transport->reactor_poll_fd = -1;
  transport->reactor_next = reactor_pending;
  reactor_pending = transport;

@@ -130,8 +130,8 @@ mediastatus mp3_open(const demux_source *source, void *opaque, mediainfo *info) 
    if(status != media_ok) return status;
    frames = decoder->walked_frames;
   }
-  uint64_t raw;
-  if(!frames || ckd_mul(&raw, frames, decoder->frame_samples)) return no_source;
+  if(!frames) return no_source;
+  const uint64_t raw = frames * decoder->frame_samples;
   if(trim >= raw) return invalid_media;
   samples = raw - trim;
   if(has_id3_gapless && id3_gapless.padding >= mp3_decoder_delay && id3_gapless.priming <= raw && id3_gapless.content <= raw - id3_gapless.priming &&

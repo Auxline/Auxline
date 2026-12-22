@@ -94,9 +94,7 @@ static void ws_ws_upgrade(ws_conn *connection, const webcurl_http_head *head, co
  }
  *connection->upgrade_text = *text;
  if(http_upgrade(connection->http, ws_literal(subprotocol)) != wc_ok) {
-  free(connection->upgrade_text);
-  connection->upgrade_text = nullptr;
-  send_local(connection, 400, "text/plain; charset=utf-8", "invalid WebSocket handshake");
+  send_local(connection, 400, "text/plain; charset=utf-8", "invalid websocket handshake");
   return;
  }
  connection->phase = http_upgrading;
@@ -117,10 +115,6 @@ static void ws_dispatch(ws_conn *connection) {
  connection->phase = ws_http_waiting;
  connection->wait = 0;
  connection->paused = false;
- if(!head) {
-  ws_conn_free(connection);
-  return;
- }
  if(!req_text_init(head, &text)) {
   send_local(connection, 400, "text/plain; charset=utf-8", "invalid request");
   return;
@@ -179,17 +173,12 @@ void ws_process_reply(struct ws_reply *response, ws_payload *payload) {
  struct ws_server *server = response->server;
  ws_lock(server);
  ws_conn *connection = response->connection;
- const bool reject = response->state != ws_reply_queued || server->stopping || !connection;
+ const bool reject = response->state != ws_reply_queued || server->stopping;
  if(!reject) response->state = ws_reply_writing;
  ws_unlock(server);
  if(reject) {
   free(payload);
   ws_reply_abort(response);
-  return;
- }
- if(connection->phase != ws_http_waiting) {
-  free(payload);
-  ws_conn_free(connection);
   return;
  }
  if(!ws_respond(connection, payload)) {

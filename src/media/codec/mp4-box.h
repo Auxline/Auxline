@@ -29,7 +29,4 @@ static inline bool mp4_next_box(mp4_bytes bytes, size_t *offset, mp4_box_header 
  return true;
 }
 int mp4_child_view(mp4_bytes parent, uint32_t type, mp4_bytes *child);
-enum { mp4_edits_unsupported = 1, mp4_edits_invalid = 2 };
-int mp4_edits_decode(const uint8_t *bytes, size_t length, uint32_t movie_rate, uint32_t audio_rate, uint64_t current_length, uint64_t timeline_limit, uint64_t *sample_start,
-                     uint64_t *sample_length);
 int mp4_aac_decode(const uint8_t *stsd, size_t stsd_size, const uint8_t *minf, size_t minf_size, mp4_aac_desc *result);

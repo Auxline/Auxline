@@ -7,7 +7,6 @@ typedef enum udp_send_result : uint8_t { udp_send_sent, send_temp_error, send_fa
 typedef enum udp_recv_result : uint8_t { udp_recv_data, recv_would_block, recv_fatal_error } udp_recv_result;
 typedef struct { unsigned failures_in_row; } udp_budget;
 int udp_connect_ipv4(const char *host, size_t host_length, int port);
-void voice_udp_close(int socket_handle);
 udp_send_result udp_send_datagram(int socket_handle, const uint8_t *packet, size_t packet_length);
 udp_recv_result udp_recv_datagram(int socket_handle, uint8_t *buffer, size_t capacity, size_t *recv_length);
 bool send_budget_retry(udp_budget *budget, udp_send_result result);

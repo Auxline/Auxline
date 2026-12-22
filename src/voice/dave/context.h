@@ -3,12 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef struct dave_ctx dave_ctx;
+static constexpr uint16_t dave_max_version = 1;
 typedef void (*dave_binary_sender)(void *user_data, uint8_t opcode, const uint8_t *data, size_t length);
 typedef void (*dave_json_sender)(void *user_data, int opcode, int transition_id);
 [[nodiscard]] dave_ctx *dave_ctx_create(const char *user_id, size_t user_id_length, uint64_t channel_id, void *user_data, dave_binary_sender send_binary,
                                         dave_json_sender send_json);
 void dave_ctx_free(dave_ctx *context);
-uint16_t dave_max_version(const dave_ctx *context);
 bool dave_send_ready(const dave_ctx *context);
 bool dave_awaiting_group(const dave_ctx *context);
 void dave_audio_ssrc(dave_ctx *context, uint32_t ssrc);

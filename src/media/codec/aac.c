@@ -133,8 +133,6 @@ static mediastatus aac_decode_frame(aac_demuxer_state *state) {
  int16_t pcm[aac_frame_samples * aac_ch_max];
  status = aac_lc_decode(state->decoder, input, input_size, pcm);
  if(status != media_ok) return status;
- const aac_lc_config *format = aac_lc_format(state->decoder);
- if(format->sample_rate != state->index.sample_rate || format->channels != state->index.channels) return no_source;
  const uint64_t start = state->next_frame++ * aac_frame_samples;
  const uint64_t first = start > state->index.start ? start : state->index.start;
  const uint64_t index_end = state->index.start + state->index.length;
@@ -223,7 +221,6 @@ static mediastatus aac_index(aac_demuxer_state *state) {
  uint8_t header[8];
  status = aac_read_exact(state, header, sizeof(header));
  if(status != media_ok) return status;
- if(aac_mp4_box(header)) return mp4_idx_read(state->io, state->logical_size, &state->index);
  return adts_sync(header) ? aac_build_adts(state) : no_source;
 }
 static mediastatus aac_open(const demux_source *source, void *opaque, mediainfo *info) {
@@ -233,13 +230,6 @@ static mediastatus aac_open(const demux_source *source, void *opaque, mediainfo 
  state->io_status = media_ok;
  mediastatus status = aac_index(state);
  if(status != media_ok) return status;
- if((state->segment_count == 0 && (!state->index.samples || state->index.sample_capacity < state->index.sample_count)) || !state->index.sample_count || !state->index.sample_rate ||
-    !state->index.channels || !state->index.config_size || state->index.config_size > sizeof(state->index.config) || !state->index.length ||
-    state->index.start > UINT64_MAX - state->index.length || state->index.start + state->index.length > INT64_MAX ||
-    state->index.length > (UINT64_MAX - (state->index.sample_rate - 1u)) / pcm_rate) {
-  return invalid_media;
- }
- if(state->index.channels > aac_ch_max) return no_source;
  status = pcm_start(&state->pcm, state->index.channels, state->index.sample_rate, state->index.length);
  if(status != media_ok) return status;
  pcm_info_set(info, state->pcm.channels, (int64_t)(state->index.length * 1000u / state->index.sample_rate));

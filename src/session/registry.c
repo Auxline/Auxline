@@ -81,10 +81,8 @@ void registry_free(Registry *registry) {
 void registry_prune(Registry *registry, uint64_t now_ms) {
  while(registry->expiry_count && registry->expiries[0]->deadline <= now_ms) {
   sess *session = registry->expiries[0];
-  sess **slot = find_session_slot(registry, session->id);
-  if(*slot != session) return;
   log_line(log_info, "session", "expired · %.4s · %zu player%s removed", session->id.data, session->player_count, session->player_count == 1 ? "" : "s");
-  erase_session(registry, slot);
+  erase_session(registry, find_session_slot(registry, session->id));
  }
 }
 registry_rc registry_new_session(Registry *registry, strview id, strview user_id, uint64_t now_ms) {
@@ -243,7 +241,7 @@ registry_rc registry_set_player(Registry *registry, strview session_id, strview 
   player_free(snapshot);
   return registry_nomem;
  }
- bool was_playing = previous != nullptr && is_playing(previous);
+ bool was_playing = previous && is_playing(previous);
  if(create) {
   memmove(&session->players[slot + 1U], &session->players[slot], (session->player_count - slot) * sizeof(*session->players));
   ++session->player_count;
@@ -258,7 +256,7 @@ registry_rc registry_set_player(Registry *registry, strview session_id, strview 
  *out = snapshot;
  return registry_ok;
 }
-static plr *matching_track(plr *player, uint64_t generation) { return player != nullptr && player->track && player->track_gen == generation ? player : nullptr; }
+static plr *matching_track(plr *player, uint64_t generation) { return player && player->track && player->track_gen == generation ? player : nullptr; }
 static const plr *apply_voice_status(Registry *registry, plr *player, uint64_t generation, const voicestatus *status) {
  if(!player || !player->voice || player->voice_gen != generation) return nullptr;
  bool was_playing = is_playing(player);
@@ -311,7 +309,7 @@ const plr *registry_apply(Registry *registry, strview session_id, strview guild_
 }
 bool registry_newer_seek(Registry *registry, strview session_id, strview guild_id, uint64_t src_rev, uint64_t seek_generation, uint64_t now_ms) {
  const plr *player = lookup_player(registry, session_id, guild_id, now_ms);
- return player != nullptr && player->track && player->src_rev == src_rev && player->seek_generation != seek_generation;
+ return player && player->track && player->src_rev == src_rev && player->seek_generation != seek_generation;
 }
 bool clear_finished(Registry *registry, strview session_id, strview guild_id, uint64_t generation, uint64_t now_ms) {
  plr *player = matching_track(lookup_player(registry, session_id, guild_id, now_ms), generation);

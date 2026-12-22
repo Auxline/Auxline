@@ -58,7 +58,6 @@ void voice_set_paused(VoiceTransport *transport, bool paused) {
 }
 static size_t buffered_frames(const VoiceTransport *transport) { return transport->frames.count + transport->sending_frame; }
 queuestate voice_link_queue(VoiceTransport *transport) {
- if(!transport) return (queuestate){};
  mtx_lock(&transport->queue_mutex);
  defer mtx_unlock(&transport->queue_mutex);
  return (queuestate){.buffered = buffered_frames(transport), .ready = atomic_load_explicit(&transport->ready, memory_order_acquire)};

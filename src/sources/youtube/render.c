@@ -136,7 +136,6 @@ bool yt_lockup_renderer(yyjson_val *node, trackref *track, char author[1024], ch
   for(size_t j = 0; j < yyjson_arr_size(parts); ++j) {
    a = channel_label(yyjson_obj_get(yyjson_arr_get(parts, j), "text"));
    if(a.size) break;
-   a = (strview){};
   }
  }
  if(!a.size) {

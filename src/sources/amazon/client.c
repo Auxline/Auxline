@@ -34,7 +34,7 @@ bool amazon_valid_id(strview id, bool community) {
  if(community ? !id.size : id.size != 10) return false;
  for(size_t i = 0; i < id.size; ++i) {
   const unsigned char c = (unsigned char)id.data[i];
-  if(!((c >= 'A' && c <= 'Z') || (ascii_digit(c)) || (community && c >= 'a' && c <= 'z'))) return false;
+  if(!((c >= 'A' && c <= 'Z') || ascii_digit(c) || (community && c >= 'a' && c <= 'z'))) return false;
  }
  return true;
 }
@@ -98,7 +98,7 @@ media_result amazon_append(results_builder *builder, const amazon_resource *r, s
  char url[256];
  strview uri;
  if(!amazon_make_url(url, sizeof(url), r, &uri)) return result_bad_arg;
- return public_add_valid(builder, (strview){"amazonmusic", 11}, r->id, uri, title, author, length, image, isrc);
+ return public_add_valid(builder, text_from("amazonmusic"), r->id, uri, title, author, length, image, isrc);
 }
 media_result amazon_load(strview identifier, cancel_check cancelled, void *context, results_builder **out, media_error_view *error) {
  *out = nullptr;
@@ -110,7 +110,7 @@ media_result amazon_load(strview identifier, cancel_check cancelled, void *conte
  for(unsigned attempt = 0; attempt < 3; ++attempt) {
   if(!amazon_make_url(url, sizeof(url), &r, &target)) break;
   fetch_request request = {.url = target,
-                           .user_agent = {"Googlebot", 9},
+                           .user_agent = text_from("Googlebot"),
                            .is_cancelled = cancelled,
                            .cancel_context = context,
                            .redirect_location = location,

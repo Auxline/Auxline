@@ -17,8 +17,6 @@ static inline void mp3_consume(mp3_input *input, size_t size) {
 static inline iorc mp3_fill(mp3_input *input, const media_input *io, const uint64_t *end, size_t wanted) {
  if(input->eof) return io_ok;
  const size_t limit = sizeof(input->bytes);
- if(wanted > limit) wanted = limit;
- if(input->start > limit || input->size > limit - input->start) return end ? io_invalid_state : io_failure;
  const size_t need = wanted > input->size ? wanted - input->size : 0;
  if(input->start && need > limit - input->start - input->size) {
   if(input->size) memmove(input->bytes, input->bytes + input->start, input->size);

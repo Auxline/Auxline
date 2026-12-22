@@ -10,7 +10,6 @@ struct MediaResampler {
  size_t references;
  float weights[];
 };
-static_assert(1024 <= (SIZE_MAX - sizeof(MediaResampler)) / resampler_taps / sizeof(float));
 static MediaResampler identity = {.rate = pcm_rate};
 static atomic_flag phase_mutex = ATOMIC_FLAG_INIT;
 static MediaResampler *phase_live[16];
@@ -58,7 +57,6 @@ static unsigned common_divisor(unsigned left) {
  return left;
 }
 static_assert(414'720'000'000 + framesamples + resampler_radius < UINT64_MAX / 192'000);
-static bool supported_rate(unsigned rate) { return rate >= 7350 && rate <= 192'000; }
 mediastatus get_window(const MediaResampler *resampler, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window) {
  if(output_start > 414'720'000'000) return invalid_media;
  const unsigned rate = resampler->rate;
@@ -111,7 +109,7 @@ static MediaResampler *new_phase_table(unsigned rate) {
 }
 mediastatus resampler_create(unsigned rate, MediaResampler **output) {
  *output = nullptr;
- if(!supported_rate(rate)) return no_source;
+ if(rate < 7350 || rate > 192'000) return no_source;
  if(rate == pcm_rate) {
   *output = &identity;
   return media_ok;

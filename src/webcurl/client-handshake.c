@@ -26,7 +26,7 @@ static webcurl_result fail(ws_client_upgrade *u, webcurl_result r) {
  return r;
 }
 webcurl_result upgrade_step(ws_client_upgrade *u) {
- if(!u->peer.stream || u->phase == failed) return wc_invalid;
+ if(u->phase == failed) return wc_invalid;
  if(u->phase == ready) return wc_done;
  if(u->phase == conn) {
   webcurl_result r = stream_progress(u->peer.stream);

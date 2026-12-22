@@ -79,7 +79,7 @@ media_result yt_music_queue(sources_host *host, const artist_info *artist, bool 
  defer yt_free_continues(seen);
  yyjson_val *panel;
  status = !yt_find_renderer(yyjson_doc_get_root(doc), "playlistPanelRenderer", 65, &panel) || !panel
-          ? error_set(error, media_unsupported, error_no_matches, "YouTube Music queue is unavailable")
+          ? error_set(error, media_unsupported, error_no_matches, "youtube music queue is unavailable")
           : music_queue_entries(host, panel, artist, seed, limit, &progress, error);
  if(status != result_ok) return status;
  strview token = progress.continuation;
@@ -91,7 +91,7 @@ media_result yt_music_queue(sources_host *host, const artist_info *artist, bool 
   progress.continuation = (strview){};
   panel = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(doc), "continuationContents"), "playlistPanelContinuation");
   status = yyjson_is_obj(panel) ? music_queue_entries(host, panel, artist, seed, limit, &progress, error)
-                                : error_set(error, media_rejected, bad_media_err, "Invalid YouTube Music queue continuation response");
+                                : error_set(error, media_rejected, bad_media_err, "invalid youtube music queue continuation response");
   if(status != result_ok) return status;
   token = progress.continuation;
  }

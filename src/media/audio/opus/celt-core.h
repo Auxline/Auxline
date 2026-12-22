@@ -64,10 +64,6 @@ static void renorm(struct coder *s) {
  }
 }
 static void symbol(struct coder *s, uint32_t a, uint32_t b, uint32_t total) {
- if(!total || a >= b || b > total || s->r < total) {
-  s->bad = 1;
-  return;
- }
  uint32_t step = s->r / total;
  if(a) {
   s->lo += s->r - step * (total - a);
@@ -203,7 +199,7 @@ static int packet_size(const uint8_t **q, const uint8_t *end) {
  return (int)(byte + 4u * (*(*q)++));
 }
 int no_packet_parse(const uint8_t *packet, int length, struct no_packet *out, int *consumed) {
- if(!packet || length < 1) return -1;
+ if(length < 1) return -1;
  unsigned toc = packet[0], config = toc >> 3, code = toc & 3;
  int samples = config >= 16 ? 120 << (config & 3) : config >= 12 ? 480 << (config & 1) : (config & 3) == 3 ? 2880 : 480 << (config & 3);
  if(!out && !consumed && !code) return length <= 1 + 1275 ? samples : -2;

@@ -2,25 +2,11 @@
 #include "crypto.h"
 #include <openssl/aead.h>
 #include <openssl/evp.h>
-#include <openssl/rand.h>
 #include <stdlib.h>
 struct crypto_aead_ctx {
  EVP_AEAD_CTX aead;
  bool key_ready;
 };
-bool crypto_random(void *buffer, size_t length) { return RAND_bytes(buffer, length) == 1; }
-bool random_uniform(uint32_t upper_bound, uint32_t *value) {
- const uint32_t threshold = (uint32_t)(0U - upper_bound) % upper_bound;
- for(;;) {
-  uint32_t sample = 0;
-  if(!crypto_random(&sample, sizeof(sample))) return false;
-  if(sample >= threshold) {
-   *value = sample % upper_bound;
-   return true;
-  }
- }
-}
-bool crypto_fingerprint(const uint8_t *data, size_t length, uint8_t digest[fingerprint_bytes]) { return EVP_Digest(data, length, digest, nullptr, EVP_sha256(), nullptr) == 1; }
 VoiceAead *aead_create(void) { return calloc(1, sizeof(VoiceAead)); }
 static void aead_reset(VoiceAead *context) {
  if(context && context->key_ready) {

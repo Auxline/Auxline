@@ -9,7 +9,7 @@ void deck_emit_replaced(Deck *deck, uint64_t generation);
 void deck_flush_error(Deck *deck);
 bool deck_event_push(Deck *deck, const deckevent *event);
 void deck_emit_error(Deck *deck, const media_error_view *error, const char *fallback_detail);
-void emit_link_error(Deck *deck, const voice_error *error, const char *fallback_detail);
+void emit_link_error(Deck *deck, voice_result code, const char *detail);
 void deck_emit_end(Deck *deck, endreason reason, const plr *snapshot);
 void deck_emit_start(Deck *deck, int64_t sent_at_ms, uint64_t start_ms);
 bool deck_emit_update(Deck *deck, bool playing, int64_t sent_at_ms);

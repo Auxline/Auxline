@@ -62,7 +62,7 @@ void reset_link_queue(Deck *deck) {
  levels_reset(deck);
 }
 static void deck_count_frames(Deck *deck, uint64_t sent, uint64_t nulled, uint64_t now_ms) {
- const bool playing = deck->current_snapshot != nullptr && !deck->current_snapshot->paused && deck->pipeline_loaded && deck->transport && voice_link_ready(deck->transport);
+ const bool playing = deck->current_snapshot && !deck->current_snapshot->paused && deck->pipeline_loaded && voice_link_ready(deck->transport);
  if(!deck->minute_start_ms) {
   deck->minute_start_ms = now_ms;
   deck->minute_cut = !playing;
@@ -139,7 +139,7 @@ bool deck_frame_outcome(Deck *deck, size_t *buffered) {
     deck_emit_start(deck, sent_at_ms, start_ms);
    }
    if(report_due) {
-    const bool playing = deck->current_snapshot != nullptr && (!deck->current_snapshot->paused || deck->pause_pending) && deck->transport && voice_link_ready(deck->transport);
+    const bool playing = deck->current_snapshot && (!deck->current_snapshot->paused || deck->pause_pending) && voice_link_ready(deck->transport);
     if(deck_emit_update(deck, playing, sent_at_ms)) deck->last_report_ms = progress_ms;
    }
   }
@@ -159,7 +159,7 @@ bool deck_send_pending(Deck *deck) {
  const voice_result result = voice_send_frame(deck->transport, encoded);
  if(result == voice_ok) {
   if(deck->frame_pos_count >= 8) {
-   emit_link_error(deck, nullptr, "the voice frame outcome queue overflowed");
+   emit_link_error(deck, voice_ok, "the voice frame outcome queue overflowed");
    deck_fail_pipe(deck);
    return true;
   }
@@ -171,7 +171,7 @@ bool deck_send_pending(Deck *deck) {
   return true;
  }
  if(result == voice_congestion || result == voice_not_ready) return false;
- emit_link_error(deck, nullptr, "the voice transport rejected the encoded audio frame");
+ emit_link_error(deck, result, "the voice transport rejected the encoded audio frame");
  deck_fail_pipe(deck);
  return true;
 }

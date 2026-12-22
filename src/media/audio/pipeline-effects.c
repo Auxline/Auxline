@@ -3,9 +3,8 @@
 #include <string.h>
 #include <stdlib.h>
 void pipeline_set_volume(media_pipeline *pipeline, int32_t volume_percent) {
- const int32_t clamped = volume_percent < 0 ? 0 : (volume_percent > 1000 ? 1000 : volume_percent);
- if(clamped != pipeline->effects.volume_percent) fade_capture(pipeline);
- pipeline->effects.volume_percent = clamped;
+ if(volume_percent != pipeline->effects.volume_percent) fade_capture(pipeline);
+ pipeline->effects.volume_percent = volume_percent;
 }
 void pipeline_set_bitrate(media_pipeline *pipeline, int32_t bitrate) {
  if(bitrate == pipeline->opus_bitrate) return;

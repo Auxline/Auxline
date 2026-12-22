@@ -17,18 +17,11 @@ struct ws_reply *ws_reply_create(struct ws_server *server, ws_conn *connection) 
  ws_unlock(server);
  return response;
 }
-static void reply_unlink_locked(struct ws_reply *response) {
- if(!response->previous_next) return;
- *response->previous_next = response->next;
- if(response->next) response->next->previous_next = response->previous_next;
- response->next = nullptr;
- response->previous_next = nullptr;
-}
 static bool finished(ws_reply_state state) { return state == ws_reply_done || state == ws_reply_aborted; }
-static void release_reply(ws_reply *response, bool terminal) {
+void reply_release(ws_reply *response) {
  struct ws_server *server = response->server;
  ws_lock(server);
- const bool release = response->references != 0 && (terminal || response->references > 1 || finished(response->state)) && --response->references == 0;
+ const bool release = --response->references == 0;
  ws_unlock(server);
  if(release) {
   free(response);
@@ -43,19 +36,13 @@ static void finish_reply(ws_reply *response, bool aborting) {
   return;
  }
  response->state = aborting ? ws_reply_aborted : ws_reply_done;
- if(response->connection && response->connection->response == response) response->connection->response = nullptr;
- response->connection = nullptr;
- abort_fn callback = response->abort_callback;
- ws_destroy_fn destroy = response->abort_destroy;
- void *user_data = response->abort_user_data;
- response->abort_callback = nullptr;
- response->abort_destroy = nullptr;
- response->abort_user_data = nullptr;
- reply_unlink_locked(response);
+ response->connection->response = nullptr;
+ *response->previous_next = response->next;
+ if(response->next) response->next->previous_next = response->previous_next;
  ws_unlock(server);
- if(aborting && callback) callback(user_data);
- if(destroy) destroy(user_data);
- release_reply(response, true);
+ if(aborting && response->abort_callback) response->abort_callback(response->abort_user_data);
+ if(response->abort_destroy) response->abort_destroy(response->abort_user_data);
+ reply_release(response);
 }
 void ws_reply_abort(struct ws_reply *response) { finish_reply(response, true); }
 void ws_reply_done_cb(struct ws_reply *response) { finish_reply(response, false); }
@@ -66,7 +53,6 @@ bool reply_retain(ws_reply *response) {
  ws_unlock(response->server);
  return retained;
 }
-void reply_release(ws_reply *response) { release_reply(response, false); }
 ws_result reply_set_abort(ws_reply *response, abort_fn callback, void *user_data, ws_destroy_fn destroy) {
  ws_result result = ws_ok;
  ws_lock(response->server);

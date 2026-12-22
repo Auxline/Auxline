@@ -82,7 +82,6 @@ size_t catalog_names(const media_catalog *catalog, strview *names) {
 media_result catalog_load(const sources_entry *source, strview identifier, cancel_token *cancel, media_load_result **out, media_error_view *error) {
  *out = nullptr;
  *error = (media_error_view){};
- if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "catalog request cancelled");
  if(source) {
   media_error_view provider_error = {};
   const media_result status = sources_resolve(source, identifier, false, cancel, webcurl_now_ms() + 10000, out, &provider_error);
@@ -131,7 +130,7 @@ static media_result select_play(media_catalog *catalog, const trackref *track, c
   if(track->has_source_range) return error_set(error, result_bad_arg, bad_media_err, "unsupported source track bounds");
   return make_identity(source, track->identifier, false, out);
  }
- source = enabled_source(catalog, (strview){"youtube", sizeof("youtube") - 1u});
+ source = enabled_source(catalog, text_from("youtube"));
  if(!source || track->has_source_range) return error_set(error, media_unsupported, error_no_source, "youtube playback resolver unavailable");
  const bool author = track->author.size && !text_is(track->author, "unknown artist");
  if(!track->title.size || track->title.size > 512 || (author && track->author.size >= 512u - track->title.size))
@@ -145,7 +144,6 @@ static media_result select_play(media_catalog *catalog, const trackref *track, c
  }
  memcpy(query + size, track->title.data, track->title.size);
  size += track->title.size;
- if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "playback selection cancelled");
  results_builder *builder = nullptr;
  media_error_view source_error = {};
  const int64_t started = webcurl_now_ms();
@@ -159,8 +157,7 @@ static media_result select_play(media_catalog *catalog, const trackref *track, c
  results_view(builder, &matches);
  const trackref *match = catalog_best_match(track, &matches);
  if(match) log_line(log_debug, name, "match · %.*s · %s", (int)match->identifier.size, match->identifier.data, log_ms(webcurl_now_ms() - started).text);
- if(cancel_wanted(cancel)) status = error_set(error, result_cancelled, error_cancelled, "playback selection cancelled");
- else if(match && text_equal(match->source_name, source->name)) status = make_identity(source, match->identifier, false, out);
+ if(match && text_equal(match->source_name, source->name)) status = make_identity(source, match->identifier, false, out);
  else status = error_set(error, op_failed, error_no_matches, "no playable youtube catalog match");
  results_free(builder);
  return status;
@@ -169,25 +166,16 @@ media_result catalog_select_play(media_catalog *catalog, const trackref *track, 
  *out = nullptr;
  *error = (media_error_view){};
  if(track->has_source_range && track->position_ms == track->source_end_ms) return error_set(error, result_bad_arg, bad_media_err, "invalid playback track metadata");
- if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "playback selection cancelled");
  const bool http = text_is(track->source_name, "http");
  const bool live = track->stream && (http || text_is(track->source_name, "radio"));
  if(!http && !live) return select_play(catalog, track, cancel, out, error);
  const strview url = live && track->uri.size ? track->uri : track->identifier;
  if(!http_id_valid(url)) return error_set(error, result_bad_arg, bad_media_err, live ? "live http tracks require a valid http url" : "invalid direct http media identifier");
- const media_result status = make_identity(nullptr, url, live, out);
- if(status != result_ok || !*out) return error_set(error, status == result_ok ? internal_error : status, error_internal, "out of memory");
- if(cancel_wanted(cancel)) {
-  free(*out);
-  *out = nullptr;
-  return error_set(error, result_cancelled, error_cancelled, "playback selection cancelled");
- }
- return result_ok;
+ return make_identity(nullptr, url, live, out) == result_ok ? result_ok : error_oom(error);
 }
 media_result catalog_resolve_play(const media_play_id *identity, uint32_t attempt, cancel_token *cancel, strview rendition, media_reference *out, media_error_view *error) {
  *out = (media_reference){};
  *error = (media_error_view){};
- if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "playback resolution cancelled");
  ref_view media = {};
  defer if(identity->source) text_free(media.url);
  if(identity->source) {
@@ -221,9 +209,7 @@ media_result catalog_resolve_play(const media_play_id *identity, uint32_t attemp
    }
   }
  }
- if(!identity->source && io != io_ok) return http_open_error(error, io, detail);
- if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "playback resolution cancelled");
- if(io != io_ok) return http_open_error(error, io, "source media could not be opened");
+ if(io != io_ok) return http_open_error(error, io, identity->source ? "source media could not be opened" : detail);
  *out = (media_reference){.input = input, .content_length = media.content_length};
  input = nullptr;
  return result_ok;

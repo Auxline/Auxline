@@ -21,13 +21,6 @@ static inline bool ascii_hostname(const void *text, size_t size) {
  }
  return label != 0 && name[size - 1] != '-';
 }
-static inline bool ascii_visible(const char *text, size_t size) {
- for(size_t i = 0; i < size; ++i) {
-  const unsigned char c = (unsigned char)text[i];
-  if(c < 0x21 || c > 0x7e) return false;
- }
- return true;
-}
 static inline bool ascii_eq(const void *left, const void *right, size_t length) {
  const unsigned char *a = left, *b = right;
  for(size_t i = 0; i < length; ++i)

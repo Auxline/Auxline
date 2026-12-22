@@ -12,12 +12,12 @@ int socket_error(int fd, int *error) {
 }
 ssize_t socket_read(int fd, void *data, size_t length) {
  ssize_t n;
- do { n = recv(fd, data, length > SSIZE_MAX ? (size_t)SSIZE_MAX : length, 0); } while(n < 0 && was_interrupted());
+ do { n = recv(fd, data, length, 0); } while(n < 0 && was_interrupted());
  return n;
 }
 ssize_t socket_write(int fd, const void *data, size_t length) {
  ssize_t n;
- do { n = send(fd, data, length > SSIZE_MAX ? (size_t)SSIZE_MAX : length, MSG_NOSIGNAL); } while(n < 0 && was_interrupted());
+ do { n = send(fd, data, length, MSG_NOSIGNAL); } while(n < 0 && was_interrupted());
  return n;
 }
 int64_t webcurl_now_ms(void) {

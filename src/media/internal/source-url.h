@@ -14,8 +14,6 @@ static inline bool url_text_ok(strview url, bool fragment) {
 }
 bool source_id_valid(const char *value, size_t length);
 bool url_escapes_valid(const char *value, size_t length);
-bool url_http_authority(const char *value, size_t length, bool *https, uint16_t *port);
-bool url_has_authority(const char *value, size_t length);
 bool srcurl_matches_domain(const char *host, size_t host_length, const char *domain, size_t domain_length);
 bool url_catalog_path(const char *input, size_t input_length, const char *host, size_t host_length, strview *path);
 bool url_parts(const char *input, size_t input_length, char separator, strview *type, strview *id);

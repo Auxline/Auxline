@@ -20,7 +20,7 @@ bool parse_opus_head(const uint8_t *bytes, size_t size, mediainfo *info, uint16_
   if(size < required || (version == 1 && size != required)) return false;
   const uint8_t streams = bytes[19];
   const uint8_t coupled = bytes[20];
-  if(!streams || streams > 8 || coupled > streams) return false;
+  if(!streams || coupled > streams || streams + coupled > channels) return false;
   parsed.opus_streams = streams;
   parsed.coupled_streams = coupled;
   for(uint8_t channel = 0; channel < channels; ++channel) {

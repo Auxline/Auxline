@@ -27,8 +27,6 @@ struct voice_transport {
  mtx_t send_mutex;
  mtx_t queue_mutex;
  mtx_t context_mutex;
- bool join_in_progress;
- bool thread_created;
  VoiceTransport *reactor_next;
  int64_t reactor_due_ns;
  size_t reactor_index;

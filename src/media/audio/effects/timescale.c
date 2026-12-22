@@ -8,6 +8,7 @@ static constexpr size_t ts_overlap = 240;
 static constexpr size_t timescale_seek = 360;
 static constexpr size_t ts_seek_step = 2;
 static constexpr size_t ts_match_group = 20;
+static constexpr size_t ts_match_span = ts_overlap + (timescale_seek - 1U) / ts_seek_step * ts_seek_step;
 static constexpr size_t ts_step_out = timescale_seq - ts_overlap;
 static constexpr size_t ts_out_cap = 4096;
 struct MediaTimescale {
@@ -77,11 +78,11 @@ static void input_consume(MediaTimescale *timescale, size_t count) {
 }
 static size_t best_offset(const MediaTimescale *timescale) {
  float tail_mono[ts_overlap];
- static_assert(((size_t)(ts_overlap + ((timescale_seek - 1U) / ts_seek_step) * ts_seek_step)) % 2U == 0 && ts_overlap % 2U == 0);
- double candidate_mono[2][((size_t)(ts_overlap + ((timescale_seek - 1U) / ts_seek_step) * ts_seek_step)) / 2U];
+ static_assert(ts_match_span % 2U == 0 && ts_overlap % 2U == 0);
+ double candidate_mono[2][ts_match_span / 2U];
  for(size_t frame = 0; frame < ts_overlap; ++frame) tail_mono[frame] = timescale->tail[frame * 2U] + timescale->tail[frame * 2U + 1U];
  const float *input = timescale->input + timescale->input_read * 2U;
- for(size_t pair = 0; pair < ((size_t)(ts_overlap + ((timescale_seek - 1U) / ts_seek_step) * ts_seek_step)) / 2U; ++pair) {
+ for(size_t pair = 0; pair < ts_match_span / 2U; ++pair) {
   const float *samples = input + pair * 4U;
   candidate_mono[0][pair] = (double)(samples[0] + samples[1]);
   candidate_mono[1][pair] = (double)(samples[2] + samples[3]);

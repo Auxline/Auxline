@@ -6,7 +6,6 @@
 #include "route.h"
 #include "webcurl.h"
 #include "log/log.h"
-#include <errno.h>
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -64,14 +63,8 @@ static unsigned int parse_lyrics(lyricsjob *job, const char *data, size_t size) 
  return status;
 }
 static int64_t retry_delay(const char *header) {
- if(*header >= '0' && *header <= '9') {
-  char *end;
-  errno = 0;
-  const unsigned long long seconds = strtoull(header, &end, 10);
-  if(errno == ERANGE || seconds > (unsigned long long)INT64_MAX / 1000U) return INT64_MAX;
-  if(!*end) return (int64_t)seconds * 1000;
- }
- return 60000;
+ uint64_t seconds;
+ return ascii_uint(header, strlen(header), 10, UINT32_MAX, &seconds) ? (int64_t)seconds * 1000 : 60000;
 }
 static unsigned load(LyricsRuntime *runtime, lyricsjob *job) {
  const int64_t started_ms = webcurl_now_ms();
@@ -93,9 +86,7 @@ static unsigned load(LyricsRuntime *runtime, lyricsjob *job) {
  long code = 0;
  const media_result result = sources_fetch(&request, &body, &code, nullptr);
  if(code == 429 || code == 503 || retry_after[0]) {
-  const int64_t delay = retry_delay(retry_after);
-  const int64_t now = webcurl_now_ms();
-  const int64_t until = delay > INT64_MAX - now ? INT64_MAX : now + delay;
+  const int64_t until = webcurl_now_ms() + retry_delay(retry_after);
   mtx_lock(&runtime->mutex);
   if(until > runtime->next_request_ms) runtime->next_request_ms = until;
   mtx_unlock(&runtime->mutex);

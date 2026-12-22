@@ -247,16 +247,16 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
  const size_t count = results_count(builder);
  if(status == result_ok && count && !single) {
   char url[256];
-  collection_view collection = {.kind = album ? collection_album : collection_playlist, .source_name = {"amazonmusic", 11}, .identifier = requested->id};
+  collection_view collection = {.kind = album ? collection_album : collection_playlist, .source_name = text_from("amazonmusic"), .identifier = requested->id};
   collection.artwork_url = image;
-  if(author.size) collection.author = author;
+  collection.author = author;
   if(has_total) {
    collection.total_tracks = total;
    collection.has_total = true;
   }
   if(!name.size || !amazon_make_url(url, sizeof(url), requested, &collection.uri)) status = media_unsupported;
   else if(!results_set_collection(builder, name, &collection)) status = result_oom;
-  else results_set_partial(builder, count < scanned || (has_total ? count < total : true));
+  else results_set_partial(builder, count < scanned || !has_total || count < total);
  }
  if(status != result_ok || !count) {
   results_free(builder);

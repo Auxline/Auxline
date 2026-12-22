@@ -42,7 +42,6 @@ static inline bool http_keep(const webcurl_http_head *h) {
  }
  return !close && (h->minor_version == 1 || keep);
 }
-void http_allow_icy(webcurl_http *p);
 void webcurl_http_reset(webcurl_http *p, bool reply_to_head);
 [[nodiscard]] const webcurl_http_head *http_get_head(const webcurl_http *p);
 webcurl_result webcurl_http_feed(webcurl_http *p, webcurl_bytes input, size_t *used, webcurl_bytes *body);
@@ -61,7 +60,6 @@ static inline webcurl_result http_send(webcurl_stream *s, webcurl_bytes part, si
  size_t n = 0;
  const webcurl_result r = webcurl_stream_write(s, web_bytes(part.data + *sent, part.len - *sent), &n);
  if(r != wc_ok) return r;
- if(!n || n > part.len - *sent) return wc_io_error;
  *sent += n;
  return *sent == part.len ? wc_done : wc_more;
 }
@@ -79,7 +77,7 @@ webcurl_result ws_server_reply(const webcurl_http_head *head, webcurl_bytes prot
 [[nodiscard]] ws_link *ws_create_prefed(webcurl_stream *stream, webcurl_ws_role role, size_t max_message, size_t queue_capacity, size_t read_capacity, webcurl_bytes initial);
 bool stream_is_tls(const webcurl_stream *stream);
 static inline ws_link *http_peer_ws(http_peer *peer, webcurl_ws_role role, size_t max_message, size_t queue_capacity, size_t read_capacity) {
- if(!peer->stream || peer->len - peer->pos > read_capacity) return nullptr;
+ if(peer->len - peer->pos > read_capacity) return nullptr;
  webcurl_stream *stream = peer->stream;
  peer->stream = nullptr;
  return ws_create_prefed(stream, role, max_message, queue_capacity, read_capacity, web_bytes(peer->read + peer->pos, peer->len - peer->pos));

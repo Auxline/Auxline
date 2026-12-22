@@ -64,11 +64,6 @@ mediastatus webm_parse_info(WebmDemuxer *demuxer, const ebml_element *parent) {
  }
  return media_ok;
 }
-static mediastatus webm_track_node(WebmDemuxer *demuxer, uint64_t end, ebml_element *node) {
- const mediastatus status = webm_element(demuxer, end, node);
- if(status != media_ok) return status;
- return node->unknown ? invalid_media : media_ok;
-}
 static mediastatus webm_parse_track(WebmDemuxer *demuxer, const ebml_element *entry, webm_tracks *tracks, mediainfo *info) {
  uint64_t number = 0;
  uint64_t type = 0;
@@ -91,7 +86,7 @@ static mediastatus webm_parse_track(WebmDemuxer *demuxer, const ebml_element *en
  const bool selected = demuxer->track != 0;
  while(demuxer->position < entry->end) {
   ebml_element child = {};
-  status = webm_track_node(demuxer, entry->end, &child);
+  status = webm_child(demuxer, entry->end, &child);
   if(status != media_ok) return status;
   const uint32_t id = selected && child.id != 0xd7 && child.id != 0x23314f ? 0 : child.id;
   size_t i = 0;
@@ -145,7 +140,7 @@ static mediastatus webm_parse_track(WebmDemuxer *demuxer, const ebml_element *en
 mediastatus webm_parse_tracks(WebmDemuxer *demuxer, const ebml_element *parent, webm_tracks *tracks, mediainfo *info) {
  while(demuxer->position < parent->end) {
   ebml_element entry = {};
-  mediastatus status = webm_track_node(demuxer, parent->end, &entry);
+  mediastatus status = webm_child(demuxer, parent->end, &entry);
   if(status != media_ok) return status;
   if(entry.id == UINT32_C(0xae)) {
    status = webm_parse_track(demuxer, &entry, tracks, info);

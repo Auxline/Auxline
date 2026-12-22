@@ -48,9 +48,6 @@ static webcurl_result inflate_body(const fetch_request *request, HttpReply *resp
   stream->avail_out = output;
   const int code = inflate(stream, Z_NO_FLUSH);
   const size_t used = available - stream->avail_in, written = output - stream->avail_out;
-  stream->next_in = nullptr;
-  stream->next_out = nullptr;
-  stream->avail_in = stream->avail_out = 0;
   if(code != Z_OK && code != Z_BUF_ERROR && code != Z_STREAM_END) return code == Z_MEM_ERROR ? wc_nomem : wc_invalid;
   if(code == Z_STREAM_END) gzip->ended = true;
   if(written) {
@@ -81,7 +78,7 @@ webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfe
   result = web_transfer_step(transfer, &check, deadline, &chunk);
   if(result == wc_headers) {
    const webcurl_http_head *head = web_transfer_head(transfer);
-   if(!head || head->status < 200) {
+   if(head->status < 200) {
     result = wc_invalid;
     break;
    }
@@ -90,7 +87,7 @@ webcurl_result fetch_receive(const fetch_request *request, web_transfer *transfe
    if(head->status == 200 && html.count) reader = &html;
    if(request->redirect_location && head->status >= 300 && head->status < 400) copy_header(head, "Location", request->redirect_location, request->redirect_capacity);
    if(request->retry_after && (head->status == 429 || head->status == 503)) {
-    if(request->retry_after_capacity >= sizeof("60")) memcpy(request->retry_after, "60", sizeof("60"));
+    memcpy(request->retry_after, "60", sizeof("60"));
     copy_header(head, "Retry-After", request->retry_after, request->retry_after_capacity);
    }
    webcurl_bytes encoding = {};

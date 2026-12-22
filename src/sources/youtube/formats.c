@@ -7,7 +7,7 @@ static bool media_url(strview url) {
  size_t end = 8;
  while(end < url.size && url.data[end] != '/' && url.data[end] != '?') {
   const unsigned char c = (unsigned char)url.data[end++];
-  if(!((c >= 'a' && c <= 'z') || (ascii_digit(c)) || c == '-' || c == '.')) return false;
+  if(!((c >= 'a' && c <= 'z') || ascii_digit(c) || c == '-' || c == '.')) return false;
  }
  const strview host = {url.data + 8, end - 8};
  static constexpr char suffix[] = ".googlevideo.com";
@@ -130,7 +130,6 @@ media_result yt_select_audio(sources_host *host, yyjson_val *root, uint32_t atte
   for(size_t j = count - 1U; j > position; --j) best[j] = best[j - 1U];
   best[position] = candidate;
  }
- if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
  if(attempt >= count) return error_set(error, media_unsupported, error_no_source, "no authorized direct audio reference available");
  return publish_media(host, best[attempt].media) ? result_ok : error_oom(error);
 }

@@ -8,8 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 static_assert(framesamples - 1u + 5760u <= 8192);
-static_assert(8192 <= SIZE_MAX / pcm_channels / sizeof(float));
-static_assert(5760u <= SIZE_MAX / 8 / sizeof(float));
 media_result pipeline_io_error(media_error_view *error, iorc status, const char *context) { return demux_error(error, io_media_status(status), context, false); }
 static void release_pcm(media_pipeline *pipeline) {
  opus_decoder_destroy(pipeline->decoder);
@@ -194,15 +192,12 @@ static media_result decode_packet(media_pipeline *pipeline, const packet_view *p
  return result_ok;
 }
 static media_result pipeline_fill(media_pipeline *pipeline, int64_t decode_from, float *scratch, media_error_view *error) {
- size_t budget = 100'000;
  while(pipeline->pending_frames < framesamples && !pipeline->eof) {
   if(pipeline->src_end_sample && pipeline->out_pos + pipeline->pending_frames >= pipeline->src_end_sample) {
    mark_ended(pipeline);
    break;
   }
   if(cancel_requested(pipeline)) return cancel_error(error);
-  if(!budget) return error_set(error, op_failed, bad_media_err, "media packet scan budget exhausted");
-  --budget;
   packet_view packet;
   const mediastatus status = media_demuxer_next(pipeline->demuxer, &packet);
   if(status == media_eof) {
@@ -452,10 +447,6 @@ media_result pipeline_next_frame(media_pipeline *pipeline, media_frame_view *fra
   goto failed;
  }
  meter_push(&pipeline->visualization, processed_pcm);
- if(cancel_requested(pipeline)) {
-  status = cancel_error(error);
-  goto failed;
- }
  frame->data = pipeline->enc_buffers->encoded;
  frame->size = (size_t)written;
  frame->sample_pos = frame_position;

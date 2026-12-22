@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 static bool target(webcurl_bytes v) {
- if(!v.data || !v.len || (v.data[0] != '/' && !(v.len == 1 && v.data[0] == '*'))) return false;
+ if(!v.len || (v.data[0] != '/' && !(v.len == 1 && v.data[0] == '*'))) return false;
  for(size_t i = 0; i < v.len; ++i)
   if(v.data[i] <= 32 || v.data[i] >= 127 || v.data[i] == '#') return false;
  return true;
@@ -103,9 +103,6 @@ static webcurl_result parse(webcurl_http *p) {
  }
  p->ready = true;
  return wc_headers;
-}
-void http_allow_icy(webcurl_http *p) {
- if(!p->head.request) p->allow_icy = true;
 }
 void webcurl_http_reset(webcurl_http *p, bool reply_to_head) {
  bool request = p->head.request;
@@ -297,7 +294,6 @@ webcurl_result webcurl_http_format(bool request, webcurl_bytes method, webcurl_b
   if(status < 100 || status > 599 || !http_value(reason) || (add_length && (status < 200 || status == 204))) return wc_invalid;
   char code[16];
   int n = snprintf(code, sizeof(code), "HTTP/1.1 %03u ", status);
-  if((size_t)n >= sizeof(code)) return wc_invalid;
   put(web_bytes(code, (size_t)n));
   put(reason);
   put(web_literal("\r\n"));
@@ -312,7 +308,6 @@ webcurl_result webcurl_http_format(bool request, webcurl_bytes method, webcurl_b
  if(add_length) {
   char line[64];
   int n = snprintf(line, sizeof(line), "Content-Length: %llu\r\n", (unsigned long long)length);
-  if((size_t)n >= sizeof(line)) return wc_invalid;
   put(web_bytes(line, (size_t)n));
  }
  put(web_literal("\r\n"));
@@ -333,15 +328,11 @@ void *http_peer_create(webcurl_stream *stream, bool request, size_t max_head, ui
  peer->stream = stream;
  peer->read_cap = read;
  peer->read = (uint8_t *)peer + fixed + write;
- if(max_head >= 16 && max_head <= http_max_head) {
-  peer->parser.cap = max_head;
-  peer->parser.limit = max_body;
-  peer->parser.head.request = request;
-  webcurl_http_reset(&peer->parser, false);
-  return peer;
- }
- http_peer_free(peer);
- return nullptr;
+ peer->parser.cap = max_head;
+ peer->parser.limit = max_body;
+ peer->parser.head.request = request;
+ webcurl_http_reset(&peer->parser, false);
+ return peer;
 }
 void http_peer_free(http_peer *peer) {
  if(!peer) return;

@@ -47,7 +47,7 @@ bool queue_prune(deck_queue *queue, event_predicate discard, const void *context
  const size_t original_count = queue->event_count;
  for(size_t index = 0; index < original_count; ++index) {
   const size_t source = (queue->event_head + index) % event_cap;
-  if(discard(context, &queue->events[source])) { continue; }
+  if(discard(context, &queue->events[source])) continue;
   const size_t destination = (queue->event_head + kept) % event_cap;
   if(destination != source) queue->events[destination] = queue->events[source];
   ++kept;

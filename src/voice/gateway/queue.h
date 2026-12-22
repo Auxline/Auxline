@@ -16,7 +16,7 @@ typedef struct gateway_queue {
  size_t count;
 } gateway_queue;
 bool queue_push_gw(gateway_queue *queue, int opcode, const uint8_t *payload, size_t payload_length, gateway_control control);
-bool queue_pop_gw(gateway_queue *queue, gateway_message *message);
+void queue_pop_gw(gateway_queue *queue, gateway_message *message);
 bool queue_empty_gw(const gateway_queue *queue);
 void gateway_message_clear(gateway_message *message);
 void queue_clear_gw(gateway_queue *queue);

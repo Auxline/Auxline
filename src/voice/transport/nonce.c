@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nonce.h"
-#include "crypto.h"
 #include "grow.h"
+#include <openssl/sha.h>
 #include <stdlib.h>
 #include <string.h>
 struct VoiceRtpNonceEntry {
- uint8_t fingerprint[fingerprint_bytes];
+ uint8_t fingerprint[SHA256_DIGEST_LENGTH];
  uint32_t last;
 };
 bool nonces_install(rtp_nonces *history, const uint8_t *key, size_t key_length) {
- history->has_active = false;
- history->active_index = 0;
- uint8_t fingerprint[fingerprint_bytes];
- if(!crypto_fingerprint(key, key_length, fingerprint)) return false;
+ nonces_disable(history);
+ uint8_t fingerprint[SHA256_DIGEST_LENGTH];
+ SHA256(key, key_length, fingerprint);
  for(size_t i = 0; i < history->count; ++i) {
   if(memcmp(history->entries[i].fingerprint, fingerprint, sizeof(fingerprint))) continue;
   if(history->entries[i].last == UINT32_MAX) return false;
@@ -40,9 +39,8 @@ void nonces_disable(rtp_nonces *history) {
  history->active_index = 0;
  history->has_active = false;
 }
-bool nonces_ready(const rtp_nonces *history) { return history->has_active && history->entries[history->active_index].last != UINT32_MAX; }
 bool nonces_next(rtp_nonces *history, uint32_t *next) {
- if(!nonces_ready(history)) return false;
+ if(!history->has_active || history->entries[history->active_index].last == UINT32_MAX) return false;
  *next = ++history->entries[history->active_index].last;
  return true;
 }

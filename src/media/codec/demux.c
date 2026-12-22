@@ -13,14 +13,7 @@ static const demuxer_ops *const k_demuxer_ops[] = {
 &mp3_stream_ops,
 &aac_demuxer_ops,
 };
-static bool info_valid(const mediainfo *info) {
- if((info->codec != codec_opus && info->codec != codec_pcm_f32) || !info->channels || info->channels > 8) return false;
- if(info->codec != codec_opus && info->mapping_family) return false;
- if(info->mapping_family == 1 && (!info->opus_streams || info->coupled_streams > info->opus_streams || info->opus_streams + info->coupled_streams > info->channels)) return false;
- return true;
-}
 mediastatus demux_open(const media_input *io, int64_t want_duration_ms, MediaDemuxer **out) {
- if(want_duration_ms < 0) return invalid_argument;
  *out = nullptr;
  const bool segmented = in_is_segmented(io);
  const demuxer_ops *ops = nullptr;
@@ -54,13 +47,10 @@ mediastatus demux_open(const media_input *io, int64_t want_duration_ms, MediaDem
  demuxer->ops = ops;
  demuxer->io = io;
  const mediastatus status = ops->open(&source, demuxer + 1, &demuxer->info);
- if(status != media_ok || !info_valid(&demuxer->info)) {
-  if(status != media_ok) ops->close(demuxer + 1);
+ if(status != media_ok) {
+  media_demuxer_close(demuxer);
   const iorc restore = segmented ? io_ok : io_view_seek(io, source.origin);
-  if(status == media_ok) ops->close(demuxer + 1);
-  free(demuxer);
-  if(restore != io_ok) return io_media_status(restore);
-  return status == media_ok ? invalid_media : status;
+  return restore != io_ok ? io_media_status(restore) : status;
  }
  *out = demuxer;
  return media_ok;

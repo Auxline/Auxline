@@ -156,7 +156,7 @@ media_result deezer_client_load(strview identifier, cancel_check is_cancelled, v
  const strview json = reply_text(body);
  if(!json.size) {
   reply_free(body);
-  return error_bad_media(error, track ? "Deezer returned an empty track response" : "Deezer returned an empty collection response");
+  return error_bad_media(error, track ? "deezer returned an empty track response" : "deezer returned an empty collection response");
  }
  if(track) {
   defer reply_free(body);
@@ -174,16 +174,13 @@ media_result deezer_client_load(strview identifier, cancel_check is_cancelled, v
 }
 media_result deezer_client_search(strview query, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
  char url[1024];
- const int prefix_length = snprintf(url, sizeof(url), "https://api.deezer.com/search?limit=%zu&q=", search_max);
- size_t length = (size_t)prefix_length;
+ size_t length = (size_t)snprintf(url, sizeof(url), "https://api.deezer.com/search?limit=%zu&q=", search_max);
  *out = nullptr;
- if(prefix_length <= 0 || length >= sizeof(url) || !url_append_encoded(url, sizeof(url), &length, query)) {
-  return error_set(error, result_bad_arg, bad_media_err, "deezer search query is too long");
- }
+ if(!url_append_encoded(url, sizeof(url), &length, query)) return error_set(error, result_bad_arg, bad_media_err, "deezer search query is too long");
  HttpReply *body = nullptr;
  media_result status = fetch(url, length, is_cancelled, cancel_context, nullptr, &body, error);
  if(status != result_ok) return status;
  defer reply_free(body);
  const strview json = reply_text(body);
- return json.size ? deezer_search_results(json, out, error) : error_bad_media(error, "Deezer returned an empty search response");
+ return json.size ? deezer_search_results(json, out, error) : error_bad_media(error, "deezer returned an empty search response");
 }

@@ -40,8 +40,6 @@ struct media_resolver {
  uint64_t cancelled_early;
  resolver_slot workers[64];
 };
-static inline void resolver_lock(media_resolver *resolver) { mtx_lock(&resolver->mutex); }
-static inline void resolver_unlock(media_resolver *resolver) { mtx_unlock(&resolver->mutex); }
 static inline void resolver_task_free(resolver_task *task) {
  results_free(task->result);
  cancel_release(task->cancel);

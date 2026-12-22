@@ -7,7 +7,6 @@
 #include "../http/response.h"
 #include "http-fetch.h"
 #include <inttypes.h>
-#include <stdckdint.h>
 #include <stddefer.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,7 +48,6 @@ static iorc http_transfer(httpctx *context, httpresp *response, uint64_t first, 
  if(prepared != io_ok) return prepared;
  char range[2U * 20U + sizeof("bytes=-")];
  const int range_length = snprintf(range, sizeof(range), "bytes=%" PRIu64 "-%" PRIu64, first, last);
- if((size_t)range_length >= sizeof(range)) return io_failure;
  webcurl_field fields[6] = {
  {http_text("Host"), {(const uint8_t *)authority, auth_len}},
  {http_text("Range"), {(const uint8_t *)range, (size_t)range_length}},
@@ -170,23 +168,15 @@ static iorc status_error(long status) { return status >= 400 && status < 500 && 
 static bool http_same_origin(const outbound_url *left, const outbound_url *right) {
  return left->https == right->https && left->port == right->port && left->host_length == right->host_length && ascii_eq(left->host, right->host, left->host_length);
 }
-static void http_src_cleanup(httpctx *context) {
- http_close(&context->connection);
- http_blocks_clear(&context->ranges);
- free(context->pending_window);
- context->pending_window = nullptr;
-}
 static iorc http_source_fetch(httpctx *context, uint64_t first, uint64_t limit) {
  size_t hops = 0;
- iorc result = io_failure;
- uint64_t last;
+ iorc result;
  if(context->failure_status != io_ok) return context->failure_status;
- if(!limit) return http_source_fail(context, io_bad_arg);
  if(context->total) {
   if(first >= context->total) return http_source_fail(context, io_failure);
   if(limit > context->total - first) limit = context->total - first;
  }
- if(ckd_add(&last, first, limit - 1)) return http_source_fail(context, io_bad_arg);
+ const uint64_t last = first + limit - 1;
  for(;;) {
   result = source_check_op(context);
   if(result != io_ok) break;
@@ -352,7 +342,9 @@ static iorc http_source_check(void *opaque) {
 }
 static void http_source_free(void *opaque) {
  httpctx *context = opaque;
- http_src_cleanup(context);
+ http_close(&context->connection);
+ http_blocks_clear(&context->ranges);
+ free(context->pending_window);
  free(context);
 }
 iorc http_source_open(strview url, uint64_t expected_size, bool immutable, bool progressive, media_input **out) {

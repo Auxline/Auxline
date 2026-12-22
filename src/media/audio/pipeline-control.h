@@ -4,9 +4,7 @@
 #include "pipeline-state.h"
 #include <stdlib.h>
 #define pipe_max_ms INT64_C(8640000000)
-static inline void clear_error(media_error_view *error) {
- if(error) *error = (media_error_view){};
-}
+static inline void clear_error(media_error_view *error) { *error = (media_error_view){}; }
 static inline bool sample_at_ms(int64_t milliseconds, uint64_t *sample) {
  if(milliseconds < 0 || milliseconds > pipe_max_ms) return false;
  *sample = (uint64_t)milliseconds * (pcm_rate / 1000U);
@@ -37,7 +35,7 @@ static inline media_result premature_end(const media_pipeline *pipeline, media_e
   return error_set(error, op_failed, error_network, "media input ended before the declared duration");
  return result_ok;
 }
-static inline bool cancel_requested(const media_pipeline *pipeline) { return pipeline != nullptr && cancel_wanted(pipeline->cancel); }
+static inline bool cancel_requested(const media_pipeline *pipeline) { return cancel_wanted(pipeline->cancel); }
 static inline media_result cancel_error(media_error_view *error) { return error_set(error, result_cancelled, error_cancelled, "pipeline operation was cancelled"); }
 static inline void reset_effects(media_pipeline *pipeline) {
  eq_reset(&pipeline->effects.equalizer);
@@ -66,11 +64,8 @@ static inline void reset_effects(media_pipeline *pipeline) {
 }
 static inline void pending_consume(media_pipeline *pipeline, size_t frames) {
  if(frames > pipeline->pending_frames) frames = pipeline->pending_frames;
- if(frames) {
-  size_t next_read = pipeline->pending_read + frames;
-  if(next_read >= pipeline->pending_cap) next_read -= pipeline->pending_cap;
-  pipeline->pending_read = next_read;
- }
+ pipeline->pending_read += frames;
+ if(pipeline->pending_read >= pipeline->pending_cap) pipeline->pending_read -= pipeline->pending_cap;
  pipeline->pending_frames -= frames;
  if(!pipeline->pending_frames) pipeline->pending_read = 0;
 }

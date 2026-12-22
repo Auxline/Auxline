@@ -29,7 +29,7 @@ static media_result pass_stop(media_pipeline *p, media_error_view *error) {
 media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handled, media_error_view *error) {
  *handled = false;
  if(!pass_dry(p)) return pass_stop(p, error);
- for(unsigned budget = 100'000; budget != 0; --budget) {
+ for(;;) {
   if(cancel_requested(p)) return cancel_error(error);
   packet_view packet;
   const mediastatus media_status = media_demuxer_next(p->demuxer, &packet);
@@ -66,5 +66,4 @@ media_result pass_frame(media_pipeline *p, media_frame_view *frame, bool *handle
   *handled = true;
   return result_ok;
  }
- return error_set(error, op_failed, bad_media_err, "media packet scan budget exhausted");
 }

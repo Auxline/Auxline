@@ -22,11 +22,7 @@ webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head,
  if(c) c->request_cap = max_request;
  return c;
 }
-webcurl_result client_allow_icy(webcurl_http_client *c) {
- if(c->state != idle) return wc_invalid;
- http_allow_icy(&c->peer.parser);
- return wc_ok;
-}
+void client_allow_icy(webcurl_http_client *c) { c->peer.parser.allow_icy = true; }
 static void release_request(webcurl_http_client *c) {
  free(c->request);
  c->request = nullptr;

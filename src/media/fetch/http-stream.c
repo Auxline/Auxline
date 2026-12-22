@@ -4,7 +4,6 @@
 #include "http-media.h"
 #include "redirect.h"
 #include "http-fetch.h"
-#include <stdckdint.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -92,11 +91,9 @@ static iorc stream_end(streamctx *context, iorc status) {
  context->terminal = status;
  return status;
 }
-static bool stream_step(streamctx *context, webcurl_result *result, webcurl_bytes *body) {
+static webcurl_result stream_step(streamctx *context, webcurl_bytes *body) {
  const media_web_check check = {stream_xfer_check, context};
- const int64_t deadline = http_deadline(30000);
- *result = web_transfer_step(context->transfer, &check, deadline, body);
- return true;
+ return web_transfer_step(context->transfer, &check, http_deadline(30000), body);
 }
 static iorc http_stream_connect(streamctx *context, outbound_url *url) {
  size_t hops = 0;
@@ -104,8 +101,7 @@ static iorc http_stream_connect(streamctx *context, outbound_url *url) {
   iorc status = stream_start(context, url);
   if(status != io_ok) return status;
   webcurl_bytes body;
-  webcurl_result result;
-  if(!stream_step(context, &result, &body)) return io_failure;
+  const webcurl_result result = stream_step(context, &body);
   if(result != wc_headers) return stream_xfer_status(context, result);
   const webcurl_http_head *head = web_transfer_head(context->transfer);
   stream_head info = {};
@@ -128,8 +124,7 @@ static iorc stream_audio(streamctx *context) {
  webcurl_bytes *pending = &context->pending;
  for(;;) {
   if(!pending->len) {
-   webcurl_result result;
-   if(!stream_step(context, &result, pending)) return stream_end(context, io_failure);
+   const webcurl_result result = stream_step(context, pending);
    if(result == wc_done) return stream_end(context, context->interval && (!context->audio_left || context->meta_left) ? io_failure : io_eof);
    if(result != wc_body) {
     const iorc status = stream_xfer_status(context, result);

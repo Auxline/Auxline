@@ -33,8 +33,8 @@ bool bc_url(strview input, strview *host, strview *url, bool *album) {
  return srcurl_check_ref(url->data, url->size) == source_url_ok;
 }
 static strview bc_identity(uint64_t band, uint64_t track, char buffer[64]) {
- const int n = snprintf(buffer, 64, "bandcamp:track:%llu:%llu", (unsigned long long)band, (unsigned long long)track);
- return band && track && n > 0 && n < 64 ? text_from(buffer) : (strview){};
+ snprintf(buffer, 64, "bandcamp:track:%llu:%llu", (unsigned long long)band, (unsigned long long)track);
+ return band && track ? text_from(buffer) : (strview){};
 }
 static bool bc_parse_id(strview id, uint64_t *band, uint64_t *track) {
  if(id.size >= 64 || !text_take(&id, "bandcamp:track:")) return false;
@@ -112,8 +112,8 @@ static media_result bc_page(strview id, cancel_check cancelled, void *context, y
  return *doc ? result_ok : error_set(error, media_rejected, error_network, "bandcamp release data unavailable");
 }
 static strview bc_artwork_id(uint64_t art, char *buffer, size_t capacity) {
- const int n = snprintf(buffer, capacity, "https://f4.bcbits.com/img/a%010llu_10.jpg", (unsigned long long)art);
- return art && n > 0 && (size_t)n < capacity ? text_from(buffer) : (strview){};
+ snprintf(buffer, capacity, "https://f4.bcbits.com/img/a%010llu_10.jpg", (unsigned long long)art);
+ return art ? text_from(buffer) : (strview){};
 }
 static strview bc_artwork(const yyjson_val *root, char *buffer, size_t capacity) { return bc_artwork_id(yyjson_get_uint(yyjson_obj_get(root, "art_id")), buffer, capacity); }
 static media_result bc_append(results_builder *builder, const yyjson_val *root, strview canonical, bool album, uint64_t band, size_t limit) {

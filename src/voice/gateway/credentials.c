@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "credentials.h"
-#include "wire.h"
+#include "ascii.h"
 #include <openssl/crypto.h>
 #include <stdlib.h>
 void creds_clear(gateway_creds *stored) {
@@ -19,7 +19,7 @@ void creds_clear(gateway_creds *stored) {
 bool creds_copy(gateway_creds *stored, const voice_creds *credentials) {
  uint64_t channel_id = 0;
  gateway_endpoint endpoint = {};
- if(!gateway_snowflake(credentials->channel_id.data, credentials->channel_id.size, &channel_id) ||
+ if(!ascii_uint(credentials->channel_id.data, credentials->channel_id.size, 10, UINT64_MAX, &channel_id) ||
     !endpoint_parse(credentials->endpoint.data, credentials->endpoint.size, &endpoint))
   return false;
  const size_t token_cap = credentials->token.size + 1U;
@@ -27,10 +27,7 @@ bool creds_copy(gateway_creds *stored, const voice_creds *credentials) {
  stored->auth = malloc(token_cap + session_capacity);
  stored->token_length = (uint16_t)credentials->token.size;
  stored->session_length = (uint16_t)credentials->discord_session.size;
- if(!stored->auth) {
-  creds_clear(stored);
-  return false;
- }
+ if(!stored->auth) return false;
  text_copyz(stored->bot_user_id, credentials->bot_user_id);
  text_copyz(stored->guild_id, credentials->guild_id);
  text_copyz(stored->auth, credentials->token);

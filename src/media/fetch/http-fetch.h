@@ -9,7 +9,7 @@ static inline webcurl_bytes http_text(const char *text) { return (webcurl_bytes)
 static inline bool http_field_is(webcurl_bytes field, const char *expected) { return field.len == strlen(expected) && ascii_eq(field.data, expected, field.len); }
 static inline iorc http_prepare(const outbound_url *target, webcurl_url *url, char *host, size_t cap, size_t *length) {
  const webcurl_bytes text = {(const uint8_t *)target->value, target->value_length};
- if(!webcurl_url_parse(text, url) || url->port != target->port || url->tls != target->https) return io_no_source;
+ if(!webcurl_url_parse(text, url)) return io_no_source;
  return webcurl_url_authority(url, host, cap, length) == wc_ok ? io_ok : io_failure;
 }
 static inline int64_t http_deadline(int64_t delay) { return webcurl_now_ms() + delay; }

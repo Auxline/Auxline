@@ -6,7 +6,6 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
-static constexpr size_t registry_cap = 4096;
 static inline int64_t clamp_ms(int64_t value, int64_t minimum, int64_t maximum) { return value < minimum ? minimum : value > maximum ? maximum : value; }
 typedef struct Registry Registry;
 typedef enum registry_rc { registry_ok = 0, reg_not_found, reg_rejected, registry_nomem } registry_rc;

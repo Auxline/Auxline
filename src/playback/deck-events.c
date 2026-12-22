@@ -29,10 +29,9 @@ static void push_terminal(Deck *deck, const deckevent *events, size_t count) {
  mtx_lock(&deck->event_mutex);
  const eventkind kind = events[count - 1U].kind;
  const uint64_t group_gen = events[count - 1U].track_gen;
- bool use_reservation = false;
+ bool use_reservation;
  bool notice_sent = false;
- bool deadline_ready = false;
- bool deadline_passed = false;
+ bool stop_expired = false;
  struct timespec stop_deadline = {};
  for(;;) {
   use_reservation = false;
@@ -54,19 +53,13 @@ static void push_terminal(Deck *deck, const deckevent *events, size_t count) {
    continue;
   }
   if(atomic_load_explicit(&deck->stop_requested, memory_order_acquire)) {
-   if(deadline_passed) goto overflow;
-   if(!deadline_ready) {
+   if(stop_expired) goto overflow;
+   if(!stop_deadline.tv_sec) {
     timespec_get(&stop_deadline, TIME_UTC);
     timespec_add_ms(&stop_deadline, 250);
-    deadline_ready = true;
    }
-   const int wait_status = cnd_timedwait(&deck->event_space_condition, &deck->event_mutex, &stop_deadline);
-   if(wait_status == thrd_success) continue;
-   if(wait_status == thrd_timedout) {
-    deadline_passed = true;
-    continue;
-   }
-   goto overflow;
+   stop_expired = cnd_timedwait(&deck->event_space_condition, &deck->event_mutex, &stop_deadline) == thrd_timedout;
+   continue;
   }
   cnd_wait(&deck->event_space_condition, &deck->event_mutex);
  }
@@ -186,12 +179,12 @@ void deck_emit_error(Deck *deck, const media_error_view *error, const char *fall
  }
  save_error(deck, &event, detail);
 }
-void emit_link_error(Deck *deck, const voice_error *error, const char *fallback_detail) {
+void emit_link_error(Deck *deck, voice_result code, const char *detail) {
  deckevent event = event_at(deck, track_error, deck->cur_pos_ms);
- event.fault_severity = error != nullptr && error->kind == error_bad_creds ? error_suspicious : error_common;
+ event.fault_severity = code == voice_bad_creds ? error_suspicious : error_common;
  event.error_domain = deck_error_voice;
- event.error_code = !error ? 0 : (uint32_t)error->kind;
- save_error(deck, &event, text_from(fallback_detail));
+ event.error_code = (uint32_t)code;
+ save_error(deck, &event, text_from(detail));
 }
 void deck_emit_end(Deck *deck, endreason reason, const plr *snapshot) {
  if(!snapshot || !snapshot->track || deck->track_completed) {

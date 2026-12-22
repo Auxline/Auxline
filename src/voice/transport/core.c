@@ -4,7 +4,6 @@
 #include "../dave/context.h"
 #include "../gateway/control.h"
 #include "../gateway/credentials.h"
-#include "../gateway/payload.h"
 #include "../gateway/queue.h"
 #include "crypto.h"
 #include "discovery.h"
@@ -20,9 +19,12 @@
 #include "udp.h"
 #include "../timing.h"
 #include <threads.h>
+#include <unistd.h>
 #include "event-loop.h"
 #include <stdatomic.h>
-#include <string.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <openssl/rand.h>
 void voice_link_notify(VoiceTransport *transport) { wake_notify(transport->wake_signal); }
 void voice_publish(VoiceTransport *transport) {
  publish_voice_status(&transport->status_store, atomic_load_explicit(&transport->connected, memory_order_acquire), atomic_load_explicit(&transport->ready, memory_order_acquire),
@@ -50,7 +52,7 @@ void wake_serve(VoiceTransport *transport) {
  mtx_unlock(&transport->context_mutex);
 }
 static void close_udp(VoiceTransport *transport) {
- voice_udp_close(transport->udp);
+ close(transport->udp);
  transport->udp = voice_bad_udp;
  aead_free(transport->aead_context);
  transport->aead_context = nullptr;
@@ -112,9 +114,9 @@ void voice_schedule_retry(VoiceTransport *transport, voice_retry_error failure) 
  }
  const uint32_t ceiling = retry_delay_s(&transport->retry_backoff);
  const uint32_t span = ceiling / 4U + 1U;
- uint32_t jitter = 0;
- if(span > 1 && !random_uniform(span, &jitter)) jitter = 0;
- const uint32_t delay_seconds = ceiling - (span - 1U) + jitter;
+ uint32_t jitter;
+ RAND_bytes((uint8_t *)&jitter, sizeof(jitter));
+ const uint32_t delay_seconds = ceiling - jitter % span;
  transport->next_attempt_ns = monotonic_ns() + (int64_t)delay_seconds * INT64_C(1'000'000'000);
  transport->reconnecting = true;
  voice_publish(transport);
@@ -134,14 +136,13 @@ void request_retry(VoiceTransport *transport, voice_retry_error failure) {
  else voice_publish(transport);
 }
 bool queue_speaking(VoiceTransport *transport, bool speaking, gateway_control control) {
- uint8_t payload[256];
- size_t payload_length = 0;
- const payload_status status = payload_speaking(speaking, transport->ssrc, payload, sizeof(payload), &payload_length);
- return queue_payload(transport, status, payload, payload_length, control);
+ char payload[64];
+ const int length = snprintf(payload, sizeof(payload), "{\"op\":5,\"d\":{\"speaking\":%d,\"delay\":0,\"ssrc\":%" PRIu32 "}}", speaking, transport->ssrc);
+ return queue_payload(transport, payload, length, control);
 }
 void refresh_speaking(VoiceTransport *transport) {
  if(!transport->speak_refresh_dirty || transport->speak_refresh_pending || !transport->speaking || transport->silence_left || transport->speaking_pending ||
-    !atomic_load_explicit(&transport->ready, memory_order_acquire) || !transport->udp_key_ready || !transport->dave || !dave_send_ready(transport->dave))
+    !atomic_load_explicit(&transport->ready, memory_order_acquire) || !dave_send_ready(transport->dave))
   return;
  const int64_t refresh_deadline = transport->last_speak_refresh_ns + INT64_C(100'000'000);
  if(monotonic_ns() < refresh_deadline) return;
@@ -156,22 +157,19 @@ void send_heartbeat(VoiceTransport *transport) {
   return;
  }
  const int64_t nonce = heartbeat_nonce(&transport->heartbeat_watchdog, wall_ms());
- const int sequence = sequence_ack(&transport->gateway_seq);
- uint8_t payload[256];
- size_t payload_length = 0;
- const payload_status status = payload_heartbeat(nonce, sequence, payload, sizeof(payload), &payload_length);
- if(queue_payload(transport, status, payload, payload_length, control_heartbeat)) {
+ char payload[88];
+ const int length = snprintf(payload, sizeof(payload), "{\"op\":3,\"d\":{\"t\":%" PRId64 ",\"seq_ack\":%d}}", nonce, sequence_ack(&transport->gateway_seq));
+ if(queue_payload(transport, payload, length, control_heartbeat)) {
   transport->heartbeat_due = true;
   transport->pending_heartbeat_nonce = nonce;
   transport->next_heartbeat_ns = monotonic_ns() + (int64_t)transport->heartbeat_ms * INT64_C(1'000'000);
  }
 }
 static void queue_select_udp(VoiceTransport *transport, const discovered_addr *address) {
- uint8_t payload[512];
- size_t payload_length = 0;
- const size_t ip_length = strlen(address->ip);
- const payload_status status = payload_select_udp(address->ip, ip_length, address->port, transport->cipher == aes256gcm, payload, sizeof(payload), &payload_length);
- if(queue_payload(transport, status, payload, payload_length, control_none)) transport->protocol_selected = true;
+ char payload[160];
+ const int length = snprintf(payload, sizeof(payload), "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%s\",\"port\":%u,\"mode\":\"%s\"}}}", address->ip,
+                             (unsigned)address->port, cipher_mode(transport->cipher));
+ if(queue_payload(transport, payload, length, control_none)) transport->protocol_selected = true;
 }
 void voice_sync_ready(VoiceTransport *transport) {
  const bool link_ready = transport->gateway_up && transport->heartbeat_ms > 0 && transport->udp != voice_bad_udp && transport->udp_key_ready;
@@ -188,13 +186,11 @@ void voice_sync_ready(VoiceTransport *transport) {
  set_connected(transport, link_ready);
 }
 bool voice_start_udp(VoiceTransport *transport, const char *host, size_t host_length, int port) {
- if(port < 1 || port > 65535) return false;
  close_udp(transport);
  transport->udp = udp_connect_ipv4(host, host_length, port);
  return transport->udp != voice_bad_udp;
 }
 static void serve_discovery(VoiceTransport *transport, int64_t now_ns) {
- if(transport->udp == voice_bad_udp) return;
  if(discovery_late(&transport->discovery_schedule, now_ns)) {
   request_retry(transport, retry_udp_discovery);
   return;
@@ -224,7 +220,6 @@ static void serve_discovery(VoiceTransport *transport, int64_t now_ns) {
  if(sent == send_fatal_error) request_retry(transport, retry_udp_discovery);
 }
 static void serve_keepalive(VoiceTransport *transport, int64_t now_ns) {
- if(transport->udp == voice_bad_udp) return;
  uint8_t packet[keepalive_size];
  if(!next_keepalive(&transport->udp_keepalive, now_ns, packet)) return;
  const udp_send_result result = udp_send_datagram(transport->udp, packet, sizeof(packet));
@@ -283,13 +278,14 @@ static int64_t serve_interval_us(VoiceTransport *transport, int64_t now_ns, int6
  return clamp_us(frame_left / INT64_C(1000), 10000);
 }
 bool voice_poll_open(VoiceTransport *transport) {
- if(!gateway_ctx_create(transport) || !crypto_random(&transport->rtp_sequence, sizeof(transport->rtp_sequence)) ||
-    !crypto_random(&transport->rtp_timestamp, sizeof(transport->rtp_timestamp))) {
+ if(!gateway_ctx_create(transport)) {
   transport->last_failure = retry_init_error;
   transport->reconnecting = false;
   voice_publish(transport);
   return false;
  }
+ RAND_bytes((uint8_t *)&transport->rtp_sequence, sizeof(transport->rtp_sequence));
+ RAND_bytes((uint8_t *)&transport->rtp_timestamp, sizeof(transport->rtp_timestamp));
  transport->next_attempt_ns = monotonic_ns();
  transport->reactor_due_ns = 0;
  transport->reactor_event = true;
@@ -306,7 +302,6 @@ void voice_poll_close(VoiceTransport *transport) {
  voice_publish(transport);
  mtx_lock(&transport->life_mutex);
  atomic_store_explicit(&transport->started, false, memory_order_release);
- transport->thread_created = false;
  cnd_broadcast(&transport->life_cond);
  mtx_unlock(&transport->life_mutex);
 }

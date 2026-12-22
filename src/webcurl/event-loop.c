@@ -77,7 +77,6 @@ webcurl_result webcurl_loop_wait(webcurl_loop *loop, webcurl_event *out, size_t 
     ssize_t r;
     do { r = read(loop->wake_fd, &value, sizeof(value)); } while(r < 0 && errno == EINTR);
     if(r != (ssize_t)sizeof(value) && !(r < 0 && errno == EAGAIN)) return wc_io_error;
-    flags = 16;
    } else {
     if(events[i].events & EPOLLIN) flags |= wc_readable;
     if(events[i].events & EPOLLOUT) flags |= wc_writable;

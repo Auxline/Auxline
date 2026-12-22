@@ -22,9 +22,9 @@ wb_state *wb_create(void) {
  for(int i = 0; i < n; i++) output[i] = .5f * (scratch[2 * i] + scratch[2 * i + 1]);
  return true;
 }
-int wb_decode48(wb_state *s, const uint8_t *packet, const struct no_packet *p, float *output, int cap, int channels) {
+int wb_decode48(wb_state *s, const uint8_t *packet, const struct no_packet *p, float *output, int channels) {
  const int n = p->frames * p->frame_samples;
- if(!s || !output || n <= 0 || n > 5760 || n > cap || channels < 1 || channels > 2 || p->config < 16) return -1;
+ if(p->config < 16) return -1;
  const bool dtx = p->length[0] <= 1;
  for(int j = 1; j < p->frames; j++)
   if((p->length[j] <= 1) != dtx) return -1;

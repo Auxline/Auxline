@@ -18,8 +18,7 @@ int udp_connect_ipv4(const char *host, size_t host_length, int port) {
  close(socket_handle);
  return voice_bad_udp;
 }
-void voice_udp_close(int socket_handle) { close(socket_handle); }
-static bool temp_socket_error(int error) { return error == EINTR || error == EAGAIN || error == EWOULDBLOCK || error == ENOBUFS; }
+static bool temp_socket_error(int error) { return error == EINTR || error == EAGAIN || error == ENOBUFS; }
 udp_send_result udp_send_datagram(int socket_handle, const uint8_t *packet, size_t packet_length) {
  if(send(socket_handle, packet, packet_length, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0) return udp_send_sent;
  return temp_socket_error(errno) ? send_temp_error : send_fatal_error;

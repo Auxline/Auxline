@@ -55,7 +55,7 @@ int main(void) {
   if(config_set_token(config, token, &error)) log_line(log_info, "youtube", "token saved to auxline.conf");
   else log_line(log_error, "youtube", "token save failed, paste manually: %s", config->token);
  }
- registry = registry_create(registry_cap);
+ registry = registry_create(4096);
  stats = stats_create();
  adapter = adapter_create();
  if(!registry || !stats || !adapter) {
@@ -106,6 +106,6 @@ cleanup:
  free(stats);
  registry_free(registry);
  config_free(config);
- if(!exit_code) { log_line(log_info, "server", "stopped · %s", log_elapsed(stopping).text); }
+ if(!exit_code) log_line(log_info, "server", "stopped · %s", log_elapsed(stopping).text);
  return exit_code;
 }

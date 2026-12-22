@@ -6,7 +6,6 @@ static constexpr size_t discovery_size = 74;
 typedef struct {
  int64_t started_at_ns;
  int64_t next_probe_atns;
- bool active;
 } discovery_schedule_at;
 typedef struct {
  char ip[16];

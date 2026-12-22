@@ -36,10 +36,6 @@ static int bc_search_fetch(void *opaque) {
  fetch_session session = {};
  for(size_t i = lane->begin; i < lane->count; i += lane->stride) {
   bc_search_item *item = &lane->items[i];
-  if(lane->cancelled && lane->cancelled(lane->context)) {
-   item->status = result_cancelled;
-   continue;
-  }
   yyjson_doc *doc = nullptr;
   item->status = bc_details(item->band_id, item->track_id, &session, lane->cancelled, lane->context, &doc, &item->error);
   if(item->status == result_ok && bc_search_parse(item, doc)) {

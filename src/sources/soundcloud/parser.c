@@ -15,7 +15,6 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <threads.h>
@@ -44,11 +43,7 @@ static bool parse_track(yyjson_val *node, trackref *track, char isrc[13], strvie
  if(!search_label(yyjson_obj_get(node, "metadata_artist"), &author)) author = uploader;
  *track = track_base("soundcloud", urn, title, author, length);
  track->uri = link;
- const strview artwork = json_field(node, "artwork_url");
- if(artwork.size) {
-  track->artwork_url = artwork;
-  track->has_artwork_url = true;
- }
+ search_set_artwork(track, json_field(node, "artwork_url"));
  yyjson_val *code = yyjson_obj_get(yyjson_obj_get(node, "publisher_metadata"), "isrc");
  if(!search && !yyjson_is_str(code)) code = yyjson_obj_get(node, "isrc");
  search_set_isrc(track, code, isrc);
@@ -133,13 +128,12 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
   return error_bad_media(error, "invalid soundcloud response");
  }
  const int length = snprintf(identifier, sizeof(identifier), "soundcloud:playlists:%" PRIu64, id);
- if((size_t)length >= sizeof(identifier)) return result_bad_arg;
  const size_t available = yyjson_arr_size(items);
  uint64_t total = available;
  json_uint(yyjson_obj_get(node, "track_count"), &total);
  collection_view collection = {.kind = yyjson_is_true(yyjson_obj_get(node, "is_album")) ? collection_album : collection_playlist,
                                .has_total = true,
-                               .source_name = {"soundcloud", 10},
+                               .source_name = text_from("soundcloud"),
                                .identifier = {identifier, (size_t)length},
                                .uri = {normalized, norm_length},
                                .total_tracks = total};
@@ -169,8 +163,7 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
   if(!results_add_track(result, &track)) return error_oom(error);
  }
  remaining = limit - first;
- size_t alloc_size;
- if(remaining && (ckd_mul(&alloc_size, remaining, sizeof(*entries)) || !(entries = calloc(1, alloc_size)))) return error_oom(error);
+ if(remaining && !(entries = calloc(remaining, sizeof(*entries)))) return error_oom(error);
  for(size_t i = 0; i < remaining; ++i) {
   yyjson_val *item = yyjson_arr_get(items, first + i);
   if(!yyjson_obj_get(item, "title")) (void)item_id(item, &entries[i].id);
@@ -200,7 +193,7 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
   for(size_t i = 0; i < started; ++i) thrd_join(threads[i], nullptr);
   for(size_t i = 0; i < count; ++i) {
    if(batches[i].status != result_ok) {
-    if(error) *error = batches[i].error;
+    *error = batches[i].error;
     return batches[i].status;
    }
    const media_result status = append_batch(result, &batches[i], error);

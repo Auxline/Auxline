@@ -25,12 +25,8 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
  const yyjson_val *data = yyjson_obj_get(root, "d");
  switch(opcode) {
  case 8: {
-  int interval = 0;
-  const yyjson_val *version = yyjson_obj_get(data, "v");
-  uint64_t gateway_version = 8;
-  if(transport->heartbeat_ms || !heartbeat_interval(yyjson_obj_get(data, "heartbeat_interval"), &interval) ||
-     (version && (!gateway_unsigned(version, 8, &gateway_version) || gateway_version != 8)))
-   goto invalid;
+  const int interval = (int)yyjson_get_num(yyjson_obj_get(data, "heartbeat_interval"));
+  if(interval <= 0) goto invalid;
   transport->heartbeat_ms = interval;
   transport->next_heartbeat_ns = monotonic_ns();
   send_heartbeat(transport);
@@ -66,8 +62,8 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
    aes_advertised |= yyjson_equals_str(mode, "aead_aes256_gcm_rtpsize");
    xchacha_offered |= yyjson_equals_str(mode, "aead_xchacha20_poly1305_rtpsize");
   }
-  const voice_cipher selected_cipher = pick_cipher(aes_advertised, xchacha_offered);
-  if(!transport->dave || selected_cipher == voice_cipher_none || !voice_start_udp(transport, ip, ip_length, (int)port_value)) {
+  const voice_cipher selected_cipher = aes_advertised ? aes256gcm : xchacha_offered ? xchacha20poly1305 : voice_cipher_none;
+  if(selected_cipher == voice_cipher_none || !voice_start_udp(transport, ip, ip_length, (int)port_value)) {
    request_retry(transport, retry_udp_link);
    break;
   }
@@ -81,13 +77,10 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
  case 4: {
   const yyjson_val *mode = yyjson_obj_get(data, "mode");
   uint64_t version_value = 0;
-  const char *expected_mode = transport->cipher == aes256gcm ? "aead_aes256_gcm_rtpsize" : "aead_xchacha20_poly1305_rtpsize";
-  uint8_t secret[crypto_key_bytes] = {};
-  const uint16_t max_dave_version = dave_max_version(transport->dave);
-  const bool valid_version = uint_field(data, "dave_protocol_version", max_dave_version, &version_value);
+  uint8_t secret[crypto_key_bytes];
+  const bool valid_version = uint_field(data, "dave_protocol_version", dave_max_version, &version_value);
   const bool valid_secret = gateway_read_key(data, secret);
-  if(!transport->protocol_selected || transport->udp == voice_bad_udp || transport->udp_key_ready || transport->aead_context || transport->cipher == voice_cipher_none ||
-     !yyjson_equals_str(mode, expected_mode) || !valid_version || !valid_secret) {
+  if(!transport->protocol_selected || transport->udp_key_ready || !yyjson_equals_str(mode, cipher_mode(transport->cipher)) || !valid_version || !valid_secret) {
    request_retry(transport, retry_crypto_error);
    break;
   }
@@ -114,12 +107,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   size_t user_index = 0;
   size_t user_max = 0;
   const yyjson_val *user = nullptr;
-  yyjson_arr_foreach(user_ids, user_index, user_max, user) {
-   const char *text = yyjson_get_str(user);
-   const size_t user_length = yyjson_get_len(user);
-   if(!yyjson_is_str(user) || !gateway_snowflake(text, user_length, nullptr)) goto invalid;
-   dave_user_joined(transport->dave, text, user_length);
-  }
+  yyjson_arr_foreach(user_ids, user_index, user_max, user) dave_user_joined(transport->dave, yyjson_get_str(user), yyjson_get_len(user));
   voice_sync_ready(transport);
   break;
  }
@@ -127,7 +115,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   if(sequence_valid && !sequence_fresh) break;
   const yyjson_val *user = yyjson_obj_get(data, "user_id");
   if(yyjson_is_str(user) && yyjson_get_len(user) && transport->speaking && !transport->silence_left && !transport->speaking_pending &&
-     atomic_load_explicit(&transport->ready, memory_order_acquire) && transport->udp_key_ready && transport->dave && dave_send_ready(transport->dave)) {
+     atomic_load_explicit(&transport->ready, memory_order_acquire) && dave_send_ready(transport->dave)) {
    transport->speak_refresh_dirty = true;
    refresh_speaking(transport);
   }
@@ -136,10 +124,8 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
  case 13: {
   if(sequence_valid && !sequence_fresh) break;
   const yyjson_val *user = yyjson_obj_get(data, "user_id");
-  const char *user_id = yyjson_get_str(user);
-  const size_t user_id_length = yyjson_get_len(user);
-  if(!transport->dave || !gateway_snowflake(user_id, user_id_length, nullptr)) goto invalid;
-  dave_user_left(transport->dave, user_id, user_id_length);
+  if(!transport->dave) goto invalid;
+  dave_user_left(transport->dave, yyjson_get_str(user), yyjson_get_len(user));
   voice_sync_ready(transport);
   break;
  }
@@ -152,8 +138,7 @@ void gateway_on_json(VoiceTransport *transport, const uint8_t *bytes, size_t len
   uint64_t epoch = 0;
   const bool has_transition = yyjson_obj_get(data, "transition_id") != nullptr;
   const bool transition_valid = (opcode == 24 && !has_transition) || uint_field(data, "transition_id", UINT16_MAX, &transition_id);
-  const uint16_t max_version = dave_max_version(transport->dave);
-  const bool version_valid = opcode == 22 || uint_field(data, "protocol_version", max_version, &version);
+  const bool version_valid = opcode == 22 || uint_field(data, "protocol_version", dave_max_version, &version);
   const bool epoch_valid = opcode != 24 || (uint_field(data, "epoch", UINT32_MAX, &epoch) && epoch && (has_transition || epoch == 1));
   if(!transport->dave || !transition_valid || !version_valid || !epoch_valid) goto invalid;
   if(opcode == 21) dave_prepare(transport->dave, (int)transition_id, (uint16_t)version);

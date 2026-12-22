@@ -113,7 +113,7 @@ media_result audius_media(sources_host *host, strview id, uint32_t, strview, med
  if(status != result_ok) return status;
  if(audius_available(yyjson_obj_get(yyjson_doc_get_root(doc), "data"))) {
   n = snprintf(buffer, sizeof(buffer), "https://api.audius.co/v1/tracks/%.*s/stream?app_name=Auxline", (int)id.size, id.data);
-  if(n > 0 && (size_t)n < sizeof(buffer)) url = text_from(buffer);
+  if((size_t)n < sizeof(buffer)) url = text_from(buffer);
  }
  status = publish_mp3(host, url, error);
  yyjson_doc_free(doc);

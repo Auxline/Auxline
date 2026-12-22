@@ -6,7 +6,7 @@ static inline bool url_chars_ok(strview value) { return value.data && url_text_o
 static inline bool valid_id(strview id) {
  if(!id.size) return false;
  for(size_t index = 0; index < id.size; ++index) {
-  if(id.data[index] < '0' || id.data[index] > '9') return false;
+  if(!ascii_digit((unsigned char)id.data[index])) return false;
  }
  return true;
 }

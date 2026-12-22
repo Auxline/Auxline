@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mp3-stream-decoder.h"
 #include "id3-smpb.h"
-#include <math.h>
 #include <string.h>
 static iorc fill_input(mp3_stream_decoder *decoder, size_t wanted) { return mp3_fill(&decoder->input, decoder->io, nullptr, wanted); }
 static bool account_id3_tag(mp3_stream_decoder *decoder, uint64_t bytes) {
@@ -95,17 +94,7 @@ iorc mp3_stream_dec_read(mp3_stream_decoder *decoder, float *pcm, size_t *frames
   const uint8_t *data = decoder->input.bytes + decoder->input.start;
   l3_frame_info info = {};
   const int samples = l3_decode(&decoder->layer3, data, (int)decode_size, pcm, &info);
-  if((size_t)info.frame_bytes > decode_size) return io_failure;
-  const size_t junk = info.hz == 0 ? (size_t)info.frame_bytes : (size_t)info.frame_offset;
-  if(!info.hz && !info.frame_bytes) {
-   if(decoder->input.eof) return decoder->sample_rate ? io_eof : io_no_source;
-   if(decoder->input.size < sizeof(decoder->input.bytes)) {
-    status = fill_input(decoder, sizeof(decoder->input.bytes));
-    if(status != io_ok) return status;
-    continue;
-   }
-  }
-  const size_t discarded = info.hz == 0 && info.frame_bytes == 0 ? decode_size : junk;
+  const size_t discarded = (size_t)(info.hz ? info.frame_offset : info.frame_bytes);
   if(!decoder->sample_rate) {
    if(discarded > 64ULL * 1024ULL - decoder->junk_bytes) return io_no_source;
    decoder->junk_bytes += discarded;
@@ -117,7 +106,7 @@ iorc mp3_stream_dec_read(mp3_stream_decoder *decoder, float *pcm, size_t *frames
    mp3_consume(&decoder->input, discarded);
    continue;
   }
-  if(info.layer != 3 || info.hz < 8000 || info.hz > 48000 || info.channels < 1 || info.channels > 2) return io_no_source;
+  if(info.layer != 3) return io_no_source;
   if(decoder->sample_rate && ((uint32_t)info.hz != decoder->sample_rate || (uint32_t)info.channels != decoder->channels)) return io_no_source;
   bool info_frame = false;
   if(!decoder->sample_rate) {
@@ -133,7 +122,7 @@ iorc mp3_stream_dec_read(mp3_stream_decoder *decoder, float *pcm, size_t *frames
   decoder->sample_rate = (uint32_t)info.hz;
   decoder->channels = (uint32_t)info.channels;
   if(info_frame) continue;
-  if(samples <= 0) {
+  if(!samples) {
    l3_header header;
    if(!l3_parse_header(data + info.frame_offset, &header)) continue;
    *frames = header.frame_samples;
@@ -143,10 +132,7 @@ iorc mp3_stream_dec_read(mp3_stream_decoder *decoder, float *pcm, size_t *frames
   *frames = (size_t)samples;
   const size_t values = *frames * decoder->channels;
   const float scale = decoder->sample_rate == pcm_rate ? 1.0f : 32768.0f;
-  for(size_t index = 0; index < values; ++index) {
-   if(!isfinite(pcm[index])) return io_failure;
-   pcm[index] *= scale;
-  }
+  for(size_t index = 0; index < values; ++index) pcm[index] *= scale;
   return io_ok;
  }
  return io_failure;

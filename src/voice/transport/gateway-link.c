@@ -4,7 +4,9 @@
 #include "send.h"
 #include "../gateway/control.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <yyjson.h>
 static bool queue_ws(VoiceTransport *transport, int opcode, const uint8_t *payload, size_t payload_length, gateway_control control) {
  if(!transport->gateway_up || !transport->client) return false;
  if(!queue_push_gw(&transport->pending_ws, opcode, payload, payload_length, control)) {
@@ -13,34 +15,36 @@ static bool queue_ws(VoiceTransport *transport, int opcode, const uint8_t *paylo
  }
  return true;
 }
-bool queue_payload(VoiceTransport *transport, payload_status status, const uint8_t *payload, size_t payload_length, gateway_control control) {
- if(status != payload_ok || !payload_length) {
-  request_retry(transport, retry_protocol_error);
-  return false;
- }
- return queue_ws(transport, -1, payload, payload_length, control);
+bool queue_payload(VoiceTransport *transport, const char *payload, int length, gateway_control control) {
+ return queue_ws(transport, -1, (const uint8_t *)payload, (size_t)length, control);
 }
 static void dave_send_binary(void *user_data, uint8_t opcode, const uint8_t *data, size_t length) {
  VoiceTransport *transport = (VoiceTransport *)user_data;
- if(!length) return;
  queue_ws(transport, opcode, data, length, control_none);
 }
 static void dave_send_json(void *user_data, int opcode, int transition_id) {
- VoiceTransport *transport = (VoiceTransport *)user_data;
- if(transition_id < 0 || transition_id > UINT16_MAX || opcode < 0 || opcode > 255) return;
- uint8_t payload[128];
- const int length = snprintf((char *)payload, sizeof(payload), "{\"op\":%d,\"d\":{\"transition_id\":%d}}", opcode, transition_id);
- queue_payload(transport, length > 0 && (size_t)length < sizeof(payload) ? payload_ok : payload_invalid_in, payload, (size_t)length, control_none);
+ char payload[64];
+ const int length = snprintf(payload, sizeof(payload), "{\"op\":%d,\"d\":{\"transition_id\":%d}}", opcode, transition_id);
+ queue_payload(user_data, payload, length, control_none);
 }
 static void queue_identify(VoiceTransport *transport) {
- if(!transport->dave) return;
  const gateway_creds *credentials = &transport->credentials;
- uint8_t payload[2U * (4096UL + 512UL) + 256U];
- size_t payload_length = 0;
- const payload_status status = payload_identify(credentials->guild_id, strlen(credentials->guild_id), credentials->bot_user_id, strlen(credentials->bot_user_id),
-                                                credentials->auth + credentials->token_length + 1U, credentials->session_length, credentials->auth, credentials->token_length,
-                                                dave_max_version(transport->dave), payload, sizeof(payload), &payload_length);
- queue_payload(transport, status, payload, payload_length, control_none);
+ yyjson_mut_doc *document = yyjson_mut_doc_new(nullptr);
+ yyjson_mut_val *root = yyjson_mut_obj(document);
+ yyjson_mut_doc_set_root(document, root);
+ yyjson_mut_obj_add_int(document, root, "op", 0);
+ yyjson_mut_val *data = yyjson_mut_obj_add_obj(document, root, "d");
+ yyjson_mut_obj_add_int(document, data, "max_dave_protocol_version", dave_max_version);
+ yyjson_mut_obj_add_str(document, data, "server_id", credentials->guild_id);
+ yyjson_mut_obj_add_str(document, data, "user_id", credentials->bot_user_id);
+ yyjson_mut_obj_add_strn(document, data, "session_id", credentials->auth + credentials->token_length + 1U, credentials->session_length);
+ yyjson_mut_obj_add_strn(document, data, "token", credentials->auth, credentials->token_length);
+ size_t length;
+ char *payload = yyjson_mut_write(document, 0, &length);
+ yyjson_mut_doc_free(document);
+ if(payload) queue_payload(transport, payload, (int)length, control_none);
+ else request_retry(transport, retry_protocol_error);
+ free(payload);
 }
 static void close_gateway(VoiceTransport *transport) {
  resolve_release(transport->resolution);
@@ -98,8 +102,12 @@ void gateway_ctx_free(VoiceTransport *transport) {
  SSL_CTX_free(transport->tls_context);
  transport->tls_context = nullptr;
 }
+static webcurl_url endpoint_url(const gateway_endpoint *endpoint) {
+ webcurl_url url = {.port = (uint16_t)endpoint->port, .tls = true};
+ memcpy(url.host, endpoint->host, endpoint->host_length + 1U);
+ return url;
+}
 void gateway_open(VoiceTransport *transport) {
- if(!transport->context || transport->client || transport->upgrade || transport->resolution || transport->terminal_close || transport->nonce_unusable) return;
  reset_conn(transport);
  transport->gateway_invalid = false;
  backoff_attempt(&transport->retry_backoff);
@@ -109,8 +117,7 @@ void gateway_open(VoiceTransport *transport) {
   voice_schedule_retry(transport, retry_init_error);
   return;
  }
- webcurl_url url = {.port = (uint16_t)transport->credentials.endpoint.port, .tls = true};
- memcpy(url.host, transport->credentials.endpoint.host, transport->credentials.endpoint.host_length + 1U);
+ const webcurl_url url = endpoint_url(&transport->credentials.endpoint);
  transport->resolution = resolve_start(&url, transport->context);
  if(!transport->resolution) {
   gateway_failed(transport, retry_gateway_conn);
@@ -125,8 +132,7 @@ static void serve_resolve(VoiceTransport *transport) {
  const webcurl_result resolved = resolve_poll(transport->resolution, &addresses, &count);
  if(resolved == wc_more) return;
  if(resolved != wc_ok) goto fail;
- webcurl_url url = {.port = (uint16_t)transport->credentials.endpoint.port, .tls = true};
- memcpy(url.host, transport->credentials.endpoint.host, transport->credentials.endpoint.host_length + 1U);
+ const webcurl_url url = endpoint_url(&transport->credentials.endpoint);
  char authority[url_host_max + 8U];
  size_t auth_len;
  if(webcurl_url_authority(&url, authority, sizeof(authority), &auth_len) != wc_ok) goto fail;
@@ -172,10 +178,7 @@ static void gateway_sent(VoiceTransport *transport) {
  const gateway_control control = transport->sending_control;
  transport->control_valid = false;
  if(control == control_heartbeat) {
-  if(!transport->heartbeat_due || !heartbeat_sent(&transport->heartbeat_watchdog, transport->pending_heartbeat_nonce, monotonic_ns())) {
-   request_retry(transport, retry_heartbeat_timeout);
-   return;
-  }
+  heartbeat_sent(&transport->heartbeat_watchdog, transport->pending_heartbeat_nonce, monotonic_ns());
   transport->heartbeat_due = false;
   transport->pending_heartbeat_nonce = 0;
  } else if(control == speaking_start) {
@@ -222,7 +225,7 @@ void gateway_serve(VoiceTransport *transport, bool *drain_pending) {
   if(!wait_interest(result, &interest)) goto failure;
   if(!ws_conn_queued(transport->client)) gateway_sent(transport);
   if(!transport->gateway_invalid && !transport->control_valid && !ws_conn_queued(transport->client)) {
-   if(!transport->outgoing.bytes && !queue_empty_gw(&transport->pending_ws) && !queue_pop_gw(&transport->pending_ws, &transport->outgoing)) goto failure;
+   if(!transport->outgoing.bytes && !queue_empty_gw(&transport->pending_ws)) queue_pop_gw(&transport->pending_ws, &transport->outgoing);
    if(transport->outgoing.bytes) {
     gateway_message *message = &transport->outgoing;
     result = ws_conn_send(transport->client, message->binary ? 2 : 1, (webcurl_bytes){message->bytes, message->length});

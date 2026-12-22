@@ -269,7 +269,7 @@ void deck_tick(Service *service, uint64_t now_ms) {
   if(check_watchdog && !entry->stop_requested && !entry->pending.player) deck_stuck_tick(entry->deck, now_ms);
   deck_drain(service, entry, now_ms, deliver_events);
   if(!keeps_update(retry_update(service, entry, now_ms))) request_entry_stop(entry, false);
-  if(!entry->stop_requested || !deck_finished(entry->deck) || deck_free(entry->deck) != deck_ok) {
+  if(!entry->stop_requested || !deck_finished(entry->deck) || !deck_free(entry->deck)) {
    ++index;
    continue;
   }
@@ -311,23 +311,13 @@ bool destroy_decks(Service *service) {
    remove_deck(service, 0);
    continue;
   }
-  while(!deck_finished(entry->deck)) {
+  for(;;) {
    const uint64_t now_ms = mono_ms();
    if(now_ms >= shutdown_by_ms) return false;
    deck_drain(service, entry, now_ms, false);
+   if(deck_finished(entry->deck) && deck_free(entry->deck)) break;
    deck_sleep();
   }
-  deckstatus destroy_status = deck_unready;
-  for(;;) {
-   const uint64_t now_ms = mono_ms();
-   if(now_ms >= shutdown_by_ms) break;
-   deck_drain(service, entry, now_ms, false);
-   destroy_status = deck_free(entry->deck);
-   if(destroy_status == deck_ok) break;
-   if(destroy_status != deck_unready && destroy_status != deck_thread) break;
-   deck_sleep();
-  }
-  if(destroy_status != deck_ok) return false;
   remove_deck(service, 0);
  }
  atomic_store_explicit(&service->events_pending, false, memory_order_release);

@@ -5,8 +5,8 @@
 #include <string.h>
 int mp4_uint(mp4_bytes bytes, size_t offset, unsigned width, uint64_t *value) {
  *value = 0;
- if(width > 8 || offset > bytes.size || width > bytes.size - offset) return 0;
- if(width) *value = read_be(bytes.data + offset, width);
+ if(offset > bytes.size || width > bytes.size - offset) return 0;
+ *value = read_be(bytes.data + offset, width);
  return 1;
 }
 int mp4_box_decode(const uint8_t *bytes, size_t has_header, uint64_t total_available, mp4_box_header *result) {
@@ -31,11 +31,9 @@ static int mp4_find_desc(mp4_bytes parent, uint8_t tag, mp4_bytes *descriptor) {
  *descriptor = (mp4_bytes){};
  const uint8_t *bytes = parent.data;
  const size_t length = parent.size;
- if(length && !bytes) return mp4_bad_aac;
  size_t position = 0;
- unsigned count = 0;
  while(position < length) {
-  if(count++ >= 256 || length - position < 2) return mp4_bad_aac;
+  if(length - position < 2) return mp4_bad_aac;
   const uint8_t type = bytes[position++];
   uint32_t descriptor_length = 0;
   int terminated = 0;
@@ -57,41 +55,8 @@ static int mp4_find_desc(mp4_bytes parent, uint8_t tag, mp4_bytes *descriptor) {
  }
  return descriptor->data ? mp4aac_desc_ok : mp4_aac_unsupported;
 }
-int mp4_edits_decode(const uint8_t *bytes, size_t length, uint32_t movie_rate, uint32_t audio_rate, uint64_t current_length, uint64_t timeline_limit, uint64_t *sample_start,
-                     uint64_t *sample_length) {
- *sample_start = 0;
- *sample_length = 0;
- const mp4_bytes edits = {bytes, length};
- if(!movie_rate || !audio_rate) return mp4_edits_invalid;
- uint64_t version = 0;
- uint64_t entries = 0;
- if(!mp4_uint(edits, 0, 1, &version) || !mp4_uint(edits, 4, 4, &entries)) return mp4_edits_invalid;
- if(version > 1) return mp4_edits_unsupported;
- const unsigned width = version == 0 ? 4 : 8;
- if(!entries) {
-  if(length != 8) return mp4_edits_invalid;
-  *sample_length = current_length;
-  return 0;
- }
- const size_t edit_size = width * 2U + 4U;
- if(entries > 2 || length != 8U + entries * edit_size) return mp4_edits_unsupported;
- if(entries == 2 && read_be(bytes + 8 + width, width) != (width == 4 ? UINT32_MAX : UINT64_MAX)) return mp4_edits_unsupported;
- const uint8_t *entry = bytes + 8U + (size_t)(entries - 1U) * edit_size;
- const uint64_t media_duration = read_be(entry, width), media_start = read_be(entry + width, width);
- const uint32_t media_rate = read_be32(entry + width * 2);
- if(media_rate != UINT32_C(0x00010000)) return mp4_edits_unsupported;
- if(media_start >= current_length || !media_duration || media_duration > timeline_limit || media_duration > (UINT64_MAX - movie_rate / 2) / audio_rate) return mp4_edits_invalid;
- const uint64_t samples = (media_duration * audio_rate + movie_rate / 2) / movie_rate;
- const uint64_t available = current_length - media_start;
- const uint64_t clipped = samples < available ? samples : available;
- if(!clipped) return mp4_edits_invalid;
- *sample_start = media_start;
- *sample_length = clipped;
- return 0;
-}
 int mp4_child_view(mp4_bytes parent, uint32_t type, mp4_bytes *child) {
  *child = (mp4_bytes){};
- if(parent.size && !parent.data) return -1;
  size_t offset = 0;
  int found = 0;
  while(offset < parent.size) {

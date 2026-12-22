@@ -105,10 +105,6 @@ media_result yt_innertube(sources_host *host, yt_client client, const char *endp
  if(status != result_ok) return status;
  yyjson_doc *doc = json_parse(body);
  reply_free(owner);
- if(sources_cancelled(host)) {
-  yyjson_doc_free(doc);
-  return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- }
  if(!doc || yyjson_obj_get(yyjson_doc_get_root(doc), "error")) {
   yyjson_doc_free(doc);
   return error_set(error, media_rejected, bad_media_err, "invalid youtube response");
@@ -130,7 +126,6 @@ yyjson_val *yt_selected_content(yyjson_val *tabs, bool strict) {
  return selected;
 }
 media_result yt_music_search(sources_host *host, strview query, media_error_view *error) {
- query = yt_trim(query);
  if(!query.size) return error_set(error, result_bad_arg, bad_media_err, "invalid youtube music request");
  yyjson_doc *doc = nullptr;
  media_result status = yt_innertube(host, yt_music, "search", "query", query, "EgWKAQIIAWoKEAoQAxAEEAkQBQ==", (strview){}, &doc, error);

@@ -69,7 +69,7 @@ static bool load_cancelled(Deck *deck) {
  defer mtx_unlock(&deck->state_mutex);
  return deck_has_pending(deck) && deck->pending_supersedes;
 }
-static bool deck_net_error(const media_error_view *error) { return error->detail.data != nullptr && error->code == error_network; }
+static bool deck_net_error(const media_error_view *error) { return error->detail.data && error->code == error_network; }
 int64_t resume_pos(const Deck *deck) {
  if(deck->has_pending_frame) return (int64_t)(deck->pending_frame.sample_pos / (pcm_rate / 1000U));
  if(deck->frame_pos_count) {

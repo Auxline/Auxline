@@ -52,7 +52,6 @@ struct Deck {
  media_pipeline *pipeline;
  VoiceTransport *transport;
  VoiceWakeSignal *wake_signal;
- bool teardown_reported;
  deck_queue event_queue;
  atomic_uint_fast64_t lyrics_next_ms;
  atomic_bool levels_ready;
@@ -116,7 +115,7 @@ static inline void pending_frame_set(Deck *deck, bool pending) {
  atomic_store_explicit(&deck->watchdog.pending_frame, pending, memory_order_release);
 }
 static inline bool deck_has_pending(const Deck *deck) { return atomic_load_explicit(&deck->pending_snapshot, memory_order_relaxed) != nullptr; }
-static inline bool deck_is_stopping(const Deck *deck) { return !deck || atomic_load_explicit(&deck->stop_requested, memory_order_acquire); }
+static inline bool deck_is_stopping(const Deck *deck) { return atomic_load_explicit(&deck->stop_requested, memory_order_acquire); }
 void reset_link_queue(Deck *deck);
 void deck_dog_publish(Deck *deck, bool force, bool resume);
 void deck_schedule_ready(Deck *deck);

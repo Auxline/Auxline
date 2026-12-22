@@ -35,6 +35,7 @@ struct sender *sender_new(const uint8_t base[16]) {
  return s;
 }
 void sender_free(struct sender *s) {
+ if(!s) return;
  EVP_AEAD_CTX_cleanup(&s->aead);
  OPENSSL_cleanse(s, sizeof(*s));
  free(s);

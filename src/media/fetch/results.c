@@ -101,9 +101,7 @@ bool results_has_id(const results_builder *result, strview id) {
   if(text_equal(result->view.tracks[index].identifier, id)) return true;
  return false;
 }
-void results_set_partial(results_builder *result, bool partial) {
- if(result) result->view.partial = partial;
-}
+void results_set_partial(results_builder *result, bool partial) { result->view.partial = partial; }
 void results_select(results_builder *result, int32_t selected) { result->view.selected_track = selected; }
 void results_view(const results_builder *result, load_result_view *view) {
  if(!result->view.track_count) {

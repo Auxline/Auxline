@@ -33,18 +33,18 @@ static void send_update(Service *service, const struct ServiceDeck *entry, uint6
 }
 strview end_reason_of(endreason reason) {
  switch(reason) {
- case end_finished: return (strview){"finished", sizeof("finished") - 1U};
- case end_replaced: return (strview){"replaced", sizeof("replaced") - 1U};
- case end_stopped: return (strview){"stopped", sizeof("stopped") - 1U};
- case end_failed: return (strview){"loadFailed", sizeof("loadFailed") - 1U};
+ case end_finished: return text_from("finished");
+ case end_replaced: return text_from("replaced");
+ case end_stopped: return text_from("stopped");
+ case end_failed: return text_from("loadFailed");
  case end_cleanup:
  default: return text_from("cleanup");
  }
 }
 static strview error_severity(errorseverity severity) {
  switch(severity) {
- case error_suspicious: return (strview){"suspicious", sizeof("suspicious") - 1U};
- case error_fault: return (strview){"fault", sizeof("fault") - 1U};
+ case error_suspicious: return text_from("suspicious");
+ case error_fault: return text_from("fault");
  case error_common:
  default: return text_from("common");
  }

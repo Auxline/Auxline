@@ -9,7 +9,7 @@
 bool url_append_encoded(char *output, size_t capacity, size_t *length, strview input) {
  static constexpr char hex[] = "0123456789ABCDEF";
  size_t end = *length;
- if(end >= capacity || (!input.data && input.size)) return false;
+ if(end >= capacity) return false;
  for(size_t i = 0; i < input.size; ++i) {
   const unsigned char c = (unsigned char)input.data[i];
   const bool plain = ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~';

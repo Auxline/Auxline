@@ -137,7 +137,6 @@ void web_transfer_finish(web_transfer *transfer) {
 }
 bool web_reusable(const web_transfer *transfer) { return transfer && http_client_reusable(transfer->client); }
 webcurl_result web_transfer_restart(web_transfer *transfer, const webcurl_request *request, const media_web_check *check, int64_t deadline) {
- if(transfer->resolution) return wc_invalid;
  const webcurl_result checked = web_check_deadline(check, deadline);
  if(checked != wc_ok) return checked;
  return http_client_begin(transfer->client, request);
@@ -169,10 +168,7 @@ webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *
  transfer->client = http_client_create(stream, http_max_head, http_max_head, 16384);
  stream = nullptr;
  if(!transfer->client) return wc_nomem;
- if(allow_icy) {
-  result = client_allow_icy(transfer->client);
-  if(result != wc_ok) return result;
- }
+ if(allow_icy) client_allow_icy(transfer->client);
  result = http_client_begin(transfer->client, request);
  if(result != wc_ok) return result;
  transfer->loop = webcurl_loop_create();

@@ -71,9 +71,9 @@ static void complete(void *data, media_result status, const media_load_result *r
   }
  } else {
   if(error && error->detail.data) failure = *error;
-  else if(status == media_unsupported) { failure.code = error_no_source; }
+  else if(status == media_unsupported) failure.code = error_no_source;
   if(status != media_unsupported) {
-   const strview reason = failure.detail.size ? failure.detail : (strview){"unsupported source", 18};
+   const strview reason = failure.detail.size ? failure.detail : text_from("source resolver unavailable");
    log_line(log_warn, "load", "failed · %s · %.*s", log_id(request->identifier), (int)reason.size, reason.data);
   }
   ok = reply_load_failure(failure.code, &body);
@@ -86,7 +86,7 @@ void load_tracks(media_resolver *resolver, strview query, bool v1, ws_reply *res
  char identifier[ref_max_bytes];
  size_t size;
  if(!route_track(query, "identifier", identifier, sizeof(identifier), &size)) {
-  send_status(response, v1, 400, "Bad Request", "Missing or invalid identifier");
+  send_status(response, v1, 400, "Bad Request", "missing or invalid identifier");
   return;
  }
  loadrequest *request = calloc(1, sizeof(*request) + size + 1U);

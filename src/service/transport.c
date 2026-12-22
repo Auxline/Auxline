@@ -142,7 +142,7 @@ void stop_catalog(ServiceAdapter *adapter) {
 }
 bool free_catalog(ServiceAdapter *adapter) {
  if(!adapter) return true;
- if(adapter->service || resolver_release(adapter->resolver) != result_ok) return false;
+ if(resolver_release(adapter->resolver) != result_ok) return false;
  free(adapter->catalog);
  lyrics_free(adapter->lyrics);
  return true;

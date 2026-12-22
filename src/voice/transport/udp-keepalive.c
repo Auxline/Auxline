@@ -28,6 +28,6 @@ bool next_keepalive(keepalive_schedule *schedule, int64_t now_ns, uint8_t packet
 }
 int64_t voice_idle_ns(int64_t now_ns, int64_t normal_by_ns, bool has_keepalive_left, int64_t keepalive_left_ns) {
  int64_t remaining_ns = time_diff_sat(normal_by_ns, now_ns);
- if(has_keepalive_left && keepalive_left_ns < remaining_ns) remaining_ns = keepalive_left_ns > 0 ? keepalive_left_ns : 0;
+ if(has_keepalive_left && keepalive_left_ns < remaining_ns) remaining_ns = keepalive_left_ns;
  return remaining_ns;
 }

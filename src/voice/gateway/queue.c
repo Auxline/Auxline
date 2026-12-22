@@ -20,12 +20,10 @@ bool queue_push_gw(gateway_queue *queue, int opcode, const uint8_t *payload, siz
  ++queue->count;
  return true;
 }
-bool queue_pop_gw(gateway_queue *queue, gateway_message *message) {
- if(message->bytes || !queue->count) return false;
+void queue_pop_gw(gateway_queue *queue, gateway_message *message) {
  *message = queue->messages[queue->head];
  queue->head = (queue->head + 1) % queue_cap_gw;
  --queue->count;
- return true;
 }
 bool queue_empty_gw(const gateway_queue *queue) { return queue->count == 0; }
 void gateway_message_clear(gateway_message *message) {

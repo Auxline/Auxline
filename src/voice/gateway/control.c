@@ -47,12 +47,10 @@ int64_t heartbeat_nonce(const heartbeat_watch *watchdog, int64_t now_ms) {
  const int64_t next = watchdog->last_sent + 1;
  return now_ms > next ? now_ms : next;
 }
-bool heartbeat_sent(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns) {
- if(!heartbeat_ok(watchdog) || nonce < 0 || (watchdog->has_last_sent && nonce <= watchdog->last_sent)) return false;
+void heartbeat_sent(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns) {
  watchdog->pending[watchdog->count++] = (heartbeat_pending){nonce, now_ns};
  watchdog->last_sent = nonce;
  watchdog->has_last_sent = true;
- return true;
 }
 bool heartbeat_ack(heartbeat_watch *watchdog, int64_t nonce, int64_t now_ns, int64_t *rtt_ms) {
  size_t match = 0;

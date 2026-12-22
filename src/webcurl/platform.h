@@ -12,4 +12,4 @@ int socket_error(int fd, int *error);
 ssize_t socket_read(int fd, void *data, size_t length);
 ssize_t socket_write(int fd, const void *data, size_t length);
 static inline bool was_interrupted(void) { return errno == EINTR; }
-static inline bool would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK; }
+static inline bool would_block(void) { return errno == EAGAIN; }

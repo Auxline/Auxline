@@ -6,14 +6,10 @@
 void discovery_begin(discovery_schedule_at *schedule, int64_t now_ns) {
  schedule->started_at_ns = now_ns;
  schedule->next_probe_atns = now_ns;
- schedule->active = true;
 }
-bool discovery_late(const discovery_schedule_at *schedule, int64_t now_ns) {
- if(!schedule->active || now_ns < schedule->started_at_ns) return false;
- return time_diff_sat(now_ns, schedule->started_at_ns) >= INT64_C(15'000'000'000);
-}
+bool discovery_late(const discovery_schedule_at *schedule, int64_t now_ns) { return time_diff_sat(now_ns, schedule->started_at_ns) >= INT64_C(15'000'000'000); }
 bool udp_probe_due(discovery_schedule_at *schedule, int64_t now_ns) {
- if(!schedule->active || discovery_late(schedule, now_ns) || now_ns < schedule->next_probe_atns) return false;
+ if(now_ns < schedule->next_probe_atns) return false;
  schedule->next_probe_atns = now_ns + INT64_C(500'000'000);
  return true;
 }

@@ -59,7 +59,7 @@ static bool hex_run(strview text, size_t at, size_t length) {
  if(at > text.size || text.size - at < length) return false;
  for(size_t i = 0; i < length; ++i) {
   const char c = text.data[at + i];
-  if(!((ascii_digit((unsigned char)c)) || (c >= 'a' && c <= 'f'))) return false;
+  if(!(ascii_digit((unsigned char)c) || (c >= 'a' && c <= 'f'))) return false;
  }
  return true;
 }

@@ -114,8 +114,8 @@ media_result provider_search(strview source, strview query, cancel_check is_canc
   size_t header_length = 0;
   char limit[24];
   const int limit_length = snprintf(limit, sizeof(limit), "&limit=%zu", search_max);
-  if(!search_append(url, sizeof(url), &url_length, p->url_prefix, strlen(p->url_prefix)) || !url_append_encoded(url, sizeof(url), &url_length, query) || limit_length <= 0 ||
-     (size_t)limit_length >= sizeof(limit) || !search_append(url, sizeof(url), &url_length, limit, (size_t)limit_length) ||
+  if(!search_append(url, sizeof(url), &url_length, p->url_prefix, strlen(p->url_prefix)) || !url_append_encoded(url, sizeof(url), &url_length, query) ||
+     !search_append(url, sizeof(url), &url_length, limit, (size_t)limit_length) ||
      (!p->header_token &&
       (!search_append(url, sizeof(url), &url_length, p->url_suffix, strlen(p->url_suffix)) || !search_append(url, sizeof(url), &url_length, token, strlen(token)))) ||
      !search_append(header, sizeof(header), &header_length, "Authorization: Bearer ", 22) || !search_append(header, sizeof(header), &header_length, token, strlen(token)))

@@ -15,13 +15,13 @@ void resolver_run_task(resolver_slot *slot, resolver_task *task) {
  media_resolver *resolver = slot->resolver;
  task->resolver = resolver;
  task->status = catalog_load(task->source, task->identifier, task->cancel, &task->result, &task->error);
- resolver_lock(resolver);
+ mtx_lock(&resolver->mutex);
  slot->active = nullptr;
  --resolver->active;
  ++resolver->processed;
  const bool post = !atomic_load_explicit(&resolver->stopping, memory_order_acquire) && !cancel_wanted(task->cancel);
  if(post) (void)atomic_fetch_add_explicit(&resolver->pending, 1, memory_order_relaxed);
- resolver_unlock(resolver);
+ mtx_unlock(&resolver->mutex);
  if(!post) resolver_task_free(task);
  else if(ws_server_post(resolver->server, dispatch_run, task, dispatch_free) != ws_ok) dispatch_free(task);
 }

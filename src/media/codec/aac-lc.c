@@ -742,7 +742,6 @@ mediastatus aac_lc_asc(const uint8_t *config, size_t config_size, aac_lc_config 
  *parsed = (aac_lc_config){.rate_index = rate_index, .sample_rate = aac_sample_rates[rate_index], .channels = channels};
  return media_ok;
 }
-const aac_lc_config *aac_lc_format(const MediaAacLc *decoder) { return &decoder->config; }
 MediaAacLc *aac_lc_create(const aac_lc_config *config) {
  call_once(&tables_once, build_tables);
  MediaAacLc *decoder = calloc(1, sizeof(MediaAacLc) + (size_t)config->channels * sizeof(chan));

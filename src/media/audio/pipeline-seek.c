@@ -21,24 +21,17 @@ static media_result seek_position(media_pipeline *pipeline, int64_t position_ms,
   return error_set(error, op_failed, bad_media_err, "seek position is outside the source interval");
  if(interrupted(pipeline)) return cancel_error(error);
  if(!pipeline->seekable) {
-  const bool at_position = sample == pipeline->out_pos;
-  if(interrupted(pipeline)) return cancel_error(error);
-  if(!at_position) return error_set(error, op_failed, error_no_source, "media input is not seekable");
+  if(sample != pipeline->out_pos) return error_set(error, op_failed, error_no_source, "media input is not seekable");
   return result_ok;
  }
  if(sample >= pipeline->out_pos) {
   const uint64_t delta = sample - pipeline->out_pos;
   if(delta <= pipeline->pending_frames && pipeline->pending_frames - (size_t)delta >= framesamples) {
    if(delta) {
-    if(!pipeline->encoder) {
-     pipeline_clear(pipeline);
-     return error_set(error, op_failed, error_encode, "opus encoder reset failed");
-    }
     opus_reset(pipeline->encoder);
     pending_consume(pipeline, (size_t)delta);
     pipeline->out_pos = sample;
    }
-   if(interrupted(pipeline)) return cancel_error(error);
    reset_effects(pipeline);
    return result_ok;
   }
@@ -68,9 +61,7 @@ media_result pipeline_set_end(media_pipeline *pipeline, int64_t play_end_ms, int
   return result_ok;
  }
  if(!pipeline->seekable) {
-  const bool at_position = resume_sample == pipeline->out_pos;
-  if(interrupted(pipeline)) return cancel_error(error);
-  if(!at_position) return error_set(error, op_failed, error_no_source, "non-seekable playback cannot be repositioned");
+  if(resume_sample != pipeline->out_pos) return error_set(error, op_failed, error_no_source, "non-seekable playback cannot be repositioned");
   if(pipeline->eof && !pipeline->pending_frames) return result_ok;
   pipeline->src_end_sample = end_sample;
   if(end_sample) {
@@ -81,7 +72,6 @@ media_result pipeline_set_end(media_pipeline *pipeline, int64_t play_end_ms, int
     pipeline->end_reached = true;
    }
   }
-  if(interrupted(pipeline)) return cancel_error(error);
   *continues = true;
   return result_ok;
  }

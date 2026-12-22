@@ -169,9 +169,8 @@ media_result sources_load(sources_host *host, strview id, bool search, media_err
   track.audio_track_count = yt_audio_options(root, options);
   if(track.audio_track_count) track.audio_tracks = options;
   track.artwork_url = yt_thumbnail(yyjson_obj_get(details, "thumbnail"));
-  if(track.artwork_url.size) track.has_artwork_url = true;
-  if(sources_cancelled(host)) status = error_set(error, result_cancelled, error_cancelled, "sources cancelled");
-  else if(!results_add_track(host->builder, &track)) status = error_oom(error);
+  track.has_artwork_url = track.artwork_url.size != 0;
+  if(!results_add_track(host->builder, &track)) status = error_oom(error);
  }
  yyjson_doc_free(doc);
  return status;

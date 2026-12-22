@@ -18,9 +18,9 @@ static void resolver_free_tasks(resolver_task *tasks) {
  }
 }
 static void resolver_rejected(media_resolver *resolver) {
- resolver_lock(resolver);
+ mtx_lock(&resolver->mutex);
  ++resolver->rejected;
- resolver_unlock(resolver);
+ mtx_unlock(&resolver->mutex);
 }
 static resolver_task *prune_cancelled(media_resolver *resolver) {
  resolver_task *cancelled = nullptr;
@@ -42,7 +42,7 @@ static resolver_task *prune_cancelled(media_resolver *resolver) {
 }
 void resolver_stop(media_resolver *resolver) {
  if(!resolver->workers_started) return;
- resolver_lock(resolver);
+ mtx_lock(&resolver->mutex);
  atomic_store_explicit(&resolver->stopping, true, memory_order_release);
  resolver_task *cancelled = resolver->head;
  resolver->head = nullptr;
@@ -50,7 +50,7 @@ void resolver_stop(media_resolver *resolver) {
  resolver->cancelled_early += resolver->queued;
  resolver->queued = 0;
  for(size_t i = 0; i < resolver->workers_started; ++i) cancel_request(resolver->workers[i].active);
- resolver_unlock(resolver);
+ mtx_unlock(&resolver->mutex);
  cnd_broadcast(&resolver->ready);
  resolver_free_tasks(cancelled);
  for(size_t i = 0; i < resolver->workers_started; ++i) thrd_join(resolver->workers[i].thread, nullptr);
@@ -60,10 +60,10 @@ static int resolver_worker(void *context) {
  resolver_slot *slot = context;
  media_resolver *resolver = slot->resolver;
  for(;;) {
-  resolver_lock(resolver);
+  mtx_lock(&resolver->mutex);
   while(!resolver->head && !atomic_load_explicit(&resolver->stopping, memory_order_acquire)) (void)cnd_wait(&resolver->ready, &resolver->mutex);
   if(atomic_load_explicit(&resolver->stopping, memory_order_acquire)) {
-   resolver_unlock(resolver);
+   mtx_unlock(&resolver->mutex);
    break;
   }
   resolver_task *task = resolver->head;
@@ -72,13 +72,13 @@ static int resolver_worker(void *context) {
   --resolver->queued;
   if(cancel_wanted(task->cancel)) {
    ++resolver->cancelled_early;
-   resolver_unlock(resolver);
+   mtx_unlock(&resolver->mutex);
    resolver_task_free(task);
    continue;
   }
   ++resolver->active;
   slot->active = task->cancel;
-  resolver_unlock(resolver);
+  mtx_unlock(&resolver->mutex);
   resolver_run_task(slot, task);
  }
  return 0;
@@ -123,7 +123,7 @@ media_result resolver_resolve(media_resolver *resolver, strview identifier, canc
  task->user_data = user_data;
  task->free_user_data = free_user_data;
  resolver_task *cancelled = nullptr;
- resolver_lock(resolver);
+ mtx_lock(&resolver->mutex);
  const size_t pending = atomic_load_explicit(&resolver->pending, memory_order_relaxed);
  const size_t max_outstanding = _Countof(resolver->workers) + queue_cap;
  if(resolver->queued >= queue_cap || resolver->active + resolver->queued + pending >= max_outstanding) cancelled = prune_cancelled(resolver);
@@ -140,13 +140,13 @@ media_result resolver_resolve(media_resolver *resolver, strview identifier, canc
   task = nullptr;
   cnd_signal(&resolver->ready);
  }
- resolver_unlock(resolver);
+ mtx_unlock(&resolver->mutex);
  resolver_free_tasks(cancelled);
  free(task);
  return status;
 }
 void resolver_snapshot_take(media_resolver *resolver, resolver_snapshot *snapshot) {
- resolver_lock(resolver);
+ mtx_lock(&resolver->mutex);
  size_t queued_cancelled = 0;
  for(const resolver_task *task = resolver->head; task; task = task->next)
   if(cancel_wanted(task->cancel)) ++queued_cancelled;
@@ -159,7 +159,7 @@ void resolver_snapshot_take(media_resolver *resolver, resolver_snapshot *snapsho
  snapshot->processed = resolver->processed;
  snapshot->cancelled_early = resolver->cancelled_early + queued_cancelled;
  snapshot->pending_dispatch = atomic_load_explicit(&resolver->pending, memory_order_acquire);
- resolver_unlock(resolver);
+ mtx_unlock(&resolver->mutex);
 }
 media_result resolver_release(media_resolver *resolver) {
  if(!resolver) return result_ok;
