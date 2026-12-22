@@ -44,7 +44,7 @@ static bool artist_match(strview original, const char *candidate) {
  }
  return false;
 }
-const trackref *catalog_best_match(const trackref *target, const load_result_view *matches) {
+const trackref *bestmatch(const trackref *target, const load_result_view *matches) {
  char title[1025], author[1025], cand_title[1025], cand_author[1025];
  normalize(target->title, title);
  normalize(target->author, author);
@@ -56,12 +56,12 @@ const trackref *catalog_best_match(const trackref *target, const load_result_vie
  int64_t best_distance = INT64_MAX;
  for(size_t i = 0; i < matches->track_count; ++i) {
   const trackref *c = &matches->tracks[i];
-  if((c->stream) || !c->identifier.size || !c->title.size) continue;
+  if(c->stream || !c->identifier.size || !c->title.size) continue;
   const bool duration = target->length_ms > 0 && c->length_ms > 0;
   const int64_t distance = duration ? (target->length_ms > c->length_ms ? target->length_ms - c->length_ms : c->length_ms - target->length_ms) : 0;
   const int64_t tolerance = target->length_ms / 10 > 15000 ? target->length_ms / 10 : 15000;
   if(duration && distance > tolerance) continue;
-  const bool comparable = (target->has_isrc) && (c->has_isrc) && target->isrc.size && c->isrc.size;
+  const bool comparable = target->has_isrc && c->has_isrc && target->isrc.size && c->isrc.size;
   const bool isrc = comparable && text_equal(target->isrc, c->isrc);
   if(comparable && !isrc) continue;
   normalize(c->title, cand_title);

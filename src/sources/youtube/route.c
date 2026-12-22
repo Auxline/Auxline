@@ -130,6 +130,7 @@ static bool route_base(strview raw, sources_route *out) {
   if(!yt_video_id_ok(video)) return true;
   out->video = video;
  } else if(embed_host || !text_is(path, "playlist") || video.data || !out->list.data) return true;
+ if(music_host && yt_video_id_ok(out->video) && text_is(out->list, "LM")) out->list = (strview){};
  if(out->list.data) {
   out->type = load_playlist;
   out->valid =

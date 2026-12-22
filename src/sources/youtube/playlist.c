@@ -39,8 +39,6 @@ static void continue_item(yyjson_val *entry, strview *token) {
  }
 }
 static media_result playlist_entry(playlist_progress *progress, yyjson_val *entry, strview *token, media_error_view *error) {
- sources_host *host = progress->host;
- if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
  if(progress->count == collection_max) {
   progress->partial = true;
   return result_ok;
@@ -74,7 +72,7 @@ static media_result playlist_entry(playlist_progress *progress, yyjson_val *entr
   }
   progress->selected = (int32_t)progress->count;
  }
- if(!results_add_track(host->builder, &track)) return error_oom(error);
+ if(!addtrack(progress->host->builder, &track)) return error_oom(error);
  memcpy(progress->ids[progress->count], track.identifier.data, 11);
  if(key.size) memcpy(progress->entry_ids[progress->count], key.data, key.size);
  progress->entry_sizes[progress->count] = key.size;
@@ -199,7 +197,6 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
  if(!name.size) name = fallback_name;
  strview author = yt_render_text(yyjson_obj_get(header, "ownerText"), author_buffer);
  if(!author.size) author = json_field(metadata, "ownerName");
- if(!author.size) author = (strview){};
  const bool will_continue = token.size && progress->count < collection_max;
  if(will_continue) {
   yt_save_label(&name, name_buffer);
@@ -214,17 +211,16 @@ media_result yt_playlist(sources_host *host, strview id, strview seed, bool has_
   status = continue_entries(progress, yyjson_doc_get_root(doc), id, &token, error);
   if(status != result_ok) return status;
  }
- if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- if(!progress->count) return error_set(error, media_unsupported, error_no_matches, "no available youtube playlist tracks");
- if(has_position && progress->selected < 0) return error_set(error, media_unsupported, error_no_matches, "timestamped video is not in the loaded playlist");
+ if(!progress->count) return error_set(error, badmedia, error_no_matches, "no available youtube playlist tracks");
+ if(has_position && progress->selected < 0) return error_set(error, badmedia, error_no_matches, "timestamped video is not in the loaded playlist");
  progress->partial |= token.size != 0;
- collection_view collection = {.kind = mix ? collection_mix : collection_playlist,
+ collection_view collection = {.kind = mix ? collection_mix : kind_playlist,
                                .has_duration = true,
                                .identifier = id,
                                .uri = text_from(uri),
                                .source_name = text_from("youtube"),
                                .known_dur_ms = progress->duration};
- if(author.size) collection.author = author;
+ collection.author = author;
  if(will_continue || ((name.data == name_buffer || name.data == fallback_name.data) && (!author.size || author.data == author_buffer))) {
   yyjson_doc_free(doc);
   doc = nullptr;

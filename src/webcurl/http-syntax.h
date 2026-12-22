@@ -4,7 +4,7 @@
 #include "webcurl.h"
 #include <string.h>
 static inline bool http_token(webcurl_bytes v) {
- if(!v.data || !v.len) return false;
+ if(!v.len) return false;
  for(size_t i = 0; i < v.len; ++i) {
   const uint8_t c = v.data[i];
   if(!ascii_alnum(c) && (!c || !strchr("!#$%&'*+-.^_`|~", c))) return false;

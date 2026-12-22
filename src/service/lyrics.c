@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <stddefer.h>
 #include "lyrics.h"
-#include "../media/internal/source-url.h"
+#include "internal/url.h"
 #include "../sources/search-internal.h"
 #include "route.h"
 #include "webcurl.h"
 #include "log/log.h"
-#include <errno.h>
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -21,7 +20,7 @@ typedef struct lyricsjob {
  lyrics_data data;
  char text[];
 } lyricsjob;
-struct LyricsRuntime {
+struct lyricstate {
  thrd_t workers[8];
  size_t started;
  mtx_t mutex;
@@ -38,7 +37,7 @@ static void send_result(ws_reply *response, unsigned status, const jsonreply *bo
  reply_send(response, status, "application/json", status == 200 ? body->data : status == 204 ? nullptr : message, status == 200 ? body->size : status == 204 ? 0 : strlen(message));
 }
 static bool cancelled(void *context) {
- const LyricsRuntime *runtime = context;
+ const lyricstate *runtime = context;
  return atomic_load_explicit(&runtime->stopping, memory_order_acquire);
 }
 static strview lyrics_artist(const trackref *track) {
@@ -53,8 +52,8 @@ static bool build_url(const trackref *track, char *url, size_t capacity, size_t 
  const int n = snprintf(duration, sizeof(duration), "&duration=%" PRId64, (track->length_ms + 500) / 1000);
  *length = 0;
  return search_append(url, capacity, length, "https://lrclib.net/api/get?track_name=", sizeof("https://lrclib.net/api/get?track_name=") - 1U) &&
-        url_append_encoded(url, capacity, length, track->title) && search_append(url, capacity, length, "&artist_name=", sizeof("&artist_name=") - 1U) &&
-        url_append_encoded(url, capacity, length, lyrics_artist(track)) && search_append(url, capacity, length, duration, (size_t)n);
+        urlencode(url, capacity, length, track->title) && search_append(url, capacity, length, "&artist_name=", sizeof("&artist_name=") - 1U) &&
+        urlencode(url, capacity, length, lyrics_artist(track)) && search_append(url, capacity, length, duration, (size_t)n);
 }
 static unsigned int parse_lyrics(lyricsjob *job, const char *data, size_t size) {
  yyjson_doc *doc = yyjson_read(data, size, 0);
@@ -64,16 +63,10 @@ static unsigned int parse_lyrics(lyricsjob *job, const char *data, size_t size) 
  return status;
 }
 static int64_t retry_delay(const char *header) {
- if(*header >= '0' && *header <= '9') {
-  char *end;
-  errno = 0;
-  const unsigned long long seconds = strtoull(header, &end, 10);
-  if(errno == ERANGE || seconds > (unsigned long long)INT64_MAX / 1000U) return INT64_MAX;
-  if(!*end) return (int64_t)seconds * 1000;
- }
- return 60000;
+ uint64_t seconds;
+ return ascii_uint(header, strlen(header), 10, UINT32_MAX, &seconds) ? (int64_t)seconds * 1000 : 60000;
 }
-static unsigned load(LyricsRuntime *runtime, lyricsjob *job) {
+static unsigned load(lyricstate *runtime, lyricsjob *job) {
  const int64_t started_ms = webcurl_now_ms();
  char retry_after[64] = "";
  const strview app_id_header = text_from("Lrclib-App-Id: pkXsiZ-nVM17wsgIsb2it7LSNKO4fW9Tgal983Yusfg");
@@ -81,21 +74,19 @@ static unsigned load(LyricsRuntime *runtime, lyricsjob *job) {
  .url = job->url,
  .user_agent = {useragent, sizeof(useragent) - 1U},
  .timeout_ms = 4000,
- .connect_timeout_ms = 3000,
+ .connect_ms = 3000,
  .headers = &app_id_header,
  .header_count = 1,
  .is_cancelled = cancelled,
  .cancel_context = runtime,
  .retry_after = retry_after,
- .retry_after_capacity = sizeof(retry_after),
+ .retryslot = sizeof(retry_after),
  };
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long code = 0;
  const media_result result = sources_fetch(&request, &body, &code, nullptr);
  if(code == 429 || code == 503 || retry_after[0]) {
-  const int64_t delay = retry_delay(retry_after);
-  const int64_t now = webcurl_now_ms();
-  const int64_t until = delay > INT64_MAX - now ? INT64_MAX : now + delay;
+  const int64_t until = webcurl_now_ms() + retry_delay(retry_after);
   mtx_lock(&runtime->mutex);
   if(until > runtime->next_request_ms) runtime->next_request_ms = until;
   mtx_unlock(&runtime->mutex);
@@ -106,16 +97,9 @@ static unsigned load(LyricsRuntime *runtime, lyricsjob *job) {
   else if(code == 404) status = 204;
   else if(code == 429 || code == 503) status = 503;
  }
- const int64_t ms = webcurl_now_ms() - started_ms;
- const bool slow = status == 200 && ms >= 1000;
- if(slow || log_enabled(log_debug)) {
-  log_line(slow ? log_warn : log_debug, "lyrics", "%slrclib · %.*s · %.*s · %s · %s", slow ? "slow · " : "", (int)job->author.size, job->author.data, (int)job->title.size,
-           job->title.data,
-           status == 200   ? "matched"
-           : status == 204 ? "no match"
-                           : "failed",
-           log_ms(ms).text);
- }
+ if(status >= 500 && !cancelled(runtime))
+  log_line(log_warn, "lyrics", "lrclib · %.*s · %.*s · failed · %s", (int)job->author.size, job->author.data, (int)job->title.size, job->title.data,
+           log_ms(webcurl_now_ms() - started_ms).text);
  reply_free(body);
  return status;
 }
@@ -130,7 +114,7 @@ static void job_free(lyricsjob *job) {
  free(job);
 }
 static int worker(void *context) {
- LyricsRuntime *runtime = context;
+ lyricstate *runtime = context;
  mtx_lock(&runtime->mutex);
  while(!cancelled(runtime)) {
   lyricsjob *job = pop(&runtime->head);
@@ -154,8 +138,8 @@ static int worker(void *context) {
  mtx_unlock(&runtime->mutex);
  return 0;
 }
-LyricsRuntime *lyrics_create(void) {
- LyricsRuntime *runtime = calloc(1, sizeof(*runtime));
+lyricstate *lyrics_create(void) {
+ lyricstate *runtime = calloc(1, sizeof(*runtime));
  if(!runtime) return nullptr;
  runtime->tail = &runtime->head;
  atomic_init(&runtime->stopping, false);
@@ -169,7 +153,7 @@ LyricsRuntime *lyrics_create(void) {
  }
  return runtime;
 }
-void lyrics_stop(LyricsRuntime *runtime) {
+void lyrics_stop(lyricstate *runtime) {
  if(!runtime || cancelled(runtime)) return;
  mtx_lock(&runtime->mutex);
  atomic_store_explicit(&runtime->stopping, true, memory_order_release);
@@ -177,7 +161,7 @@ void lyrics_stop(LyricsRuntime *runtime) {
  mtx_unlock(&runtime->mutex);
  for(size_t i = 0; i < runtime->started; ++i) thrd_join(runtime->workers[i], nullptr);
 }
-void lyrics_free(LyricsRuntime *runtime) {
+void lyrics_free(lyricstate *runtime) {
  if(!runtime) return;
  lyrics_stop(runtime);
  lyricsjob *job;
@@ -187,7 +171,7 @@ void lyrics_free(LyricsRuntime *runtime) {
  mtx_destroy(&runtime->mutex);
  free(runtime);
 }
-static unsigned int submit(LyricsRuntime *runtime, const trackref *track, ws_reply *response, uint64_t *id) {
+static unsigned int submit(lyricstate *runtime, const trackref *track, ws_reply *response, uint64_t *id) {
  if(cancelled(runtime)) return 503;
  char url[ref_max_bytes + 1U];
  size_t size;
@@ -212,12 +196,12 @@ static unsigned int submit(LyricsRuntime *runtime, const trackref *track, ws_rep
  cnd_signal(&runtime->ready);
  return 200;
 }
-uint64_t lyrics_submit(LyricsRuntime *runtime, const trackref *track) {
+uint64_t lyrics_submit(lyricstate *runtime, const trackref *track) {
  uint64_t id = 0;
  const unsigned int status = submit(runtime, track, nullptr, &id);
  return status == 200 ? id : UINT64_MAX;
 }
-uint64_t lyrics_take(LyricsRuntime *runtime, lyrics_data *out) {
+uint64_t lyrics_take(lyricstate *runtime, lyrics_data *out) {
  mtx_lock(&runtime->mutex);
  lyricsjob *job = pop(&runtime->completed);
  uint64_t id = 0;
@@ -230,10 +214,10 @@ uint64_t lyrics_take(LyricsRuntime *runtime, lyrics_data *out) {
  mtx_unlock(&runtime->mutex);
  return id;
 }
-void lyrics_load(LyricsRuntime *runtime, strview query, ws_reply *response) {
+void lyrics_load(lyricstate *runtime, strview query, ws_reply *response) {
  char encoded[encoded_limit];
  size_t size;
- DecodedTrack *decoded = nullptr;
+ decodedtrack *decoded = nullptr;
  defer free(decoded);
  const unsigned status = route_track(query, "track", encoded, sizeof(encoded), &size) && track_decode((strview){encoded, size}, &decoded) == codec_ok
                          ? submit(runtime, decoded_view(decoded), response, nullptr)

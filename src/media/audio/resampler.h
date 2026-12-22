@@ -10,9 +10,9 @@ typedef struct resampler_window {
  uint64_t first;
  uint64_t last;
 } resampler_window;
-typedef struct MediaResampler MediaResampler;
-mediastatus resampler_create(unsigned rate, MediaResampler **resampler);
-void resampler_free(MediaResampler *resampler);
-mediastatus get_window(const MediaResampler *resampler, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window);
-void resampler_render(const MediaResampler *resampler, const float *samples, resampler_window range, uint64_t source_samples, unsigned channels, uint64_t output_start,
-                      unsigned count, float *output);
+typedef struct resamp resamp;
+mediastatus resampler_create(unsigned rate, resamp **resampler);
+void resampler_free(resamp *resampler);
+mediastatus get_window(const resamp *resampler, uint64_t source_samples, uint64_t output_start, unsigned count, resampler_window *window);
+void resampler_render(const resamp *resampler, const float *samples, resampler_window range, uint64_t source_samples, unsigned channels, uint64_t output_start, unsigned count,
+                      float *output);

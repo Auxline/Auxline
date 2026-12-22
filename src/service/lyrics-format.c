@@ -2,7 +2,7 @@
 #include "ascii.h"
 #include "grow.h"
 #include "lyrics-format.h"
-#include "../protocol/response-writer.h"
+#include "protocol/writer.h"
 static bool timestamp(const char **cursor, const char *end, int64_t *time) {
  strview line = {*cursor, (size_t)(end - *cursor)};
  if(!text_take(&line, "[")) return false;

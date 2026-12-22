@@ -71,9 +71,9 @@ results_builder *results_create(load_kind type) {
 }
 media_result results_single(results_builder **out, const trackref *track, media_error_view *error) {
  results_builder *result = results_create(load_track);
- return results_finish(out, result, result && results_add_track(result, track) ? result_ok : error_oom(error));
+ return results_finish(out, result, result && addtrack(result, track) ? result_ok : error_oom(error));
 }
-bool results_set_collection(results_builder *result, strview name, const collection_view *source) {
+bool setlist(results_builder *result, strview name, const collection_view *source) {
  if(!arena_copy(result, name, &result->view.playlist_name)) return false;
  if(!source) return true;
  collection_view collection = *source;
@@ -84,7 +84,7 @@ bool results_set_collection(results_builder *result, strview name, const collect
  result->view.has_collection = true;
  return true;
 }
-bool results_add_track(results_builder *result, const trackref *track) {
+bool addtrack(results_builder *result, const trackref *track) {
  trackref *tracks = (trackref *)(uintptr_t)result->view.tracks;
  if(result->view.track_count == result->track_capacity) {
   tracks = grow_array(tracks, &result->track_capacity, result->view.track_count + 1, 8, SIZE_MAX, sizeof(*tracks));
@@ -101,9 +101,7 @@ bool results_has_id(const results_builder *result, strview id) {
   if(text_equal(result->view.tracks[index].identifier, id)) return true;
  return false;
 }
-void results_set_partial(results_builder *result, bool partial) {
- if(result) result->view.partial = partial;
-}
+void setpartial(results_builder *result, bool partial) { result->view.partial = partial; }
 void results_select(results_builder *result, int32_t selected) { result->view.selected_track = selected; }
 void results_view(const results_builder *result, load_result_view *view) {
  if(!result->view.track_count) {

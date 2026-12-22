@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
 #include "id3-smpb.h"
-#include "byte-order.h"
+#include "bytes.h"
 #include <stdckdint.h>
 #include <stddef.h>
 #include <stdint.h>

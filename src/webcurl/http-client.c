@@ -22,11 +22,7 @@ webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head,
  if(c) c->request_cap = max_request;
  return c;
 }
-webcurl_result client_allow_icy(webcurl_http_client *c) {
- if(c->state != idle) return wc_invalid;
- http_allow_icy(&c->peer.parser);
- return wc_ok;
-}
+void client_allow_icy(webcurl_http_client *c) { c->peer.parser.allow_icy = true; }
 static void release_request(webcurl_http_client *c) {
  free(c->request);
  c->request = nullptr;
@@ -118,5 +114,5 @@ webcurl_result http_client_step(webcurl_http_client *c, webcurl_bytes *body) {
  return r == wc_body || r == wc_more || web_pending(r) ? r : fail(c, r);
 }
 const webcurl_http_head *http_client_head(const webcurl_http_client *c) { return http_get_head(&c->peer.parser); }
-bool http_client_reusable(const webcurl_http_client *c) { return c->state == httpdone && c->reusable; }
+bool canreuse(const webcurl_http_client *c) { return c->state == httpdone && c->reusable; }
 int http_client_fd(const webcurl_http_client *c) { return webcurl_stream_fd(c->peer.stream); }

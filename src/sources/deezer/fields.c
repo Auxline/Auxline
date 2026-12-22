@@ -12,9 +12,9 @@ strview deezer_artwork(yyjson_val *metadata, bool album) {
   strview candidate;
   if(json_string_view(yyjson_obj_get(metadata, fields[index]), &candidate) && candidate.size) return candidate;
  }
- return text_view(nullptr, 0);
+ return (strview){};
 }
-static bool deezer_kind_matches(yyjson_val *metadata, strview expected) {
+static bool deezer_kindok(yyjson_val *metadata, strview expected) {
  yyjson_val *type = yyjson_obj_get(metadata, "type");
  return !type || text_equal(json_text(type), expected);
 }
@@ -26,13 +26,11 @@ bool deezer_item_id(yyjson_val *item, char buffer[21], strview *id) {
  yyjson_val *value = yyjson_obj_get(item, "id");
  const uint64_t number = yyjson_is_uint(value) ? yyjson_get_uint(value) : yyjson_get_sint(value) > 0 ? (uint64_t)yyjson_get_sint(value) : 0;
  if(!number) return false;
- const int written = snprintf(buffer, 21, "%" PRIu64, number);
- if(written <= 0 || written >= 21) return false;
- *id = text_view(buffer, (size_t)written);
+ *id = (strview){buffer, (size_t)snprintf(buffer, 21, "%" PRIu64, number)};
  return true;
 }
 bool deezer_parse_track(yyjson_val *metadata, strview id, trackref *track, char uri[64], char isrc[13]) {
- if(!yyjson_is_obj(metadata) || !deezer_kind_matches(metadata, text_view("track", 5)) || yyjson_obj_get(metadata, "error")) return false;
+ if(!yyjson_is_obj(metadata) || !deezer_kindok(metadata, text_from("track")) || yyjson_obj_get(metadata, "error")) return false;
  yyjson_val *readable = yyjson_obj_get(metadata, "readable");
  if(readable && !yyjson_is_true(readable)) return false;
  strview title;
@@ -40,12 +38,12 @@ bool deezer_parse_track(yyjson_val *metadata, strview id, trackref *track, char 
  int64_t seconds = 0;
  if(!json_integer(yyjson_obj_get(metadata, "duration"), 1, INT64_C(8'640'000), &seconds)) return false;
  const int uri_length = snprintf(uri, 64, "https://www.deezer.com/track/%.*s", (int)id.size, id.data);
- if(uri_length <= 0 || uri_length >= 64) return false;
+ if(uri_length >= 64) return false;
  *track = (trackref){.seekable = true,
                      .identifier = id,
-                     .source_name = text_view("deezer", 6),
+                     .source_name = text_from("deezer"),
                      .title = title,
-                     .author = text_view("unknown artist", sizeof("unknown artist") - 1),
+                     .author = text_from("unknown artist"),
                      .uri = text_view(uri, (size_t)uri_length),
                      .length_ms = seconds * 1000};
  strview name;

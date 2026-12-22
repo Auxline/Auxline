@@ -40,13 +40,13 @@ struct sources_host {
  fetch_session session;
 };
 bool publish_media(sources_host *host, ref_view media);
-bool sources_cancelled(void *opaque);
-media_result sources_get(sources_host *host, const sources_http *input, strview *body, HttpReply **owner, media_error_view *error);
+bool srccancelled(void *opaque);
+media_result sources_get(sources_host *host, const sources_http *input, strview *body, httpreply **owner, media_error_view *error);
 bool sources_collection(sources_host *host, int32_t selected, strview name, const collection_view *collection, bool partial);
 media_result sources_load(sources_host *host, strview id, bool search, media_error_view *error);
 media_result sources_media(sources_host *host, strview id, uint32_t attempt, strview requested, media_error_view *error);
 media_result yt_configure(char *const *clients, size_t count, strview token);
-media_result sources_initialize(const struct config *cfg);
+media_result sources_init(const struct config *cfg);
 media_result sources_resolve(const sources_entry *entry, strview id, bool search, cancel_token *cancel, int64_t deadline_ms, results_builder **result, media_error_view *error);
 media_result resolve_media(const sources_entry *entry, strview id, uint32_t attempt, strview rendition, cancel_token *cancel, int64_t deadline_ms, ref_view *out,
                            media_error_view *error);

@@ -2,7 +2,7 @@
 #include "ascii.h"
 #include "client.h"
 #include "internal/error.h"
-#include "internal/source-url.h"
+#include "internal/url.h"
 #include <stdio.h>
 #include <string.h>
 typedef struct spotify_ref {
@@ -34,16 +34,15 @@ static bool parse_resource(strview input, spotify_ref *resource) {
  resource->identifier = identifier;
  return true;
 }
-media_result spotify_client_load(strview identifier, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
+media_result spotify_load(strview identifier, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
  *out = nullptr;
  spotify_ref resource;
- if(!parse_resource(identifier, &resource)) return error_set(error, media_unsupported, error_no_source, "unsupported spotify resource");
+ if(!parse_resource(identifier, &resource)) return error_set(error, badmedia, error_no_source, "unsupported spotify resource");
  char url[96];
  const int length = snprintf(url, sizeof(url), "https://open.spotify.com/embed/%s/%.*s", resource.kind, (int)resource.identifier.size, resource.identifier.data);
- if((size_t)length >= sizeof(url)) return result_bad_arg;
- static const sources_html_part metadata = {"<script id=\"__NEXT_DATA__\" type=\"application/json\">", "</script>"};
+ static const htmlpart metadata = {"<script id=\"__NEXT_DATA__\" type=\"application/json\">", "</script>"};
  const fetch_request request = {.url = {url, (size_t)length}, .is_cancelled = is_cancelled, .cancel_context = cancel_context, .html_parts = &metadata, .html_part_count = 1};
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long code = 0;
  media_result status = sources_fetch(&request, &body, &code, error);
  if(status == result_ok) {

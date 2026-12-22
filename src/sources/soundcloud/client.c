@@ -6,8 +6,8 @@
 static media_result load_permalink(strview identifier, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
  char url[permalink_max + 1U];
  size_t length = 0;
- if(!norm_permalink(identifier, url, sizeof(url), &length)) return error_set(error, media_unsupported, error_no_source, "soundcloud public metadata requires a public permalink");
- static const sources_html_part hydration = {"window.__sc_hydration = ", "</script>"};
+ if(!norm_permalink(identifier, url, sizeof(url), &length)) return error_set(error, badmedia, error_no_source, "soundcloud public metadata requires a public permalink");
+ static const htmlpart hydration = {"window.__sc_hydration = ", "</script>"};
  const fetch_request request = {
  .url = {url, length},
  .is_cancelled = is_cancelled,
@@ -15,7 +15,7 @@ static media_result load_permalink(strview identifier, cancel_check is_cancelled
  .html_parts = &hydration,
  .html_part_count = 1,
  };
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long http_status = 0;
  media_result status = sources_fetch(&request, &body, &http_status, error);
  if(status != result_ok) return status;
@@ -29,9 +29,8 @@ media_result sc_client_load(strview identifier, cancel_check is_cancelled, void 
  char short_url[permalink_max + 1U], location[2048];
  size_t length;
  if(clean_sc_link(identifier, short_url, sizeof(short_url), &length)) {
-  const fetch_request request = {
-  .url = {short_url, length}, .is_cancelled = is_cancelled, .cancel_context = cancel_context, .redirect_location = location, .redirect_capacity = sizeof(location)};
-  HttpReply *body = nullptr;
+  const fetch_request request = {.url = {short_url, length}, .is_cancelled = is_cancelled, .cancel_context = cancel_context, .redirurl = location, .redirmax = sizeof(location)};
+  httpreply *body = nullptr;
   long code = 0;
   status = sources_fetch(&request, &body, &code, error);
   reply_free(body);

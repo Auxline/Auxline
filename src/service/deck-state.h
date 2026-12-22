@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "decks.h"
-#include "service-state.h"
+#include "state.h"
 typedef struct track_hist {
  track_end snapshot;
  uint64_t play_ms, seek_ms;
@@ -14,7 +14,7 @@ struct pending_update {
  bool history_ready;
  bool explicit_pos;
 };
-struct ServiceDeck {
+struct svcdeck {
  char session_id[session_id_cap];
  char guild_id[guild_cap];
  size_t guild_id_size;
@@ -33,14 +33,14 @@ struct ServiceDeck {
  bool stop_requested;
  bool advance_pending;
  bool deliver_stops;
- bool terminal_overflow_hit;
+ bool overflowhit;
  bool deliver_overrun;
  bool voice_ready;
  bool voice_lost;
 };
-track_hist *history_find(struct ServiceDeck *entry, uint64_t generation);
-void history_remove(struct ServiceDeck *entry, uint64_t generation);
-void deck_drop_pending(struct ServiceDeck *entry);
+track_hist *history_find(struct svcdeck *entry, uint64_t generation);
+void history_remove(struct svcdeck *entry, uint64_t generation);
+void deck_drop_pending(struct svcdeck *entry);
 strview end_reason_of(endreason reason);
 void deck_send_reply(Service *service, strview session_id, jsonreply *response);
-void deck_drain(Service *service, struct ServiceDeck *entry, uint64_t now_ms, bool deliver_events);
+void deck_drain(Service *service, struct svcdeck *entry, uint64_t now_ms, bool deliver_events);

@@ -3,11 +3,7 @@
 #include "ascii.h"
 #include "../media/media.h"
 #include <string.h>
-[[nodiscard]] static inline const char *html_find(strview text, const char *needle) {
- const size_t size = strlen(needle);
- if(!text.data || !size) return nullptr;
- return memmem(text.data, text.size, needle, size);
-}
+[[nodiscard]] static inline const char *html_find(strview text, const char *needle) { return text.size ? memmem(text.data, text.size, needle, strlen(needle)) : nullptr; }
 static inline strview html_script_json(strview html, const char *opening) {
  const char *start = html_find(html, opening);
  if(!start) return (strview){};

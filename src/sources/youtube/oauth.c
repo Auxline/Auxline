@@ -18,7 +18,7 @@ static media_result post(const char *url, const char *form, yyjson_doc **doc, me
  const strview headers[] = {text_from("Content-Type: application/x-www-form-urlencoded")};
  const fetch_request request = {
  .url = text_from(url), .user_agent = text_from("Mozilla/5.0"), .body = text_from(form), .headers = headers, .header_count = _Countof(headers), .method = fetch_post};
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long code = 0;
  const media_result status = sources_fetch(&request, &body, &code, error);
  if(status != result_ok) return status;
@@ -28,7 +28,7 @@ static media_result post(const char *url, const char *form, yyjson_doc **doc, me
 }
 media_result yt_login(char **token, media_error_view *error) {
  *token = nullptr;
- if(!http_initialize()) return error_set(error, op_failed, error_network, "tls initialization failed");
+ if(!http_init()) return error_set(error, op_failed, error_network, "tls initialization failed");
  char form[1024];
  snprintf(form, sizeof(form),
           "client_id=%s&scope=http%%3A%%2F%%2Fgdata.youtube.com%%20"

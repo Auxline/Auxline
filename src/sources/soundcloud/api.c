@@ -16,7 +16,7 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
  mtx_lock(&sc_token.mutex);
  defer mtx_unlock(&sc_token.mutex);
  if(token_copy(&sc_token, refresh, output)) return result_ok;
- HttpReply *page = nullptr;
+ httpreply *page = nullptr;
  long code = 0;
  media_result status = search_get(context, text_from("https://soundcloud.com/"), nullptr, 0, &page, &code, error);
  if(status == result_ok && code != 200) status = error_set(error, media_rejected, error_network, "soundcloud home page request failed");
@@ -33,7 +33,7 @@ media_result sc_client_id(const search_context *context, bool refresh, char *out
  reply_free(page);
  bool found = false;
  for(size_t index = asset_count; status != result_cancelled && status != result_oom && !found && index-- > 0;) {
-  HttpReply *script = nullptr;
+  httpreply *script = nullptr;
   status = search_get(context, text_from(assets[index]), nullptr, 0, &script, &code, error);
   defer reply_free(script);
   if(status != result_ok || code != 200) continue;
@@ -69,7 +69,7 @@ media_result sc_fetch_tracks(const uint64_t *ids, size_t count, fetch_session *s
    if((size_t)n >= sizeof(url) - length) return result_bad_arg;
    length += (size_t)n;
   }
-  HttpReply *body = nullptr;
+  httpreply *body = nullptr;
   long code = 0;
   status = search_get_session(&context, session, (strview){url, length}, nullptr, 0, &body, &code, error);
   if(status == result_ok && code == 200) *out = json_parse(reply_text(body));
@@ -89,7 +89,7 @@ media_result sc_media(sources_host *host, strview id, uint32_t, strview, media_e
  const size_t prefix = sizeof("soundcloud:tracks:") - 1;
  if(!ascii_uint(id.data + prefix, id.size - prefix, 10, UINT64_MAX, &numeric_id)) return error_bad_media(error, "invalid soundcloud request");
  yyjson_doc *document = nullptr;
- media_result status = sc_fetch_tracks(&numeric_id, 1, &host->session, sources_cancelled, host, &document, error);
+ media_result status = sc_fetch_tracks(&numeric_id, 1, &host->session, srccancelled, host, &document, error);
  if(status != result_ok) return status;
  yyjson_val *track = yyjson_arr_get(yyjson_doc_get_root(document), 0);
  yyjson_val *transcodings = yyjson_obj_get(yyjson_obj_get(track, "media"), "transcodings");
@@ -115,8 +115,8 @@ media_result sc_media(sources_host *host, strview id, uint32_t, strview, media_e
  const size_t endpoint_size = selected.size;
  if(endpoint_size) memcpy(endpoint, selected.data, endpoint_size);
  yyjson_doc_free(document);
- if(!endpoint_size) return error_set(error, media_unsupported, error_no_source, "soundcloud public aac stream unavailable");
- const search_context context = {sources_cancelled, host};
+ if(!endpoint_size) return error_set(error, badmedia, error_no_source, "soundcloud public aac stream unavailable");
+ const search_context context = {srccancelled, host};
  char token[token_bytes + 1U];
  for(unsigned attempt = 0; attempt < 2; ++attempt) {
   status = sc_client_id(&context, attempt != 0, token, error);
@@ -125,7 +125,7 @@ media_result sc_media(sources_host *host, strview id, uint32_t, strview, media_e
   const char *separator = memchr(endpoint, '?', endpoint_size) ? "&client_id=" : "?client_id=";
   if(!search_append(endpoint, sizeof(endpoint), &length, separator, strlen(separator)) || !search_append(endpoint, sizeof(endpoint), &length, token, strlen(token)))
    return error_bad_media(error, "soundcloud media endpoint too long");
-  HttpReply *body = nullptr;
+  httpreply *body = nullptr;
   long code = 0;
   status = search_get_session(&context, &host->session, (strview){endpoint, length}, nullptr, 0, &body, &code, error);
   if(status != result_ok) return status;

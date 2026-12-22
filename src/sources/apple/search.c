@@ -1,13 +1,66 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
 #include "clock.h"
-#include <stddefer.h>
 #include "../search-internal.h"
 #include "internal/error.h"
 #include "../json.h"
+#include "parser.h"
+#include "internal/url.h"
+#include <stddefer.h>
 #include <stdckdint.h>
 #include <stdint.h>
 #include <string.h>
+static inline bool url_chars_ok(strview value) { return value.data && url_text_ok(value, false) && escapesok(value.data, value.size); }
+static inline bool valid_id(strview id) {
+ if(!id.size) return false;
+ for(size_t index = 0; index < id.size; ++index) {
+  if(!ascii_digit((unsigned char)id.data[index])) return false;
+ }
+ return true;
+}
+static bool playlist_id_ok(strview id) {
+ if(id.size <= 3 || memcmp(id.data, "pl.", 3)) return false;
+ for(size_t index = 3; index < id.size; ++index) {
+  const unsigned char character = (unsigned char)id.data[index];
+  if(!ascii_alnum(character) && character != '-' && character != '_') return false;
+ }
+ return true;
+}
+bool apple_item(strview identifier, apple_resource *resource) {
+ *resource = (typeof(*resource)){};
+ strview query = identifier;
+ if(!url_chars_ok(query) || !text_take_ci(&query, "https://")) return false;
+ const strview host = text_split(&query, '/');
+ if(!query.data || !ondomain(host.data, host.size, "music.apple.com", 15)) return false;
+ strview parts = text_split(&query, '?');
+ if(parts.size && parts.data[parts.size - 1] == '/') --parts.size;
+ const strview storefront = text_split(&parts, '/');
+ if(storefront.size != 2 || storefront.data[0] < 'a' || storefront.data[0] > 'z' || storefront.data[1] < 'a' || storefront.data[1] > 'z') return false;
+ const strview type = text_split(&parts, '/');
+ if(!parts.data) return false;
+ const strview slug = text_split(&parts, '/');
+ if(parts.data && (!slug.size || text_is(slug, ".") || text_is(slug, ".."))) return false;
+ strview resource_id = parts.data ? parts : slug;
+ uint32_t kind = text_is(type, "song") ? apple_song : text_is(type, "album") ? apple_album : text_is(type, "playlist") ? apple_playlist : 0;
+ if(!kind || !(kind == apple_playlist ? playlist_id_ok(resource_id) : valid_id(resource_id))) return false;
+ strview selected = {};
+ while(query.size) {
+  strview field = text_split(&query, '&');
+  const strview key = text_split(&field, '=');
+  if(memchr(key.data, '%', key.size)) return false;
+  if(!text_is(key, "i")) continue;
+  if(selected.data || !field.data || !valid_id(field)) return false;
+  selected = field;
+ }
+ if(selected.data) {
+  if(kind == apple_album) {
+   kind = apple_song;
+   resource_id = selected;
+  } else if(kind == apple_playlist || !text_equal(selected, resource_id)) return false;
+ }
+ *resource = (apple_resource){.kind = kind, .storefront = storefront, .identifier = resource_id};
+ return true;
+}
 static once_flag apple_token_once = ONCE_FLAG_INIT;
 static anonymous_token apple_token;
 static void apple_token_init(void) { mtx_init(&apple_token.mutex, mtx_plain); }
@@ -37,13 +90,13 @@ static bool base64url_exp(strview payload, int64_t *exp) {
   if(ckd_mul(&value, value, 10) || ckd_add(&value, value, decoded[index] - '0')) return false;
  return index > at + 6U && !ckd_mul(exp, value, 1000);
 }
-media_result search_apple_token(const search_context *context, bool refresh, char *output, media_error_view *error) {
+media_result appletoken(const search_context *context, bool refresh, char *output, media_error_view *error) {
  call_once(&apple_token_once, apple_token_init);
  mtx_lock(&apple_token.mutex);
  defer mtx_unlock(&apple_token.mutex);
  if(token_copy(&apple_token, refresh, output)) return result_ok;
  fetch_session session = {};
- HttpReply *page = nullptr;
+ httpreply *page = nullptr;
  long code = 0;
  media_result status = search_get_session(context, &session, text_from("https://music.apple.com/us/new"), nullptr, 0, &page, &code, error);
  if(status == result_ok && code != 200) status = error_set(error, media_rejected, error_network, "apple music page request failed");
@@ -59,7 +112,7 @@ media_result search_apple_token(const search_context *context, bool refresh, cha
  reply_free(page);
  bool found = false;
  if(status == result_ok) {
-  HttpReply *script = nullptr;
+  httpreply *script = nullptr;
   status = search_get_session(context, &session, (strview){script_url, script_length}, nullptr, 0, &script, &code, error);
   const strview js = status == result_ok && code == 200 ? reply_text(script) : (strview){};
   for(size_t at = search_find(js, 0, "eyJ"); at != SIZE_MAX && !found; at = search_find(js, at + 1U, "eyJ")) {
@@ -99,15 +152,13 @@ bool apple_track(results_builder *builder, yyjson_val *item) {
  strview id, title, author, uri;
  int64_t length = 0;
  char isrc[13], artwork_url[search_url_len];
- if(!json_string_view(yyjson_obj_get(item, "id"), &id) || !id.size || !search_label(yyjson_obj_get(attributes, "name"), &title) ||
+ if(!json_string_view(yyjson_obj_get(item, "id"), &id) || !valid_id(id) || !search_label(yyjson_obj_get(attributes, "name"), &title) ||
     !search_label(yyjson_obj_get(attributes, "artistName"), &author) || !json_integer(yyjson_obj_get(attributes, "durationInMillis"), 1, INT64_MAX, &length) ||
     !json_string_view(yyjson_obj_get(attributes, "url"), &uri))
   return true;
- for(size_t index = 0; index < id.size; ++index)
-  if(id.data[index] < '0' || id.data[index] > '9') return true;
  trackref track = track_base("applemusic", id, title, author, length);
  track.uri = uri;
  search_set_artwork(&track, apple_artwork(attributes, artwork_url));
  search_set_isrc(&track, yyjson_obj_get(attributes, "isrc"), isrc);
- return results_add_track(builder, &track);
+ return addtrack(builder, &track);
 }

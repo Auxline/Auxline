@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "response-writer.h"
+#include "writer.h"
 bool response_ready(strview session_id, bool resumed, jsonreply *out) {
  jsonreply b = {};
  bool ok = lit(&b, "{\"op\":\"ready\",\"resumed\":") && boolean(&b, resumed) && lit(&b, ",\"sessionId\":") && string(&b, session_id) && byte(&b, '}');
@@ -33,10 +33,10 @@ bool track_stuck_event(strview guild_id, const track_end *snapshot, uint64_t thr
  track_event_prefix(&buffer, "TrackStuckEvent", guild_id, snapshot) && lit(&buffer, ",\"thresholdMs\":") && unsigned_number(&buffer, threshold_ms) && byte(&buffer, '}');
  return finish(out, &buffer, ok);
 }
-bool reply_player_update(const plrupdate *update, int64_t time_ms, jsonreply *out) {
+bool reply_plrupdate(const plrupdate *update, int64_t time_ms, jsonreply *out) {
  jsonreply b = {};
- bool ok = update && lit(&b, "{\"op\":\"playerUpdate\",\"guildId\":") && string(&b, update->guild_id) && lit(&b, ",\"state\":") &&
-           append_state(&b, update->voice_status, update->position_ms, time_ms);
+ bool ok =
+ lit(&b, "{\"op\":\"playerUpdate\",\"guildId\":") && string(&b, update->guild_id) && lit(&b, ",\"state\":") && append_state(&b, update->voice_status, update->position_ms, time_ms);
  if(ok && update->sent_at_ms > 0) {
   b.size -= 1;
   ok = lit(&b, ",\"sentAt\":") && signed_number(&b, update->sent_at_ms) && lit(&b, ",\"rate\":") && real_number(&b, update->rate) && byte(&b, '}');
@@ -44,11 +44,7 @@ bool reply_player_update(const plrupdate *update, int64_t time_ms, jsonreply *ou
  ok = ok && byte(&b, '}');
  return finish(out, &b, ok);
 }
-static bool append_level_value(jsonreply *buffer, float value) {
- if(!isfinite(value) || value < 0.0f) value = 0.0f;
- else if(value > 1.0f) value = 1.0f;
- return real_number(buffer, (double)(roundf(value * 1000.0F) / 1000.0F));
-}
+static bool append_level_value(jsonreply *buffer, float value) { return real_number(buffer, (double)(roundf(fminf(value, 1.0F) * 1000.0F) / 1000.0F)); }
 static bool append_levels(jsonreply *buffer, const float *values, size_t count) {
  if(!byte(buffer, '[')) return false;
  for(size_t index = 0; index < count; ++index)
@@ -60,11 +56,10 @@ static bool level_pair(jsonreply *buffer, const float values[2]) {
 }
 bool reply_levels(const metersnap *snapshot, strview guild_id, int64_t position_ms, jsonreply *out) {
  jsonreply buffer = {};
- const bool ok = position_ms >= 0 && event_prefix(&buffer, "AudioLevelsEvent", guild_id) && lit(&buffer, ",\"position\":") && signed_number(&buffer, position_ms) &&
-                 lit(&buffer, ",\"rms\":") && level_pair(&buffer, snapshot->rms) && lit(&buffer, ",\"peak\":") && level_pair(&buffer, snapshot->sample_peak) &&
-                 lit(&buffer, ",\"envelope\":{\"left\":") && append_levels(&buffer, snapshot->envelope[0], envelope_bins) && lit(&buffer, ",\"right\":") &&
-                 append_levels(&buffer, snapshot->envelope[1], envelope_bins) && lit(&buffer, "},\"bands\":{\"hz\":[125,250,500,1000,2000,4000,8000,12000],\"left\":") &&
-                 append_levels(&buffer, snapshot->freq_probes[0], meter_bands) && lit(&buffer, ",\"right\":") && append_levels(&buffer, snapshot->freq_probes[1], meter_bands) &&
-                 lit(&buffer, "}}");
+ const bool ok = event_prefix(&buffer, "AudioLevelsEvent", guild_id) && lit(&buffer, ",\"position\":") && signed_number(&buffer, position_ms) && lit(&buffer, ",\"rms\":") &&
+                 level_pair(&buffer, snapshot->rms) && lit(&buffer, ",\"peak\":") && level_pair(&buffer, snapshot->sample_peak) && lit(&buffer, ",\"envelope\":{\"left\":") &&
+                 append_levels(&buffer, snapshot->envelope[0], envelope_bins) && lit(&buffer, ",\"right\":") && append_levels(&buffer, snapshot->envelope[1], envelope_bins) &&
+                 lit(&buffer, "},\"bands\":{\"hz\":[125,250,500,1000,2000,4000,8000,12000],\"left\":") && append_levels(&buffer, snapshot->freq_probes[0], meter_bands) &&
+                 lit(&buffer, ",\"right\":") && append_levels(&buffer, snapshot->freq_probes[1], meter_bands) && lit(&buffer, "}}");
  return finish(out, &buffer, ok);
 }

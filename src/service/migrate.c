@@ -3,9 +3,9 @@
 #include "decks.h"
 #include "deck-state.h"
 #include "route.h"
-#include "service-state.h"
+#include "state.h"
 #include "../media/http/connection.h"
-#include "../protocol/response-writer.h"
+#include "protocol/writer.h"
 #include <stdatomic.h>
 #include <stdio.h>
 #include <threads.h>
@@ -47,14 +47,14 @@ static unsigned remote(migration *job, enum method method, jsonreply *body, int6
  const media_web_check check = {.callback = check_stop, .context = job};
  web_transfer *http = nullptr;
  webcurl_bytes chunk;
- webcurl_result rc = web_transfer_open(&job->url, &request, false, &check, until, &http);
- while(rc == wc_ok) rc = web_transfer_step(http, &check, until, &chunk);
- unsigned code = rc == wc_headers ? web_transfer_head(http)->status : 0;
+ webcurl_result rc = xferopen(&job->url, &request, false, &check, until, &http);
+ while(rc == wc_ok) rc = xferstep(http, &check, until, &chunk);
+ unsigned code = rc == wc_headers ? xferhead(http)->status : 0;
  if(body && code == 200) {
-  while((rc = web_transfer_step(http, &check, until, &chunk)) == wc_body && append(body, (const char *)chunk.data, chunk.len)) {}
+  while((rc = xferstep(http, &check, until, &chunk)) == wc_body && append(body, (const char *)chunk.data, chunk.len)) {}
   if(rc != wc_done) code = 0;
  }
- web_transfer_free(http);
+ xferfree(http);
  return code;
 }
 static bool ready(const jsonreply *body, int64_t position) {
@@ -146,7 +146,7 @@ void migrate_tick(migration **active, Service *service, uint64_t now) {
   return;
  }
  if(job->phase == staging) {
-  if(service_update_player(service, session, guild, p, &(plrpatch){.set_paused = true, .paused = true}, now, nullptr).status) {
+  if(svc_update(service, session, guild, p, &(plrpatch){.set_paused = true, .paused = true}, now, nullptr).status) {
    complete_migration(active, 409, "{\"error\":\"could not pause source player\"}");
    return;
   }
@@ -156,19 +156,19 @@ void migrate_tick(migration **active, Service *service, uint64_t now) {
   if(p->playing && now < job->until) return;
   json_reply_free(&job->body);
   job->position = p->position_ms;
-  if(p->playing || !startup(&job->body, p) || service_update_player(service, session, guild, p, &(plrpatch){.set_voice = true}, now, nullptr).status) {
+  if(p->playing || !startup(&job->body, p) || svc_update(service, session, guild, p, &(plrpatch){.set_voice = true}, now, nullptr).status) {
    complete_migration(active, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
    return;
   }
   job->phase = detaching;
   job->until = now + 3000;
  } else if(job->phase == detaching) {
-  const struct ServiceDeck *entry = deck_find(service, session, guild);
+  const struct svcdeck *entry = deck_find(service, session, guild);
   if(entry && entry->deck && !deck_voice_closed(entry->deck)) {
    if(now >= job->until) complete_migration(active, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
   } else if(!launch(job, starting)) complete_migration(active, 502, "{\"error\":\"could not start destination, source left paused\"}");
  } else {
-  if(!service_delete_player(service, session, guild, now)) {
+  if(!svc_delete(service, session, guild, now)) {
    complete_migration(active, 409, "{\"error\":\"destination resumed. could not remove paused source\"}");
    return;
   }

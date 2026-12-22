@@ -18,64 +18,26 @@ struct webcurl_stream {
 };
 static once_flag socket_bio_once = ONCE_FLAG_INIT;
 static BIO_METHOD *socket_bio_method;
-static int socket_bio_create(BIO *bio) {
- BIO_set_init(bio, 0);
- BIO_set_data(bio, nullptr);
- BIO_set_shutdown(bio, 0);
- return 1;
-}
-static int socket_bio_free(BIO *bio) {
- if(!bio) return 0;
- BIO_set_data(bio, nullptr);
- BIO_set_init(bio, 0);
- return 1;
-}
-static int socket_bio_fd(BIO *bio) {
- const webcurl_stream *s = BIO_get_init(bio) ? BIO_get_data(bio) : nullptr;
- return s ? s->fd : bad_socket;
-}
+static int socket_bio_fd(BIO *bio) { return ((const webcurl_stream *)BIO_get_data(bio))->fd; }
 static int socket_bio_read(BIO *bio, char *data, int len) {
  BIO_clear_retry_flags(bio);
- int fd = socket_bio_fd(bio);
- if(fd == bad_socket) {
-  errno = EBADF;
-  return -1;
- }
- const ssize_t r = socket_read(fd, data, (size_t)len);
+ const ssize_t r = socket_read(socket_bio_fd(bio), data, (size_t)len);
  if(r < 0 && would_block()) BIO_set_retry_read(bio);
  return (int)r;
 }
 static int socket_bio_write(BIO *bio, const char *data, int len) {
  BIO_clear_retry_flags(bio);
- int fd = socket_bio_fd(bio);
- if(fd == bad_socket) {
-  errno = EBADF;
-  return -1;
- }
- const ssize_t r = socket_write(fd, data, (size_t)len);
+ const ssize_t r = socket_write(socket_bio_fd(bio), data, (size_t)len);
  if(r < 0 && would_block()) BIO_set_retry_write(bio);
  return (int)r;
 }
-static long socket_bio_ctrl(BIO *bio, int cmd, long arg, void *ptr) {
- switch(cmd) {
- case BIO_CTRL_FLUSH: return 1;
- case BIO_C_GET_FD: {
-  const int fd = socket_bio_fd(bio);
-  if(ptr) *(int *)ptr = fd;
-  return fd;
- }
- case BIO_CTRL_GET_CLOSE: return BIO_NOCLOSE;
- case BIO_CTRL_SET_CLOSE: return arg == BIO_NOCLOSE;
- default: return 0;
- }
-}
+static long socket_bio_ctrl(BIO *, int cmd, long, void *) { return cmd == BIO_CTRL_FLUSH; }
 static void init_socket_bio(void) {
  int index = BIO_get_new_index();
  if(index < 0) return;
  BIO_METHOD *method = BIO_meth_new(index | BIO_TYPE_SOURCE_SINK | BIO_TYPE_DESCRIPTOR, "webcurl socket");
  if(!method) return;
- if(BIO_meth_set_create(method, socket_bio_create) != 1 || BIO_meth_set_destroy(method, socket_bio_free) != 1 || BIO_meth_set_read(method, socket_bio_read) != 1 ||
-    BIO_meth_set_write(method, socket_bio_write) != 1 || BIO_meth_set_ctrl(method, socket_bio_ctrl) != 1) {
+ if(BIO_meth_set_read(method, socket_bio_read) != 1 || BIO_meth_set_write(method, socket_bio_write) != 1 || BIO_meth_set_ctrl(method, socket_bio_ctrl) != 1) {
   BIO_meth_free(method);
   return;
  }
@@ -130,8 +92,7 @@ SSL_CTX *tls_client_ctx(void) {
 static bool client_tls(webcurl_stream *s, SSL_CTX *ctx, const char *host) {
  static const unsigned char alpn[] = {8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
  s->ssl = SSL_new(ctx);
- if(!s->ssl || !attach_socket_bio(s) || SSL_set_min_proto_version(s->ssl, TLS1_2_VERSION) != 1 || SSL_set_alpn_protos(s->ssl, alpn, sizeof(alpn))) return false;
- SSL_set_verify(s->ssl, SSL_VERIFY_PEER, nullptr);
+ if(!s->ssl || !attach_socket_bio(s) || SSL_set_alpn_protos(s->ssl, alpn, sizeof(alpn))) return false;
  X509_VERIFY_PARAM_set_hostflags(SSL_get0_param(s->ssl), X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
  uint8_t raw[16];
  if(inet_pton(AF_INET, host, raw) == 1 || inet_pton(AF_INET6, host, raw) == 1) {
@@ -142,49 +103,25 @@ static bool client_tls(webcurl_stream *s, SSL_CTX *ctx, const char *host) {
  return true;
 }
 static bool tcp_nodelay(int fd) { return webcurl_set_option(fd, IPPROTO_TCP, TCP_NODELAY, 1) == 0; }
-static bool connect_addr_ok(const struct sockaddr *address, socklen_t len) {
- if(len < (socklen_t)sizeof(address->sa_family)) return false;
- switch(address->sa_family) {
- case AF_INET: return len == (socklen_t)sizeof(struct sockaddr_in);
- case AF_INET6: return len == (socklen_t)sizeof(struct sockaddr_in6);
- default: return false;
- }
-}
-int listener_open(const struct sockaddr *address, socklen_t len, int backlog, webcurl_result *result) {
- *result = wc_invalid;
- if(backlog <= 0 || !connect_addr_ok(address, len)) return bad_socket;
+int listener_open(const struct sockaddr *address, socklen_t len, int backlog) {
  int fd = socket(address->sa_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
  if(fd == bad_socket || webcurl_set_option(fd, SOL_SOCKET, SO_REUSEADDR, 1) || bind(fd, address, len) || listen(fd, backlog)) {
   socket_close(fd);
-  *result = wc_io_error;
   return bad_socket;
  }
- *result = wc_ok;
  return fd;
 }
-webcurl_stream *listener_accept(int fd, webcurl_result *result) {
- *result = wc_invalid;
- if(fd == bad_socket) return nullptr;
+webcurl_stream *listener_accept(int fd) {
  int client;
  do { client = accept4(fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC); } while(client == bad_socket && was_interrupted());
- if(client == bad_socket) {
-  *result = (would_block() || errno == ECONNABORTED) ? wc_want_read : wc_io_error;
-  return nullptr;
- }
- if(!tcp_nodelay(client)) {
-  socket_close(client);
-  *result = wc_io_error;
-  return nullptr;
- }
- webcurl_stream *s = calloc(1, sizeof(*s));
+ if(client == bad_socket) return nullptr;
+ webcurl_stream *s = tcp_nodelay(client) ? calloc(1, sizeof(*s)) : nullptr;
  if(!s) {
   socket_close(client);
-  *result = wc_nomem;
   return nullptr;
  }
  s->fd = client;
  s->phase = up;
- *result = wc_ok;
  return s;
 }
 static webcurl_stream *connect_fail(webcurl_stream *s, webcurl_result *result, webcurl_result r) {
@@ -193,8 +130,6 @@ static webcurl_stream *connect_fail(webcurl_stream *s, webcurl_result *result, w
  return nullptr;
 }
 webcurl_stream *stream_connect(const struct sockaddr *address, socklen_t len, SSL_CTX *ctx, const char *host, webcurl_result *result) {
- *result = wc_invalid;
- if(!connect_addr_ok(address, len) || (host && (!*host || strlen(host) > 253))) return nullptr;
  webcurl_stream *s = calloc(1, sizeof(*s));
  if(!s) {
   *result = wc_nomem;
@@ -228,14 +163,7 @@ webcurl_result stream_progress(webcurl_stream *s) {
  ERR_clear_error();
  int code = SSL_do_handshake(s->ssl);
  webcurl_result r = code == 1 ? wc_ok : ssl_error(s, code);
- if(r == wc_ok) {
-  const unsigned char *alpn = nullptr;
-  unsigned n = 0;
-  SSL_get0_alpn_selected(s->ssl, &alpn, &n);
-  if(n && (n != 8 || memcmp(alpn, "http/1.1", 8))) return fail(s, wc_tls_error);
-  if(SSL_get_verify_result(s->ssl) != X509_V_OK) return fail(s, wc_tls_error);
-  s->phase = up;
- }
+ if(r == wc_ok) s->phase = up;
  return r;
 }
 webcurl_result webcurl_stream_read(webcurl_stream *s, uint8_t *buf, size_t cap, size_t *n) {
@@ -276,7 +204,7 @@ webcurl_result webcurl_stream_write(webcurl_stream *s, webcurl_bytes data, size_
   *n = (size_t)r;
   return wc_ok;
  }
- return r < 0 && (would_block()) ? wc_want_write : fail(s, wc_io_error);
+ return r < 0 && would_block() ? wc_want_write : fail(s, wc_io_error);
 }
 webcurl_result webcurl_stream_wait(webcurl_stream *s, webcurl_result interest, int64_t deadline) {
  if(interest == wc_want_read && s->ssl && SSL_pending(s->ssl) > 0) return wc_ok;

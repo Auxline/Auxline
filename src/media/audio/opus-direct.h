@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "pipeline-control.h"
+#include "pipeline/control.h"
 enum { gap_tolerance = 96 };
 static inline bool pass_dry(const media_pipeline *p) {
  return p->effects.volume_percent == 100 && !p->timescale && p->effects.reverb.mix == 0.0f && p->effects.low_pass.smoothing <= 1.0f && p->effects.rotation.rotation_hz == 0.0f &&

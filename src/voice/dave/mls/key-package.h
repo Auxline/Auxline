@@ -34,7 +34,7 @@ struct mls_epoch {
  CBS context, extensions, tree;
  uint64_t group, epoch;
 };
-int labeled_signature(CBB *out, EVP_PKEY *key, const char *label, const uint8_t *bytes, size_t n);
+int labelsig(CBB *out, EVP_PKEY *key, const char *label, const uint8_t *bytes, size_t n);
 int mls_admit_welcome(CBS secrets, CBS info, const struct join_keys *keys, uint64_t group, uint64_t user, CBS own_leaf, CBS expected_extensions, const uint64_t *recognized,
                       size_t count, uint8_t media[16], struct mls_epoch *state);
 struct dave_proposal {

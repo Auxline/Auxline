@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "queue.h"
+#include <inttypes.h>
+#include <stdio.h>
+static void queue_replace(deck_queue *queue, size_t index, const deckevent *event) {
+ const size_t last = queue->event_count - 1U;
+ if(!index && last) queue->event_head = (queue->event_head + 1U) % event_cap;
+ else
+  for(; index < last; ++index) queue->events[(queue->event_head + index) % event_cap] = queue->events[(queue->event_head + index + 1U) % event_cap];
+ queue->events[(queue->event_head + last) % event_cap] = *event;
+}
+void queue_note_overflow(deck_queue *queue, const deckevent *event) {
+ ++queue->overflow.count;
+ queue->overflow.track_gen = event->track_gen;
+ queue->overflow.voice_gen = event->voice_gen;
+ queue->overflow.position_ms = event->position_ms;
+}
+void queue_append(deck_queue *queue, const deckevent *event) {
+ const size_t tail = (queue->event_head + queue->event_count) % event_cap;
+ queue->events[tail] = *event;
+ ++queue->event_count;
+}
+bool queue_take(deck_queue *queue, deckevent *event) {
+ if(!queue->event_count) return false;
+ *event = queue->events[queue->event_head];
+ queue->event_head = (queue->event_head + 1U) % event_cap;
+ --queue->event_count;
+ return true;
+}
+bool queue_take_overflow(deck_queue *queue, deckevent *event) {
+ if(!queue->overflow.count) return false;
+ *event = (deckevent){
+ .kind = event_overflow,
+ .fault_severity = error_fault,
+ .error_domain = deck_error_deck,
+ .error_code = terminal_overflow,
+ .track_gen = queue->overflow.track_gen,
+ .voice_gen = queue->overflow.voice_gen,
+ .position_ms = queue->overflow.position_ms,
+ };
+ snprintf(event->error_detail, sizeof(event->error_detail), "terminal event admission invariant failed (%" PRIu32 " occurrence(s))", queue->overflow.count);
+ queue->overflow = (typeof(queue->overflow)){};
+ return true;
+}
+bool queue_prune(deck_queue *queue, event_predicate discard, const void *context) {
+ size_t kept = 0;
+ const size_t original_count = queue->event_count;
+ for(size_t index = 0; index < original_count; ++index) {
+  const size_t source = (queue->event_head + index) % event_cap;
+  if(discard(context, &queue->events[source])) continue;
+  const size_t destination = (queue->event_head + kept) % event_cap;
+  if(destination != source) queue->events[destination] = queue->events[source];
+  ++kept;
+ }
+ queue->event_count = kept;
+ return kept < original_count;
+}
+static bool same_slot(const void *context, const deckevent *queued) {
+ const deckevent *event = context;
+ return queued->kind == event->kind && queued->track_gen == event->track_gen && queued->voice_gen == event->voice_gen;
+}
+static bool transient_event(const void *, const deckevent *queued) { return queued->kind == player_update || queued->kind == voice_event; }
+static bool replace_first(deck_queue *queue, const deckevent *event, event_predicate match, const void *context) {
+ for(size_t index = 0; index < queue->event_count; ++index)
+  if(match(context, &queue->events[(queue->event_head + index) % event_cap])) {
+   queue_replace(queue, index, event);
+   return true;
+  }
+ return false;
+}
+queue_push event_queue_put(deck_queue *queue, const deckevent *event, event_predicate stale, const void *context) {
+ if(replace_first(queue, event, same_slot, event)) return queue_added;
+ const size_t reserved_slots = queue->terminal_gen ? 1 : 0;
+ const size_t capacity = event_cap - 2U;
+ if(queue->event_count + reserved_slots < capacity) {
+  const bool was_empty = queue->event_count == 0;
+  queue_append(queue, event);
+  return was_empty ? queue_first : queue_added;
+ }
+ if(replace_first(queue, event, transient_event, nullptr) || replace_first(queue, event, stale, context)) return queue_added;
+ return queue_full;
+}

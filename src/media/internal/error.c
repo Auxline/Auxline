@@ -6,13 +6,13 @@ media_result error_set(media_error_view *view, media_result status, media_error_
  return status;
 }
 media_result error_bad_media(media_error_view *view, const char *detail) { return error_set(view, media_rejected, bad_media_err, detail); }
-media_result error_access_denied(media_error_view *view, const char *detail) { return error_set(view, media_rejected, access_err, detail); }
+media_result errdenied(media_error_view *view, const char *detail) { return error_set(view, media_rejected, access_err, detail); }
 media_result error_oom(media_error_view *view) { return error_set(view, result_oom, error_internal, "out of memory"); }
 media_result demux_error(media_error_view *error, mediastatus status, const char *detail, bool metadata) {
  switch(status) {
  case invalid_argument: return metadata ? error_set(error, result_bad_arg, bad_media_err, detail) : result_bad_arg;
  case media_oom: return metadata ? error_set(error, result_oom, error_internal, detail) : result_oom;
- case no_source: return error_set(error, metadata ? media_unsupported : op_failed, error_no_source, detail);
+ case no_source: return error_set(error, metadata ? badmedia : op_failed, error_no_source, detail);
  case media_eof:
   if(!metadata) return error_set(error, internal_error, error_internal, detail);
   [[fallthrough]];

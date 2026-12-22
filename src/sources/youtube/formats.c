@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shared.h"
-#include "player-api.h"
+#include "player.h"
 #include <time.h>
 static bool media_url(strview url) {
  if(!yt_https_url(url)) return false;
  size_t end = 8;
  while(end < url.size && url.data[end] != '/' && url.data[end] != '?') {
   const unsigned char c = (unsigned char)url.data[end++];
-  if(!((c >= 'a' && c <= 'z') || (ascii_digit(c)) || c == '-' || c == '.')) return false;
+  if(!((c >= 'a' && c <= 'z') || ascii_digit(c) || c == '-' || c == '.')) return false;
  }
  const strview host = {url.data + 8, end - 8};
  static constexpr char suffix[] = ".googlevideo.com";
@@ -92,7 +92,7 @@ media_result yt_select_audio(sources_host *host, yyjson_val *root, uint32_t atte
  yyjson_val *streaming = yyjson_obj_get(root, "streamingData");
  yyjson_val *formats = yyjson_obj_get(streaming, "adaptiveFormats");
  if(!yt_finite_renderer(details) || !yyjson_is_obj(streaming) || (formats && !yyjson_is_arr(formats)))
-  return error_set(error, media_unsupported, error_no_source, "unsupported youtube media");
+  return error_set(error, badmedia, error_no_source, "unsupported youtube media");
  strview rendition = {}, preferred = {};
  bool multiple = false;
  size_t i, n;
@@ -103,17 +103,17 @@ media_result yt_select_audio(sources_host *host, yyjson_val *root, uint32_t atte
   const strview mime = json_field(f, "mimeType");
   if(!audio || !text_starts(mime, "audio/")) continue;
   strview a = json_field(audio, "id");
-  if(!a.size) return error_set(error, media_unsupported, error_no_source, "invalid audio rendition");
+  if(!a.size) return error_set(error, badmedia, error_no_source, "invalid audio rendition");
   if(!rendition.size) rendition = a;
   else if(!text_equal(a, rendition)) multiple = true;
   if(yyjson_is_true(yyjson_obj_get(audio, "audioIsDefault"))) {
-   if(preferred.size && !text_equal(preferred, a)) return error_set(error, media_unsupported, error_no_source, "ambiguous audio rendition");
+   if(preferred.size && !text_equal(preferred, a)) return error_set(error, badmedia, error_no_source, "ambiguous audio rendition");
    preferred = a;
   }
  }
  if(requested.size) rendition = requested;
  else if(preferred.size) rendition = preferred;
- else if(multiple) return error_set(error, media_unsupported, error_no_source, "ambiguous audio rendition");
+ else if(multiple) return error_set(error, badmedia, error_no_source, "ambiguous audio rendition");
  ranked_media best[3] = {};
  size_t count = 0;
  yyjson_arr_foreach(formats, i, n, f) {
@@ -130,14 +130,13 @@ media_result yt_select_audio(sources_host *host, yyjson_val *root, uint32_t atte
   for(size_t j = count - 1U; j > position; --j) best[j] = best[j - 1U];
   best[position] = candidate;
  }
- if(sources_cancelled(host)) return error_set(error, result_cancelled, error_cancelled, "sources cancelled");
- if(attempt >= count) return error_set(error, media_unsupported, error_no_source, "no authorized direct audio reference available");
+ if(attempt >= count) return error_set(error, badmedia, error_no_source, "no authorized direct audio reference available");
  return publish_media(host, best[attempt].media) ? result_ok : error_oom(error);
 }
 media_result yt_cast_select(sources_host *host, yyjson_val *root, strview script, strview requested, media_error_view *error) {
  yyjson_val *details = yyjson_obj_get(root, "videoDetails");
  yyjson_val *formats = yyjson_obj_get(yyjson_obj_get(root, "streamingData"), "adaptiveFormats");
- if(!yt_finite_renderer(details) || !yyjson_is_arr(formats)) return error_set(error, media_unsupported, error_no_source, "unsupported tvcast media");
+ if(!yt_finite_renderer(details) || !yyjson_is_arr(formats)) return error_set(error, badmedia, error_no_source, "unsupported tvcast media");
  yyjson_val *f, *selected = nullptr;
  strview form = {};
  ranked_media media;
@@ -155,7 +154,7 @@ media_result yt_cast_select(sources_host *host, yyjson_val *root, strview script
    form = value;
   }
  }
- if(!selected) return error_set(error, media_unsupported, error_no_source, "no tvcast opus reference");
+ if(!selected) return error_set(error, badmedia, error_no_source, "no tvcast opus reference");
  yyjson_doc *resolved = nullptr;
  strview url = json_field(selected, "url");
  const char *query = url.size ? memchr(url.data, '?', url.size) : nullptr;

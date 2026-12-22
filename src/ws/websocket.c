@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "byte-order.h"
+#include "bytes.h"
 #include "websocket.h"
-#include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
 static webcurl_bytes ws_bytes(const void *data, size_t length) { return (webcurl_bytes){.data = data, .len = length}; }
 static size_t ws_bucket(uint64_t id) { return (size_t)(id % 257UL); }
 ws_conn *ws_find_locked(struct ws_server *server, uint64_t id) {
- if(!id) return nullptr;
  for(ws_conn *connection = server->websocket_buckets[ws_bucket(id)]; connection != nullptr; connection = connection->hash_next)
   if(connection->id == id) return connection;
  return nullptr;
@@ -191,7 +189,6 @@ void ws_process_send(struct ws_server *server, uint64_t id, ws_message *message)
   free(message);
   return;
  }
- message->next = nullptr;
  if(!connection->send_tail) connection->send_head = message;
  else connection->send_tail->next = message;
  connection->send_tail = message;

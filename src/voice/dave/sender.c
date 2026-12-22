@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "byte-order.h"
+#include "bytes.h"
 #include "sender.h"
 #include <openssl/aead.h>
 #include <openssl/crypto.h>
@@ -35,6 +35,7 @@ struct sender *sender_new(const uint8_t base[16]) {
  return s;
 }
 void sender_free(struct sender *s) {
+ if(!s) return;
  EVP_AEAD_CTX_cleanup(&s->aead);
  OPENSSL_cleanse(s, sizeof(*s));
  free(s);

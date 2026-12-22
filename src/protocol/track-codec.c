@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>
-struct DecodedTrack {
+struct decodedtrack {
  trackref view;
  char storage[];
 };
@@ -14,25 +14,22 @@ static bool track_valid(const trackref *track) {
         track->seekable == (!track->stream && track->length_ms > 0);
 }
 static bool add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, strview text) {
- return yyjson_mut_obj_add_strn(doc, object, key, text.data != nullptr ? text.data : "", text.size);
+ return yyjson_mut_obj_add_strn(doc, object, key, text.data ? text.data : "", text.size);
 }
 codecrc track_encode(const trackref *track, char **out, size_t *out_size) {
  *out = nullptr;
  *out_size = 0;
  if(!track_valid(track)) return codec_invalid;
  yyjson_mut_doc *doc = yyjson_mut_doc_new(nullptr);
- yyjson_mut_val *root = doc != nullptr ? yyjson_mut_obj(doc) : nullptr;
- bool ok = root != nullptr;
- if(ok) {
-  yyjson_mut_doc_set_root(doc, root);
-  ok =
-  add_text(doc, root, "title", track->title) && add_text(doc, root, "author", track->author) && yyjson_mut_obj_add_int(doc, root, "length", track->length_ms) &&
-  add_text(doc, root, "identifier", track->identifier) && yyjson_mut_obj_add_bool(doc, root, "isStream", track->stream) &&
-  (!track->duration_verified || yyjson_mut_obj_add_bool(doc, root, "verified", true)) && (!track->uri.size || add_text(doc, root, "uri", track->uri)) &&
-  (!track->has_artwork_url || add_text(doc, root, "artworkUrl", track->artwork_url)) && (!track->has_isrc || add_text(doc, root, "isrc", track->isrc)) &&
-  add_text(doc, root, "sourceName", track->source_name) && yyjson_mut_obj_add_int(doc, root, "position", track->position_ms) &&
-  (!track->has_source_range || (yyjson_mut_obj_add_int(doc, root, "sourceStart", track->source_start_ms) && yyjson_mut_obj_add_int(doc, root, "sourceEnd", track->source_end_ms)));
- }
+ yyjson_mut_val *root = yyjson_mut_obj(doc);
+ yyjson_mut_doc_set_root(doc, root);
+ const bool ok =
+ add_text(doc, root, "title", track->title) && add_text(doc, root, "author", track->author) && yyjson_mut_obj_add_int(doc, root, "length", track->length_ms) &&
+ add_text(doc, root, "identifier", track->identifier) && yyjson_mut_obj_add_bool(doc, root, "isStream", track->stream) &&
+ (!track->duration_verified || yyjson_mut_obj_add_bool(doc, root, "verified", true)) && (!track->uri.size || add_text(doc, root, "uri", track->uri)) &&
+ (!track->has_artwork_url || add_text(doc, root, "artworkUrl", track->artwork_url)) && (!track->has_isrc || add_text(doc, root, "isrc", track->isrc)) &&
+ add_text(doc, root, "sourceName", track->source_name) && yyjson_mut_obj_add_int(doc, root, "position", track->position_ms) &&
+ (!track->has_source_range || (yyjson_mut_obj_add_int(doc, root, "sourceStart", track->source_start_ms) && yyjson_mut_obj_add_int(doc, root, "sourceEnd", track->source_end_ms)));
  size_t json_size = 0;
  char *json = ok ? yyjson_mut_write_opts(doc, 0, nullptr, &json_size, nullptr) : nullptr;
  yyjson_mut_doc_free(doc);
@@ -52,8 +49,7 @@ static bool read_text(yyjson_val *root, const char *key, bool required, bool *pr
  if(present) *present = value != nullptr;
  if(!value) return !required;
  if(!yyjson_is_str(value)) return false;
- const strview text = {yyjson_get_str(value), yyjson_get_len(value)};
- *out = text;
+ *out = (strview){yyjson_get_str(value), yyjson_get_len(value)};
  return true;
 }
 static bool read_int(yyjson_val *root, const char *key, bool required, bool *present, int64_t *out) {
@@ -64,11 +60,11 @@ static bool read_int(yyjson_val *root, const char *key, bool required, bool *pre
  *out = yyjson_get_sint(value);
  return true;
 }
-codecrc track_decode(strview encoded, DecodedTrack **out) {
+codecrc track_decode(strview encoded, decodedtrack **out) {
  *out = nullptr;
  if(!encoded.size || encoded.size % 4 != 0) return codec_invalid;
  const size_t capacity = encoded.size / 4 * 3 + YYJSON_PADDING_SIZE;
- DecodedTrack *track = calloc(1, sizeof(*track) + capacity);
+ decodedtrack *track = calloc(1, sizeof(*track) + capacity);
  if(!track) return codec_nomem;
  defer {
   if(!*out) free(track);
@@ -97,4 +93,4 @@ codecrc track_decode(strview encoded, DecodedTrack **out) {
  *out = track;
  return codec_ok;
 }
-const trackref *decoded_view(const DecodedTrack *track) { return &track->view; }
+const trackref *decoded_view(const decodedtrack *track) { return &track->view; }

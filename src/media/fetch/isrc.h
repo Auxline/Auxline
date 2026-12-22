@@ -3,7 +3,7 @@
 #include "ascii.h"
 #include "../media.h"
 #include <stddef.h>
-static inline bool catalog_isrc_normalize(strview value, char output[13]) {
+static inline bool isrc_fix(strview value, char output[13]) {
  if(value.size != 12) return false;
  for(size_t index = 0; index < value.size; ++index) {
   const unsigned char character = (unsigned char)value.data[index];

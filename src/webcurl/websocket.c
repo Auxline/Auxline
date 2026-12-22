@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "byte-order.h"
+#include "bytes.h"
 #include "grow.h"
 #include "utf8.h"
 #include "internal.h"
@@ -226,7 +226,7 @@ static bool has_field_token(const webcurl_http_head *h, const char *name, const 
 }
 static bool upgrade(const webcurl_http_head *h) {
  webcurl_bytes v;
- return h && h->minor_version == 1 && !h->chunked && !h->has_length &&
+ return h->minor_version == 1 && !h->chunked && !h->has_length &&
         (h->request ? has_field_token(h, "upgrade", "websocket") : one(h, "Upgrade", &v) && http_has_token(v, "websocket")) && has_field_token(h, "connection", "upgrade");
 }
 bool ws_server_handshake(const webcurl_http_head *h, char accept[29]) {

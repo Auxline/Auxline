@@ -4,7 +4,7 @@ static void clear_pending(deckwatch *watchdog) {
  watchdog->pending_active = false;
  watchdog->pending_since_ms = 0;
 }
-void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, uint64_t now_ms) {
+void dogpush(deckwatch *watchdog, bool active, uint64_t track_gen, uint64_t voice_gen, uint64_t now_ms) {
  const bool was_active = atomic_load_explicit(&watchdog->active, memory_order_relaxed);
  const bool track_gen_changed = watchdog->track_gen != track_gen;
  const bool voice_gen_changed = watchdog->voice_gen != voice_gen;
@@ -12,15 +12,15 @@ void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_ge
  const bool reset_window = track_gen_changed || voice_gen_changed || was_active != active;
  const uint64_t frame_pos_ms = atomic_load_explicit(&watchdog->frame_pos_ms, memory_order_acquire);
  if(track_gen_changed) watchdog->event_emitted = false;
- if(reset_window) watchdog->last_frame_pos_ms = was_suspended ? now_ms : frame_pos_ms;
+ if(reset_window) watchdog->lastpos = was_suspended ? now_ms : frame_pos_ms;
  else if(was_suspended) {
   const uint64_t suspended_ms = now_ms - watchdog->suspend_ms;
-  if(frame_pos_ms > watchdog->last_frame_pos_ms) {
-   watchdog->last_frame_pos_ms = frame_pos_ms < watchdog->suspend_ms ? frame_pos_ms + suspended_ms : now_ms;
+  if(frame_pos_ms > watchdog->lastpos) {
+   watchdog->lastpos = frame_pos_ms < watchdog->suspend_ms ? frame_pos_ms + suspended_ms : now_ms;
    clear_pending(watchdog);
-  } else if(watchdog->last_frame_pos_ms) {
+  } else if(watchdog->lastpos) {
    const uint64_t pending_ms = watchdog->suspend_since_ms;
-   watchdog->last_frame_pos_ms += pending_ms != 0 && !watchdog->pending_active ? now_ms - pending_ms : suspended_ms;
+   watchdog->lastpos += pending_ms != 0 && !watchdog->pending_active ? now_ms - pending_ms : suspended_ms;
    if(watchdog->pending_active) watchdog->pending_since_ms = watchdog->pending_since_ms != 0 ? watchdog->pending_since_ms + suspended_ms : now_ms;
   }
  }
@@ -36,7 +36,7 @@ void watchdog_publish_locked(deckwatch *watchdog, bool active, uint64_t track_ge
  watchdog->suspend_ms = 0;
  watchdog->suspend_since_ms = 0;
 }
-void watchdog_suspend_locked(deckwatch *watchdog, uint64_t now_ms) {
+void dogpause(deckwatch *watchdog, uint64_t now_ms) {
  if(watchdog->suspended) return;
  watchdog->suspend_ms = now_ms;
  watchdog->suspend_since_ms = watchdog->pending_active ? watchdog->pending_since_ms : 0;
@@ -47,8 +47,7 @@ void dog_reset_locked(deckwatch *watchdog) {
  watchdog->link_gen = 0;
  clear_pending(watchdog);
 }
-bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, const voice_status_snapshot *status, const queuestate *buffer,
-                           deckevent *stuck) {
+bool dogcheck(deckwatch *watchdog, uint64_t now_ms, uint64_t active_voice_gen, uint64_t voice_gen, const voicesnap *status, const queuestate *buffer, deckevent *stuck) {
  if(!active_voice_gen || active_voice_gen != voice_gen || !status->generation) {
   dog_reset_locked(watchdog);
   return false;
@@ -61,13 +60,13 @@ bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active
  if(!watchdog->voice_ready || watchdog->link_gen != status->generation) {
   watchdog->voice_ready = true;
   watchdog->link_gen = status->generation;
-  watchdog->last_frame_pos_ms = now_ms;
+  watchdog->lastpos = now_ms;
   clear_pending(watchdog);
   return false;
  }
  const uint64_t frame_pos_ms = atomic_load_explicit(&watchdog->frame_pos_ms, memory_order_acquire);
- if(frame_pos_ms > watchdog->last_frame_pos_ms) {
-  watchdog->last_frame_pos_ms = frame_pos_ms;
+ if(frame_pos_ms > watchdog->lastpos) {
+  watchdog->lastpos = frame_pos_ms;
   clear_pending(watchdog);
  }
  const bool pending_frame = atomic_load_explicit(&watchdog->pending_frame, memory_order_acquire);
@@ -80,10 +79,10 @@ bool watchdog_check_locked(deckwatch *watchdog, uint64_t now_ms, uint64_t active
   return false;
  }
  if(watchdog->pending_active) {
-  watchdog->last_frame_pos_ms += now_ms - watchdog->pending_since_ms;
+  watchdog->lastpos += now_ms - watchdog->pending_since_ms;
   clear_pending(watchdog);
  }
- if(watchdog->event_emitted || !watchdog->last_frame_pos_ms || now_ms < watchdog->last_frame_pos_ms || now_ms - watchdog->last_frame_pos_ms < 10000) return false;
+ if(watchdog->event_emitted || !watchdog->lastpos || now_ms < watchdog->lastpos || now_ms - watchdog->lastpos < 10000) return false;
  *stuck = (deckevent){
  .kind = track_stuck,
  .track_gen = watchdog->track_gen,

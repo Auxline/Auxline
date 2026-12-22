@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "catalog-http.h"
-#include "http-media.h"
-#include "../http/outbound-policy.h"
+#include "source.h"
+#include "http/policy.h"
 #include "clock.h"
 #include "../codec/demux.h"
 bool http_scheme(strview identifier) { return text_starts_ci(identifier, "http://") || text_starts_ci(identifier, "https://"); }
@@ -10,7 +10,6 @@ bool http_id_valid(strview identifier) {
  return http_scheme(identifier) && out_parse_url(identifier.data, identifier.size, &parsed);
 }
 static strview http_title(strview identifier) {
- static const char fallback[] = "untitled stream";
  size_t end = identifier.size;
  size_t last_slash = SIZE_MAX;
  for(size_t i = 0; i < end; ++i) {
@@ -21,7 +20,7 @@ static strview http_title(strview identifier) {
   }
   if(c == '/') last_slash = i;
  }
- if(last_slash == SIZE_MAX || last_slash + 1u >= end) return (strview){fallback, sizeof(fallback) - 1u};
+ if(last_slash == SIZE_MAX || last_slash + 1u >= end) return text_from("untitled stream");
  return (strview){identifier.data + last_slash + 1u, end - last_slash - 1u};
 }
 typedef struct http_error {
@@ -30,25 +29,20 @@ typedef struct http_error {
 } http_error;
 media_result http_open_error(media_error_view *error, iorc status, const char *detail) {
  const http_error mapped = (const http_error[]){
- [io_ok] = {result_ok, error_internal},
- [io_eof] = {op_failed, error_network},
- [io_cancelled] = {result_cancelled, error_cancelled},
- [io_timeout] = {result_timeout, error_timeout},
- [io_no_source] = {media_unsupported, access_err},
- [io_busy] = {result_busy, error_congested},
- [io_invalid_state] = {op_failed, error_internal},
- [io_bad_arg] = {result_bad_arg, bad_media_err},
- [io_oom] = {result_oom, error_internal},
+ [io_eof] = {op_failed, error_network},          [io_cancelled] = {result_cancelled, error_cancelled},
+ [io_timeout] = {result_timeout, error_timeout}, [io_no_source] = {badmedia, access_err},
+ [io_busy] = {result_busy, error_congested},     [io_invalid_state] = {op_failed, error_internal},
+ [io_bad_arg] = {result_bad_arg, bad_media_err}, [io_oom] = {result_oom, error_internal},
  [io_failure] = {op_failed, error_network},
  }[status];
- return error_set(error, status == io_ok ? internal_error : mapped.status, mapped.code, detail);
+ return error_set(error, mapped.status, mapped.code, detail);
 }
 static media_result inspect_input(media_input *input, cancel_token *cancel, uint64_t deadline_ns, int64_t *duration_ms, media_error_view *error) {
  iorc io_status;
  *duration_ms = 0;
  io_status = in_begin_op(input, cancel, deadline_ns);
  if(io_status != io_ok) return http_open_error(error, io_status, "media metadata inspection could not start");
- MediaDemuxer *demuxer = nullptr;
+ mediademux *demuxer = nullptr;
  mediastatus media_status = demux_open(input, 0, &demuxer);
  if(media_status == media_ok) {
   const int64_t duration = demuxer_get_info(demuxer)->duration_ms;
@@ -58,7 +52,6 @@ static media_result inspect_input(media_input *input, cancel_token *cancel, uint
  media_demuxer_close(demuxer);
  in_end_op(input);
  if(media_status != media_ok) return demux_error(error, media_status, "http media metadata inspection failed", true);
- if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "media metadata inspection cancelled");
  return result_ok;
 }
 media_result http_load_track(strview identifier, cancel_token *cancel, trackref *track, media_error_view *error) {
@@ -70,8 +63,8 @@ media_result http_load_track(strview identifier, cancel_token *cancel, trackref 
  media_result status = inspect_input(input, cancel, 0, &duration_ms, error);
  input_release(input);
  bool live = false;
- if(status == media_unsupported) {
-  if(error) { *error = (media_error_view){}; }
+ if(status == badmedia) {
+  *error = (media_error_view){};
   const uint64_t deadline = mono_now_ns() + UINT64_C(8'000'000'000);
   open_status = http_stream_open(identifier.data, identifier.size, cancel, deadline, &input);
   if(open_status != io_ok) return http_open_error(error, open_status, "live http media could not be opened");
@@ -81,7 +74,6 @@ media_result http_load_track(strview identifier, cancel_token *cancel, trackref 
   if(live) duration_ms = 0;
  }
  if(status != result_ok) return status;
- if(cancel_wanted(cancel)) return error_set(error, result_cancelled, error_cancelled, "catalog request cancelled");
  const bool seekable = !live && duration_ms > 0;
  *track = (trackref){.stream = live,
                      .seekable = seekable,

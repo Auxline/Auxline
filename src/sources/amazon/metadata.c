@@ -80,7 +80,7 @@ typedef struct album_artist {
  strview id;
  strview name;
 } album_artist;
-static constexpr size_t amazon_image_bytes = 8192;
+static constexpr size_t amazon_imgmax = 8192;
 static size_t album_artists(strview html, album_artist *artists, size_t capacity) {
  strview tag;
  size_t count = 0;
@@ -121,8 +121,8 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
  return amazon_append(builder, track, html_decode(json_field(node, "name"), title, sizeof(title)), artist, duration(json_field(node, "duration"), true), image,
                       json_field(node, "isrcCode"));
 }
-[[gnu::noinline]] static media_result parse_album_tracks(strview html, const amazon_resource *requested, yyjson_val *root, strview default_author, strview image,
-                                                         results_builder *builder, size_t *scanned, uint64_t *total, bool *has_total) {
+[[gnu::noinline]] static media_result album_tracks(strview html, const amazon_resource *requested, yyjson_val *root, strview default_author, strview image,
+                                                   results_builder *builder, size_t *scanned, uint64_t *total, bool *has_total) {
  yyjson_val *tracks = yyjson_obj_get(root, "track");
  const size_t size = yyjson_arr_size(tracks);
  if(!json_uint(yyjson_obj_get(root, "numTracks"), total)) *total = size;
@@ -158,11 +158,11 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
  free(artists);
  return status;
 }
-[[gnu::noinline]] static media_result parse_playlist_tracks(strview html, strview header, const amazon_resource *requested, results_builder *builder, char *row_image,
-                                                            size_t *scanned, uint64_t *total, bool *has_total) {
+[[gnu::noinline]] static media_result playlist_tracks(strview html, strview header, const amazon_resource *requested, results_builder *builder, char *row_image, size_t *scanned,
+                                                      uint64_t *total, bool *has_total) {
  media_result status = result_ok;
  const strview tertiary = attribute(header, "tertiary-text");
- if(requested->kind == amazon_user_list && !public_vis(tertiary)) return media_unsupported;
+ if(requested->kind == amazon_user_list && !public_vis(tertiary)) return badmedia;
  if(requested->kind == amazon_playlist) *has_total = playlist_total(tertiary, total);
  strview cursor = html;
  strview tag;
@@ -179,7 +179,7 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
   if((size_t)n >= sizeof(url) || !amazon_parse((strview){url, (size_t)n}, &track) || track.kind != amazon_track) continue;
   status = amazon_append(builder, &track, html_decode(attribute(tag, "primary-text"), row_title, sizeof(row_title)),
                          html_decode(attribute(tag, "secondary-text-1"), row_author, sizeof(row_author)), duration(row_duration, false),
-                         html_decode(attribute(tag, "image-src"), row_image, amazon_image_bytes), (strview){});
+                         html_decode(attribute(tag, "image-src"), row_image, amazon_imgmax), (strview){});
  }
  return status;
 }
@@ -193,7 +193,7 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
   canonical = amazon_parse(attribute(tag, "href"), &actual) && actual.kind == requested->kind && text_equal(actual.host, requested->host) && text_equal(actual.id, requested->id);
   break;
  }
- if(!canonical) return error_set(error, media_unsupported, error_no_source, "amazon music public resource is missing");
+ if(!canonical) return error_set(error, badmedia, error_no_source, "amazon music public resource is missing");
  char title_buffer[1024], author_buffer[1024];
  cursor = html;
  strview header = {};
@@ -208,11 +208,11 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
  const bool album = requested->kind == amazon_album;
  const strview image_attr = attribute(header, "image-src");
  const bool needs_image_buf = (!single && !album) || image_attr.size != 0;
- char *image_buffer = needs_image_buf ? malloc(amazon_image_bytes) : nullptr;
+ char *image_buffer = needs_image_buf ? malloc(amazon_imgmax) : nullptr;
  if(needs_image_buf && !image_buffer) return result_oom;
  defer free(image_buffer);
  strview image = {};
- if((single || album) && image_attr.size) image = html_decode(image_attr, image_buffer, amazon_image_bytes);
+ if((single || album) && image_attr.size) image = html_decode(image_attr, image_buffer, amazon_imgmax);
  results_builder *builder = results_create(single ? load_track : load_playlist);
  if(!builder) return result_oom;
  media_result status = result_ok;
@@ -225,7 +225,7 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
   amazon_resource identity;
   if(!text_is(json_field(root, "@type"), single ? "MusicRecording" : "MusicAlbum") || !amazon_parse(json_field(root, "url"), &identity) || identity.kind != requested->kind ||
      !text_equal(identity.host, requested->host) || !text_equal(identity.id, requested->id)) {
-   status = media_unsupported;
+   status = badmedia;
   } else {
    strview default_author = json_field(yyjson_obj_get(root, "byArtist"), "name");
    if(!default_author.size) default_author = author;
@@ -236,31 +236,31 @@ static media_result append_song(results_builder *builder, yyjson_val *node, cons
    } else {
     name = html_decode(json_field(root, "name"), title_buffer, sizeof(title_buffer));
     author = html_decode(json_field(yyjson_obj_get(root, "byArtist"), "name"), author_buffer, sizeof(author_buffer));
-    status = parse_album_tracks(html, requested, root, default_author, image, builder, &scanned, &total, &has_total);
+    status = album_tracks(html, requested, root, default_author, image, builder, &scanned, &total, &has_total);
    }
   }
   yyjson_doc_free(doc);
  } else {
-  status = parse_playlist_tracks(html, header, requested, builder, image_buffer, &scanned, &total, &has_total);
-  if(status == result_ok && image_attr.size) image = html_decode(image_attr, image_buffer, amazon_image_bytes);
+  status = playlist_tracks(html, header, requested, builder, image_buffer, &scanned, &total, &has_total);
+  if(status == result_ok && image_attr.size) image = html_decode(image_attr, image_buffer, amazon_imgmax);
  }
  const size_t count = results_count(builder);
  if(status == result_ok && count && !single) {
   char url[256];
-  collection_view collection = {.kind = album ? collection_album : collection_playlist, .source_name = {"amazonmusic", 11}, .identifier = requested->id};
+  collection_view collection = {.kind = album ? collection_album : kind_playlist, .source_name = text_from("amazonmusic"), .identifier = requested->id};
   collection.artwork_url = image;
-  if(author.size) collection.author = author;
+  collection.author = author;
   if(has_total) {
    collection.total_tracks = total;
    collection.has_total = true;
   }
-  if(!name.size || !amazon_make_url(url, sizeof(url), requested, &collection.uri)) status = media_unsupported;
-  else if(!results_set_collection(builder, name, &collection)) status = result_oom;
-  else results_set_partial(builder, count < scanned || (has_total ? count < total : true));
+  if(!name.size || !amazon_make_url(url, sizeof(url), requested, &collection.uri)) status = badmedia;
+  else if(!setlist(builder, name, &collection)) status = result_oom;
+  else setpartial(builder, count < scanned || !has_total || count < total);
  }
  if(status != result_ok || !count) {
   results_free(builder);
-  return status == result_oom ? status : error_set(error, media_unsupported, error_no_matches, "amazon music public metadata is unavailable");
+  return status == result_oom ? status : error_set(error, badmedia, error_no_matches, "amazon music public metadata is unavailable");
  }
  *out = builder;
  return result_ok;

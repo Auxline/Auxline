@@ -1,11 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "udp.h"
+#include "timing.h"
 #include <string.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+void keepalive_start(pingtimer *schedule, int64_t now_ns) {
+ schedule->active = true;
+ schedule->next_due_ns = now_ns + INT64_C(5'000'000'000);
+}
+void keepalive_reset(pingtimer *schedule) {
+ schedule->active = false;
+ schedule->next_due_ns = 0;
+}
+bool keepalive_left(const pingtimer *schedule, int64_t now_ns, int64_t *remaining_ns) {
+ if(!schedule->active) return false;
+ *remaining_ns = time_diff_sat(schedule->next_due_ns, now_ns);
+ return true;
+}
+bool next_keepalive(pingtimer *schedule, int64_t now_ns, uint8_t packet[keepalive_size]) {
+ if(!schedule->active || now_ns < schedule->next_due_ns) return false;
+ memset(packet, 0, keepalive_size);
+ const uint32_t counter = schedule->counter++;
+ packet[0] = (uint8_t)counter;
+ packet[1] = (uint8_t)(counter >> 8);
+ packet[2] = (uint8_t)(counter >> 16);
+ packet[3] = (uint8_t)(counter >> 24);
+ schedule->next_due_ns = now_ns + INT64_C(5'000'000'000);
+ return true;
+}
+int64_t voice_idle_ns(int64_t now_ns, int64_t normal_by_ns, bool haspingleft, int64_t pingleft) {
+ int64_t remaining_ns = time_diff_sat(normal_by_ns, now_ns);
+ if(haspingleft && pingleft < remaining_ns) remaining_ns = pingleft;
+ return remaining_ns;
+}
 int udp_connect_ipv4(const char *host, size_t host_length, int port) {
  char host_text[16] = {};
  if(host_length >= sizeof(host_text)) return voice_bad_udp;
@@ -18,8 +48,7 @@ int udp_connect_ipv4(const char *host, size_t host_length, int port) {
  close(socket_handle);
  return voice_bad_udp;
 }
-void voice_udp_close(int socket_handle) { close(socket_handle); }
-static bool temp_socket_error(int error) { return error == EINTR || error == EAGAIN || error == EWOULDBLOCK || error == ENOBUFS; }
+static bool temp_socket_error(int error) { return error == EINTR || error == EAGAIN || error == ENOBUFS; }
 udp_send_result udp_send_datagram(int socket_handle, const uint8_t *packet, size_t packet_length) {
  if(send(socket_handle, packet, packet_length, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0) return udp_send_sent;
  return temp_socket_error(errno) ? send_temp_error : send_fatal_error;

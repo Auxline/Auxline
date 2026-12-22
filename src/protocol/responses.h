@@ -24,13 +24,13 @@ typedef struct infoview {
 } infoview;
 #include "../media/media.h"
 bool response_load(const load_result_view *load, jsonreply *out);
-bool reply_load_failure(media_error_code code, jsonreply *out);
+bool reply_loadfail(media_error_code code, jsonreply *out);
 void json_reply_free(jsonreply *response);
 bool write_info(const infoview *info, jsonreply *out);
 bool response_ready(strview session_id, bool resumed, jsonreply *out);
 bool reply_player(const plr *player, int64_t time_ms, jsonreply *out);
 bool reply_players(plr *const *players, size_t count, int64_t time_ms, jsonreply *out);
-bool reply_player_update(const plrupdate *update, int64_t time_ms, jsonreply *out);
+bool reply_plrupdate(const plrupdate *update, int64_t time_ms, jsonreply *out);
 bool track_start_event(strview guild_id, const track_end *snapshot, jsonreply *out);
 bool reply_track_end(strview guild_id, const track_end *snapshot, strview reason, jsonreply *out);
 bool track_error_event(strview guild_id, const track_end *snapshot, strview message, strview severity, strview cause, jsonreply *out);

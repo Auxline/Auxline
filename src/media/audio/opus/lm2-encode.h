@@ -54,12 +54,9 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
   }
   if(batch && batch <= k - sum) {
    sum += batch;
-   for(int j = 0; j < n; j++) {
-    if(score[j] >= cutoff) {
-     ++y[j];
-     if(sum < k) score[j] = fabsf(x[j]) / ((float)y[j] + .5f);
-    }
-   }
+   for(int j = 0; j < n; j++) y[j] += score[j] >= cutoff;
+   if(sum < k)
+    for(int j = 0; j < n; j++) score[j] = fabsf(x[j]) / ((float)y[j] + .5f);
   }
   while(sum < k) {
    float hi = -1;
@@ -259,7 +256,6 @@ static int encode_lm2(struct no_state *s, float x[2][480], uint8_t *out, int siz
  return size;
 }
 int no_stereo_10x2(struct no_state *s, const float *in, uint8_t *p, int target) {
- if(target < opus_min_bps / opus_byte_rate || target > opus_enc_max) return -1;
  float x[2][2][480], norm[2][2][m];
  double above8 = 0, above12 = 0, power[2];
  bool dual[2];

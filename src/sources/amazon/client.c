@@ -5,7 +5,7 @@
 #include "catalog-limits.h"
 #include "client.h"
 #include "resource.h"
-#include "../public-streams.h"
+#include "streams.h"
 #include "../json.h"
 #include "internal/error.h"
 #include <stdio.h>
@@ -25,7 +25,7 @@ const char *const amazon_domains[13] = {"music.amazon.com",
                                         "music.amazon.ca",
                                         "music.amazon.com.au",
                                         nullptr};
-static bool amazon_host_matches(strview host) {
+static bool amazon_hostok(strview host) {
  for(const char *const *domain = amazon_domains; *domain; ++domain)
   if(text_is(host, *domain)) return true;
  return false;
@@ -34,7 +34,7 @@ bool amazon_valid_id(strview id, bool community) {
  if(community ? !id.size : id.size != 10) return false;
  for(size_t i = 0; i < id.size; ++i) {
   const unsigned char c = (unsigned char)id.data[i];
-  if(!((c >= 'A' && c <= 'Z') || (ascii_digit(c)) || (community && c >= 'a' && c <= 'z'))) return false;
+  if(!((c >= 'A' && c <= 'Z') || ascii_digit(c) || (community && c >= 'a' && c <= 'z'))) return false;
  }
  return true;
 }
@@ -47,7 +47,7 @@ static const char *const paths[] = {
 bool amazon_parse(strview input, amazon_resource *r) {
  if(!input.data || !text_take(&input, "https://")) return false;
  r->host = text_split(&input, '/');
- if(!input.data || !amazon_host_matches(r->host)) return false;
+ if(!input.data || !amazon_hostok(r->host)) return false;
  const strview kind = text_split(&input, '/');
  if(!input.data) return false;
  size_t index = 0;
@@ -98,25 +98,25 @@ media_result amazon_append(results_builder *builder, const amazon_resource *r, s
  char url[256];
  strview uri;
  if(!amazon_make_url(url, sizeof(url), r, &uri)) return result_bad_arg;
- return public_add_valid(builder, (strview){"amazonmusic", 11}, r->id, uri, title, author, length, image, isrc);
+ return public_add_valid(builder, text_from("amazonmusic"), r->id, uri, title, author, length, image, isrc);
 }
 media_result amazon_load(strview identifier, cancel_check cancelled, void *context, results_builder **out, media_error_view *error) {
  *out = nullptr;
  amazon_resource r;
- if(!amazon_parse(identifier, &r)) return error_set(error, media_unsupported, error_no_source, "unsupported amazon music resource");
+ if(!amazon_parse(identifier, &r)) return error_set(error, badmedia, error_no_source, "unsupported amazon music resource");
  char url[256], location[1024], relative[1024], redirected[256];
  strview target;
  fetch_session session = {};
  for(unsigned attempt = 0; attempt < 3; ++attempt) {
   if(!amazon_make_url(url, sizeof(url), &r, &target)) break;
   fetch_request request = {.url = target,
-                           .user_agent = {"Googlebot", 9},
+                           .user_agent = text_from("Googlebot"),
                            .is_cancelled = cancelled,
                            .cancel_context = context,
-                           .redirect_location = location,
-                           .redirect_capacity = sizeof(location),
+                           .redirurl = location,
+                           .redirmax = sizeof(location),
                            .session = &session};
-  HttpReply *body = nullptr;
+  httpreply *body = nullptr;
   long code = 0;
   media_result status = sources_fetch(&request, &body, &code, error);
   if(status != result_ok || code == 200) {
@@ -139,10 +139,10 @@ media_result amazon_load(strview identifier, cancel_check cancelled, void *conte
   if(!amazon_make_url(redirected, sizeof(redirected), &next, &normalized) || text_equal(normalized, target) || !amazon_parse(normalized, &r)) break;
  }
  fetch_close(&session);
- return error_set(error, media_unsupported, error_no_matches, "amazon music public resource is unavailable");
+ return error_set(error, badmedia, error_no_matches, "amazon music public resource is unavailable");
 }
 static media_result search_request(const fetch_request *request, yyjson_doc **out, media_error_view *error) {
- HttpReply *body = nullptr;
+ httpreply *body = nullptr;
  long code = 0;
  media_result status = sources_fetch(request, &body, &code, error);
  *out = nullptr;
@@ -198,10 +198,8 @@ static media_result search_tracks(yyjson_val *root, results_builder **out, media
 media_result amazon_search(strview query, cancel_check cancelled, void *context, results_builder **out, media_error_view *error) {
  *out = nullptr;
  if(!query.size) return error_bad_media(error, "invalid amazon music request");
- fetch_request request = {.url = text_from("https://music.amazon.com/config.json?clientApplication=hornet"),
-                          .user_agent = text_from(browser_user_agent),
-                          .is_cancelled = cancelled,
-                          .cancel_context = context};
+ fetch_request request = {
+ .url = text_from("https://music.amazon.com/config.json?clientApplication=hornet"), .user_agent = text_from(browserua), .is_cancelled = cancelled, .cancel_context = context};
  yyjson_doc *config = nullptr;
  media_result status = search_request(&request, &config, error);
  if(status != result_ok) return status;

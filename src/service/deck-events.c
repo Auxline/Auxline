@@ -11,7 +11,7 @@ void deck_send_reply(Service *service, strview session_id, jsonreply *response) 
  if(response->data && response->size) deliver_event(service, session_id, &response->data, response->size);
  json_reply_free(response);
 }
-static void push_update(Service *service, const struct ServiceDeck *entry, const plr *player) {
+static void push_update(Service *service, const struct svcdeck *entry, const plr *player) {
  const strview session_id = {entry->session_id, session_id_len};
  if(!player || !session_up(service, session_id)) return;
  const double rate = player->paused || !player->playing                ? 0.0
@@ -25,42 +25,42 @@ static void push_update(Service *service, const struct ServiceDeck *entry, const
  .voice_status = player->voice_status,
  };
  jsonreply response = {};
- if(reply_player_update(&update, wall_ms(), &response)) deck_send_reply(service, session_id, &response);
+ if(reply_plrupdate(&update, wall_ms(), &response)) deck_send_reply(service, session_id, &response);
 }
-static void send_update(Service *service, const struct ServiceDeck *entry, uint64_t now_ms) {
+static void send_update(Service *service, const struct svcdeck *entry, uint64_t now_ms) {
  const strview session_id = {entry->session_id, session_id_len}, guild_id = {entry->guild_id, entry->guild_id_size};
  push_update(service, entry, registry_peek(service->registry, session_id, guild_id, now_ms));
 }
 strview end_reason_of(endreason reason) {
  switch(reason) {
- case end_finished: return (strview){"finished", sizeof("finished") - 1U};
- case end_replaced: return (strview){"replaced", sizeof("replaced") - 1U};
- case end_stopped: return (strview){"stopped", sizeof("stopped") - 1U};
- case end_failed: return (strview){"loadFailed", sizeof("loadFailed") - 1U};
+ case end_finished: return text_from("finished");
+ case end_replaced: return text_from("replaced");
+ case end_stopped: return text_from("stopped");
+ case end_failed: return text_from("loadFailed");
  case end_cleanup:
  default: return text_from("cleanup");
  }
 }
 static strview error_severity(errorseverity severity) {
  switch(severity) {
- case error_suspicious: return (strview){"suspicious", sizeof("suspicious") - 1U};
- case error_fault: return (strview){"fault", sizeof("fault") - 1U};
+ case error_suspicious: return text_from("suspicious");
+ case error_fault: return text_from("fault");
  case error_common:
  default: return text_from("common");
  }
 }
 static const char *voice_error_of(uint32_t failure) {
  switch(failure) {
- case retry_gateway_conn: return "gateway connection";
- case retry_handshake_timeout: return "handshake timeout";
- case retry_heartbeat_timeout: return "heartbeat timeout";
- case retry_udp_discovery: return "udp discovery";
+ case badconn: return "gateway connection";
+ case shaketimeout: return "handshake timeout";
+ case beattimeout: return "heartbeat timeout";
+ case badprobe: return "udp discovery";
  case retry_udp_link: return "udp transport";
- case retry_protocol_error: return "protocol error";
- case retry_crypto_error: return "encryption error";
+ case badproto: return "protocol error";
+ case badcrypto: return "encryption error";
  case retry_dave_error: return "dave failure";
  case retry_bad_nonce: return "nonce exhausted";
- case retry_service_error: return "service failure";
+ case badservice: return "service failure";
  case retry_init_error: return "initialization failure";
  default: return nullptr;
  }
@@ -72,7 +72,7 @@ static void deck_log_track(loglevel level, const char *action, strview guild_id,
  log_line(level, "player", "%s · %.*s · %.*s%s%.*s%s%s", action, (int)guild_id.size, guild_id.data, (int)title.size, title.data, detail.size ? " · " : "", (int)detail.size,
           detail.data, ms ? " · " : "", ms ? log_ms(ms).text : "");
 }
-static bool deck_on_event(Service *service, struct ServiceDeck *entry, const deckevent *event, uint64_t now_ms, bool deliver_events) {
+static bool deck_on_event(Service *service, struct svcdeck *entry, const deckevent *event, uint64_t now_ms, bool deliver_events) {
  const strview session_id = {entry->session_id, session_id_len}, guild_id = {entry->guild_id, entry->guild_id_size};
  track_hist *history = event->kind != voice_event && event->kind != track_replaced ? history_find(entry, event->track_gen) : nullptr;
  jsonreply response = {};
@@ -94,7 +94,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   return true;
  case trackend:
   if(!history) return true;
-  if(event->end_reason == end_finished && registry_newer_seek(service->registry, session_id, guild_id, history->snapshot.src_rev, history->snapshot.seek_generation, now_ms)) {
+  if(event->end_reason == end_finished && reg_newerseek(service->registry, session_id, guild_id, history->snapshot.src_rev, history->snapshot.seek_generation, now_ms)) {
    history_remove(entry, event->track_gen);
    return true;
   }
@@ -102,11 +102,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   history->snapshot.position_ms = event->position_ms;
   metric_end(event->end_reason);
   const strview end = end_reason_of(event->end_reason);
-  deck_log_track(log_info, "ended", guild_id, &history->snapshot.track->view,
-                 event->end_reason == end_finished ? text_from("")
-                 : event->end_reason == end_failed ? text_from("load failed")
-                                                   : end,
-                 0);
+  if(event->end_reason != end_failed) deck_log_track(log_info, "ended", guild_id, &history->snapshot.track->view, event->end_reason == end_finished ? text_from("") : end, 0);
   if(deliver_events && reply_track_end(guild_id, &history->snapshot, end, &response)) deck_send_reply(service, session_id, &response);
   history_remove(entry, event->track_gen);
   return true;
@@ -143,20 +139,19 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
   }
   if(history) {
    history->snapshot.position_ms = event->position_ms;
-   registry_set_position(service->registry, session_id, guild_id, event->track_gen, event->position_ms, now_ms);
+   reg_setpos(service->registry, session_id, guild_id, event->track_gen, event->position_ms, now_ms);
   }
   if(deliver_events) send_update(service, entry, now_ms);
   return true;
  case voice_event: {
-  const plr *player = registry_set_voice(service->registry, session_id, guild_id, event->voice_gen, &event->voice_status, now_ms);
+  const plr *player = reg_setvoice(service->registry, session_id, guild_id, event->voice_gen, &event->voice_status, now_ms);
   if(!player) return true;
   if(event->voice_status.ready && !entry->voice_ready) {
-   if(!entry->voice_lost)
-    log_line(log_debug, "voice", "ready · %.*s%s%s", (int)guild_id.size, guild_id.data, event->voice_status.ping_ms >= 0 ? " · " : "",
-             event->voice_status.ping_ms >= 0 ? log_ms(event->voice_status.ping_ms).text : "");
-   else if(entry->voice_lost_ms && event->voice_ms >= entry->voice_lost_ms)
-    log_line(log_info, "voice", "resumed · %.*s · %s", (int)guild_id.size, guild_id.data, log_ms((int64_t)(event->voice_ms - entry->voice_lost_ms)).text);
-   else log_line(log_info, "voice", "resumed · %.*s", (int)guild_id.size, guild_id.data);
+   if(entry->voice_lost) {
+    if(entry->voice_lost_ms && event->voice_ms >= entry->voice_lost_ms)
+     log_line(log_info, "voice", "resumed · %.*s · %s", (int)guild_id.size, guild_id.data, log_ms((int64_t)(event->voice_ms - entry->voice_lost_ms)).text);
+    else log_line(log_info, "voice", "resumed · %.*s", (int)guild_id.size, guild_id.data);
+   }
    entry->voice_lost = false;
   } else if(!event->voice_status.connected && entry->voice_ready) {
    metric_drop();
@@ -204,7 +199,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
    }
   }
   if(!overflow) return true;
-  entry->terminal_overflow_hit = true;
+  entry->overflowhit = true;
   entry->deliver_overrun = entry->deliver_overrun || deliver_events;
   entry->stop_requested = true;
   entry->deliver_stops = false;
@@ -215,7 +210,7 @@ static bool deck_on_event(Service *service, struct ServiceDeck *entry, const dec
  }
  return true;
 }
-static void handle_levels(Service *service, struct ServiceDeck *entry, const decklevels *audio_levels, uint64_t now_ms, bool deliver_events) {
+static void handle_levels(Service *service, struct svcdeck *entry, const decklevels *audio_levels, uint64_t now_ms, bool deliver_events) {
  if(!deliver_events) return;
  const strview session_id = {entry->session_id, session_id_len}, guild_id = {entry->guild_id, entry->guild_id_size};
  if(!session_up(service, session_id)) return;
@@ -235,7 +230,7 @@ static void handle_levels(Service *service, struct ServiceDeck *entry, const dec
   deck_send_reply(service, session_id, &response);
  }
 }
-void deck_drain(Service *service, struct ServiceDeck *entry, uint64_t now_ms, bool deliver_events) {
+void deck_drain(Service *service, struct svcdeck *entry, uint64_t now_ms, bool deliver_events) {
  deckevent event;
  while(deck_take_event(entry->deck, &event))
   if(!deck_on_event(service, entry, &event, now_ms, deliver_events)) return;

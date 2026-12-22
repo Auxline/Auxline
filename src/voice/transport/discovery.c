@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "discovery.h"
-#include "byte-order.h"
+#include "bytes.h"
 #include "../timing.h"
 #include <string.h>
-void discovery_begin(discovery_schedule_at *schedule, int64_t now_ns) {
+void discovery_begin(probetimer *schedule, int64_t now_ns) {
  schedule->started_at_ns = now_ns;
  schedule->next_probe_atns = now_ns;
- schedule->active = true;
 }
-bool discovery_late(const discovery_schedule_at *schedule, int64_t now_ns) {
- if(!schedule->active || now_ns < schedule->started_at_ns) return false;
- return time_diff_sat(now_ns, schedule->started_at_ns) >= INT64_C(15'000'000'000);
-}
-bool udp_probe_due(discovery_schedule_at *schedule, int64_t now_ns) {
- if(!schedule->active || discovery_late(schedule, now_ns) || now_ns < schedule->next_probe_atns) return false;
+bool discovery_late(const probetimer *schedule, int64_t now_ns) { return time_diff_sat(now_ns, schedule->started_at_ns) >= INT64_C(15'000'000'000); }
+bool udp_probe_due(probetimer *schedule, int64_t now_ns) {
+ if(now_ns < schedule->next_probe_atns) return false;
  schedule->next_probe_atns = now_ns + INT64_C(500'000'000);
  return true;
 }
-void discovery_reset(discovery_schedule_at *schedule) { *schedule = (discovery_schedule_at){}; }
+void discovery_reset(probetimer *schedule) { *schedule = (probetimer){}; }
 void make_discovery(uint32_t ssrc, uint8_t packet[discovery_size]) {
  memset(packet, 0, discovery_size);
  write_be16(packet, 1);

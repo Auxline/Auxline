@@ -15,7 +15,6 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdckdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <threads.h>
@@ -44,11 +43,7 @@ static bool parse_track(yyjson_val *node, trackref *track, char isrc[13], strvie
  if(!search_label(yyjson_obj_get(node, "metadata_artist"), &author)) author = uploader;
  *track = track_base("soundcloud", urn, title, author, length);
  track->uri = link;
- const strview artwork = json_field(node, "artwork_url");
- if(artwork.size) {
-  track->artwork_url = artwork;
-  track->has_artwork_url = true;
- }
+ search_set_artwork(track, json_field(node, "artwork_url"));
  yyjson_val *code = yyjson_obj_get(yyjson_obj_get(node, "publisher_metadata"), "isrc");
  if(!search && !yyjson_is_str(code)) code = yyjson_obj_get(node, "isrc");
  search_set_isrc(track, code, isrc);
@@ -57,7 +52,7 @@ static bool parse_track(yyjson_val *node, trackref *track, char isrc[13], strvie
 bool sc_track(results_builder *builder, yyjson_val *item) {
  trackref track;
  char isrc[13], link[permalink_max + 1U];
- return !parse_track(item, &track, isrc, track_link(item, link), true, nullptr) || results_add_track(builder, &track);
+ return !parse_track(item, &track, isrc, track_link(item, link), true, nullptr) || addtrack(builder, &track);
 }
 static bool item_id(yyjson_val *item, uint64_t *id) { return json_uint(yyjson_obj_get(item, "id"), id) && *id != 0; }
 typedef struct sc_item {
@@ -113,7 +108,7 @@ static media_result append_batch(results_builder *result, sc_batch *batch, media
  for(size_t i = batch->begin; i < batch->end; ++i) {
   sc_item *item = &batch->items[i];
   if(!item->storage) continue;
-  if(!results_add_track(result, &item->track)) return error_oom(error);
+  if(!addtrack(result, &item->track)) return error_oom(error);
   free(item->storage);
   item->storage = nullptr;
  }
@@ -121,7 +116,7 @@ static media_result append_batch(results_builder *result, sc_batch *batch, media
 }
 static media_result parse_collection(yyjson_doc **document, yyjson_val *node, strview permalink, cancel_check is_cancelled, void *cancel_context, results_builder **out,
                                      media_error_view *error) {
- if(!yyjson_equals_str(yyjson_obj_get(node, "sharing"), "public")) return error_access_denied(error, "soundcloud collection is not public");
+ if(!yyjson_equals_str(yyjson_obj_get(node, "sharing"), "public")) return errdenied(error, "soundcloud collection is not public");
  strview title, uri;
  char normalized[permalink_max + 1U], identifier[48];
  size_t norm_length;
@@ -133,13 +128,12 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
   return error_bad_media(error, "invalid soundcloud response");
  }
  const int length = snprintf(identifier, sizeof(identifier), "soundcloud:playlists:%" PRIu64, id);
- if((size_t)length >= sizeof(identifier)) return result_bad_arg;
  const size_t available = yyjson_arr_size(items);
  uint64_t total = available;
  json_uint(yyjson_obj_get(node, "track_count"), &total);
- collection_view collection = {.kind = yyjson_is_true(yyjson_obj_get(node, "is_album")) ? collection_album : collection_playlist,
+ collection_view collection = {.kind = yyjson_is_true(yyjson_obj_get(node, "is_album")) ? collection_album : kind_playlist,
                                .has_total = true,
-                               .source_name = {"soundcloud", 10},
+                               .source_name = text_from("soundcloud"),
                                .identifier = {identifier, (size_t)length},
                                .uri = {normalized, norm_length},
                                .total_tracks = total};
@@ -153,7 +147,7 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
  defer {
   if(entries) items_free(entries, remaining);
  }
- if(!result || !results_set_collection(result, title, &collection)) return error_oom(error);
+ if(!result || !setlist(result, title, &collection)) return error_oom(error);
  const size_t limit = available < collection_max ? available : collection_max;
  size_t first = 0;
  for(; first < limit; ++first) {
@@ -166,11 +160,10 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
   trackref track;
   char isrc[13], link[permalink_max + 1U];
   if(!parse_track(item, &track, isrc, track_link(item, link), false, nullptr)) continue;
-  if(!results_add_track(result, &track)) return error_oom(error);
+  if(!addtrack(result, &track)) return error_oom(error);
  }
  remaining = limit - first;
- size_t alloc_size;
- if(remaining && (ckd_mul(&alloc_size, remaining, sizeof(*entries)) || !(entries = calloc(1, alloc_size)))) return error_oom(error);
+ if(remaining && !(entries = calloc(remaining, sizeof(*entries)))) return error_oom(error);
  for(size_t i = 0; i < remaining; ++i) {
   yyjson_val *item = yyjson_arr_get(items, first + i);
   if(!yyjson_obj_get(item, "title")) (void)item_id(item, &entries[i].id);
@@ -200,19 +193,19 @@ static media_result parse_collection(yyjson_doc **document, yyjson_val *node, st
   for(size_t i = 0; i < started; ++i) thrd_join(threads[i], nullptr);
   for(size_t i = 0; i < count; ++i) {
    if(batches[i].status != result_ok) {
-    if(error) *error = batches[i].error;
+    *error = batches[i].error;
     return batches[i].status;
    }
    const media_result status = append_batch(result, &batches[i], error);
    if(status != result_ok) return status;
   }
  }
- results_set_partial(result, results_count(result) < available || results_count(result) < total);
+ setpartial(result, results_count(result) < available || results_count(result) < total);
  *out = result;
  result = nullptr;
  return result_ok;
 }
-media_result sc_parse_html(HttpReply *body, strview permalink, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
+media_result sc_parse_html(httpreply *body, strview permalink, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error) {
  yyjson_doc *document = json_parse(html_script_json(reply_text(body), "window.__sc_hydration = "));
  defer yyjson_doc_free(document);
  reply_free(body);
@@ -229,7 +222,7 @@ media_result sc_parse_html(HttpReply *body, strview permalink, cancel_check is_c
   if(!uri.size || !text_equal(uri, permalink)) continue;
   bool denied = false;
   if(!parse_track(item, &track, isrc, uri, false, &denied))
-   return denied ? error_access_denied(error, "soundcloud track is not publicly streamable") : error_bad_media(error, "invalid soundcloud response");
+   return denied ? errdenied(error, "soundcloud track is not publicly streamable") : error_bad_media(error, "invalid soundcloud response");
   return results_single(out, &track, error);
  }
  return yyjson_arr_size(root) ? error_set(error, media_rejected, error_no_matches, "soundcloud track or playlist not found")

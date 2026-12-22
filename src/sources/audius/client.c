@@ -3,7 +3,7 @@
 #include "ascii.h"
 #include "client.h"
 #include "catalog-limits.h"
-#include "../public-streams.h"
+#include "streams.h"
 #include <stdio.h>
 static bool audius_id(strview id) {
  if(!id.size) return false;
@@ -48,7 +48,7 @@ static media_result audius_collection(yyjson_doc *metadata, cancel_check cancell
  strview author = json_field(yyjson_obj_get(playlist, "user"), "name");
  strview artwork = json_field(yyjson_obj_get(playlist, "artwork"), "480x480");
  const uint64_t reported = yyjson_get_uint(yyjson_obj_get(playlist, "track_count"));
- const collection_kind kind = yyjson_is_true(yyjson_obj_get(playlist, "is_album")) ? collection_album : collection_playlist;
+ const collection_kind kind = yyjson_is_true(yyjson_obj_get(playlist, "is_album")) ? collection_album : kind_playlist;
  yyjson_doc *doc = nullptr;
  defer yyjson_doc_free(doc);
  media_result status = public_json(text_from(url), (strview){}, cancelled, context, session, &doc, error);
@@ -58,7 +58,7 @@ static media_result audius_collection(yyjson_doc *metadata, cancel_check cancell
  const uint64_t total = reported > count ? reported : count;
  for(size_t i = 0; status == result_ok && i < count && results_count(builder) < collection_max; ++i) status = audius_append(builder, yyjson_arr_get(tracks, i));
  if(status == result_ok && !public_set_list(builder, text_from("audius"), id, text_from(uri), name, author, artwork, kind, total)) status = result_oom;
- results_set_partial(builder, results_count(builder) < total);
+ setpartial(builder, results_count(builder) < total);
  return results_finish(out, builder, status);
 }
 media_result audius_load(strview id, bool search, cancel_check cancelled, void *context, results_builder **out, media_error_view *error) {
@@ -70,7 +70,7 @@ media_result audius_load(strview id, bool search, cancel_check cancelled, void *
  int n;
  bool collection = false;
  if(search) {
-  if(!id.size || !url_append_encoded(encoded, sizeof(encoded), &encoded_size, id)) return error_bad_media(error, "invalid audius request");
+  if(!id.size || !urlencode(encoded, sizeof(encoded), &encoded_size, id)) return error_bad_media(error, "invalid audius request");
   n = snprintf(url, sizeof(url),
                "https://api.audius.co/v1/tracks/"
                "search?query=%s&limit=%zu&app_name=Auxline",
@@ -83,7 +83,7 @@ media_result audius_load(strview id, bool search, cancel_check cancelled, void *
   size_t length = 0;
   while(length < path.size && path.data[length] != '?' && path.data[length] != '#') ++length;
   path.size = length;
-  if(path.size <= 1 || !url_append_encoded(encoded, sizeof(encoded), &encoded_size, path)) return error_bad_media(error, "invalid audius request");
+  if(path.size <= 1 || !urlencode(encoded, sizeof(encoded), &encoded_size, path)) return error_bad_media(error, "invalid audius request");
   collection = audius_list_path(path);
   n = snprintf(url, sizeof(url), "https://api.audius.co/v1/%s?permalink=%s&app_name=Auxline", collection ? "playlists" : "tracks", encoded);
  }
@@ -109,11 +109,11 @@ media_result audius_media(sources_host *host, strview id, uint32_t, strview, med
  char buffer[256];
  int n = snprintf(buffer, sizeof(buffer), "https://api.audius.co/v1/tracks/%.*s?app_name=Auxline", (int)id.size, id.data);
  if((size_t)n >= sizeof(buffer)) return error_bad_media(error, "invalid audius response");
- media_result status = public_json(text_from(buffer), (strview){}, sources_cancelled, host, nullptr, &doc, error);
+ media_result status = public_json(text_from(buffer), (strview){}, srccancelled, host, nullptr, &doc, error);
  if(status != result_ok) return status;
  if(audius_available(yyjson_obj_get(yyjson_doc_get_root(doc), "data"))) {
   n = snprintf(buffer, sizeof(buffer), "https://api.audius.co/v1/tracks/%.*s/stream?app_name=Auxline", (int)id.size, id.data);
-  if(n > 0 && (size_t)n < sizeof(buffer)) url = text_from(buffer);
+  if((size_t)n < sizeof(buffer)) url = text_from(buffer);
  }
  status = publish_mp3(host, url, error);
  yyjson_doc_free(doc);

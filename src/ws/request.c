@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "request.h"
 #include "form.h"
+#include "conn.h"
 #include <string.h>
 bool req_text_init(const webcurl_http_head *head, ws_req_text *text) {
  const webcurl_bytes target = head->target;

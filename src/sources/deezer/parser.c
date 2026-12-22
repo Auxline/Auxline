@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <stddefer.h>
 #include "../metadata.h"
+#include "../search-internal.h"
 #include "catalog-limits.h"
 #include "parser.h"
 #include "fields.h"
@@ -30,11 +31,8 @@ static bool append_track(results_builder *result, yyjson_val *item, strview artw
  if(!deezer_item_id(item, id_buffer, &id) || (unique && results_has_id(result, id))) return true;
  trackref track;
  if(!deezer_parse_track(item, id, &track, uri, isrc)) return true;
- if(!track.has_artwork_url && artwork.size) {
-  track.artwork_url = artwork;
-  track.has_artwork_url = true;
- }
- return results_add_track(result, &track);
+ if(!track.has_artwork_url) search_set_artwork(&track, artwork);
+ return addtrack(result, &track);
 }
 static bool append_tracks(results_builder *result, yyjson_val *items, size_t scan_limit, strview artwork, bool search) {
  const size_t count = yyjson_arr_size(items);
@@ -48,24 +46,24 @@ static bool set_collection(deezer_result *result, yyjson_val *metadata, strview 
  char uri[96];
  const int uri_length = snprintf(uri, sizeof(uri), "https://www.deezer.com/%.*s/%.*s", (int)resource_kind.size, resource_kind.data, (int)identifier.size, identifier.data);
  if((size_t)uri_length >= sizeof(uri)) return false;
- collection_view collection = {.identifier = identifier, .uri = text_view(uri, (size_t)uri_length), .source_name = text_view("deezer", 6), .artwork_url = artwork};
+ collection_view collection = {.identifier = identifier, .uri = text_view(uri, (size_t)uri_length), .source_name = text_from("deezer"), .artwork_url = artwork};
  strview provider_kind = {};
  const bool typed = json_string_view(yyjson_obj_get(metadata, "type"), &provider_kind);
  if(text_is(provider_kind, "album")) collection.kind = collection_album;
- else if(text_is(provider_kind, "playlist")) collection.kind = collection_playlist;
+ else if(text_is(provider_kind, "playlist")) collection.kind = kind_playlist;
  yyjson_val *artist = yyjson_obj_get(metadata, "artist");
  yyjson_val *author = (typed ? text_is(provider_kind, "album") : yyjson_is_obj(artist)) ? artist : yyjson_obj_get(metadata, "creator");
  strview name;
  if(json_string_view(yyjson_obj_get(author, "name"), &name) && name.size) collection.author = name;
  strview link;
- if(json_string_view(yyjson_obj_get(author, "link"), &link) && link.size) { collection.author_url = link; }
+ if(json_string_view(yyjson_obj_get(author, "link"), &link) && link.size) collection.author_url = link;
  if(has_track_total) {
   collection.total_tracks = total_tracks;
   collection.has_total = true;
  }
- return results_set_collection(result->builder, title, &collection);
+ return setlist(result->builder, title, &collection);
 }
-media_result deezer_track_results(strview body, strview identifier, results_builder **out, media_error_view *error) {
+media_result deezer_tracks(strview body, strview identifier, results_builder **out, media_error_view *error) {
  *out = nullptr;
  yyjson_doc *document = json_parse(body);
  defer yyjson_doc_free(document);
@@ -76,13 +74,13 @@ media_result deezer_track_results(strview body, strview identifier, results_buil
   *out = results_create(load_track);
   return *out ? result_ok : error_oom(error);
  }
- if(yyjson_is_false(yyjson_obj_get(metadata, "readable"))) return error_access_denied(error, "deezer track is unavailable");
+ if(yyjson_is_false(yyjson_obj_get(metadata, "readable"))) return errdenied(error, "deezer track is unavailable");
  char uri[64], isrc[13];
  trackref track;
  if(!deezer_parse_track(metadata, identifier, &track, uri, isrc)) return error_set(error, op_failed, error_network, "deezer returned incomplete track metadata");
  return results_single(out, &track, error);
 }
-media_result deezer_search_results(strview body, results_builder **out, media_error_view *error) {
+media_result deezer_results(strview body, results_builder **out, media_error_view *error) {
  *out = nullptr;
  yyjson_doc *document = json_parse(body);
  defer yyjson_doc_free(document);
@@ -122,8 +120,7 @@ media_result deezer_parse_list(strview body, strview resource_kind, strview iden
   memcpy(result->artwork, artwork.data, artwork.size);
   result->artwork_size = artwork.size;
  }
- if(!(list_count_ok ? set_collection(result, metadata, resource_kind, title, identifier, artwork, has_count, result->total_tracks)
-                    : results_set_collection(result->builder, title, nullptr)))
+ if(!(list_count_ok ? set_collection(result, metadata, resource_kind, title, identifier, artwork, has_count, result->total_tracks) : setlist(result->builder, title, nullptr)))
   return error_oom(error);
  result->offset = yyjson_arr_size(items);
  result->more = has_more(tracks, result->offset) || result->total_tracks > (uint64_t)result->offset;

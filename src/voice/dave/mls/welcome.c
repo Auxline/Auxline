@@ -272,7 +272,7 @@ static int tree_add_hash(CBS tree, CBS new_leaf, uint8_t out[32], CBB *tree_out)
   CBB_cleanup(&list);
  }
  if(ok) ok = tree_root_hash(nodes, count, out);
- if(ok && tree_out) ok = write_tree(tree_out, nodes, count);
+ if(ok) ok = write_tree(tree_out, nodes, count);
  while(used) CBB_cleanup(&parent_buf[--used]);
  return ok;
 }
@@ -424,7 +424,7 @@ static int apply_update_path(const struct mls_epoch *prior, const struct join_ke
   if(!mls_v(&nodes_wire, &s->pub) || CBS_len(&s->pub) != 65 || !mls_v(&nodes_wire, &wire)) return 0;
   for(size_t j = 0; j < s->nresolution; ++j) {
    const size_t node = s->resolution[j];
-   if(!(node & 1) && joiner_mask && mls_has(joiner_mask, node / 2)) continue;
+   if(!(node & 1) && mls_has(joiner_mask, node / 2)) continue;
    CBS enc, ct;
    if(!mls_v(&wire, &enc) || CBS_len(&enc) != 65 || !mls_v(&wire, &ct) || CBS_len(&ct) != 48) return 0;
    int have_key = node == own;
@@ -443,7 +443,7 @@ static int apply_update_path(const struct mls_epoch *prior, const struct join_ke
  const size_t n = cbb_init_many(inputs, _Countof(inputs), 256);
  defer cbb_free_many(inputs, n);
  int ok = n == 2;
- if(!ok) goto done;
+ if(!ok) return 0;
  CBB *msg = &inputs[0], *context = &inputs[1];
  ok = CBB_add_bytes(msg, start, (size_t)(CBS_data(&sig_at) - start)) && CBB_add_u8(msg, 8) && CBB_add_u64(msg, prior->group) && CBB_add_u32(msg, sender_leaf);
  CBS tbs = cbb_view(msg);
@@ -458,7 +458,7 @@ static int apply_update_path(const struct mls_epoch *prior, const struct join_ke
  CBS_init(&previous_confirmed, prior->confirmed, 32);
  ok = ok && !CRYPTO_memcmp(CBS_data(&leaf_parent), CBS_data(&parent_hash), 32) && tree_root_hash(nodes, count, next_hash) &&
       wire_context(context, prior->group, prior->epoch + 1, next_hash, previous_confirmed, prior->extensions);
- if(!ok) goto done;
+ if(!ok) return 0;
  CBS ctx = cbb_view(context);
  uint8_t secret[32], next[32];
  EVP_HPKE_KEY ancestor;
@@ -497,7 +497,6 @@ static int apply_update_path(const struct mls_epoch *prior, const struct join_ke
  EVP_HPKE_KEY_cleanup(&ancestor);
  OPENSSL_cleanse(secret, sizeof(secret));
  OPENSSL_cleanse(next, sizeof(next));
-done:
  return ok;
 }
 struct welcome_info {
@@ -585,7 +584,7 @@ static int welcome_epoch(CBS secrets, const struct welcome_info *fields, uint64_
  uint8_t epoch_key[32], confirm_actual[32];
  int ok = make_epoch(CBS_data(&joiner), fields->context, epoch_key) && confirm_hash(epoch_key, fields->transcript, confirm_actual) &&
           !CRYPTO_memcmp(confirm_actual, CBS_data(&fields->confirm), 32) && export_audio(epoch_key, user, media_secret);
- if(ok && state) {
+ if(ok) {
   save_epoch(state, group, fields->epoch, fields->context, fields->extensions, fields->tree, fields->transcript, CBS_data(&fields->confirm));
   ok = epoch_secrets(state, epoch_key);
  }
@@ -613,7 +612,7 @@ static int proposal_package(CBS *wire, uint64_t *user, CBS *added_leaf) {
  CBS_init(&signed_part, kp_start, (size_t)(CBS_data(wire) - kp_start));
  if(!mls_v(wire, &kp_sig) || !verify_signature(key, signed_part, kp_sig, "MLS 1.0 KeyPackageTBS")) return 0;
  *user = node.id;
- if(added_leaf) CBS_init(added_leaf, leaf_start, (size_t)(leaf_end - leaf_start));
+ CBS_init(added_leaf, leaf_start, (size_t)(leaf_end - leaf_start));
  return 1;
 }
 static int read_proposal(CBS *input, const uint8_t sender_key[65], uint64_t group, uint64_t epoch, uint16_t *kind, uint64_t *target, uint8_t reference[32], CBS *added_leaf,
@@ -650,13 +649,14 @@ static int read_proposal(CBS *input, const uint8_t sender_key[65], uint64_t grou
  CBS_init(&hash_bytes, start + 2, (size_t)(CBS_data(&wire) - start - 2));
  CBB hash;
  if(!CBB_init(&hash, 256)) return 0;
- const int ok = append_labeled(&hash, "MLS 1.0 Proposal Reference", hash_bytes) && SHA256(CBB_data(&hash), CBB_len(&hash), reference) != nullptr;
+ const int ok = append_labeled(&hash, "MLS 1.0 Proposal Reference", hash_bytes);
+ if(ok) SHA256(CBB_data(&hash), CBB_len(&hash), reference);
  CBB_cleanup(&hash);
  if(!ok) return 0;
  *kind = proposal;
  *target = who;
- if(added_leaf) *added_leaf = pending_leaf;
- if(key_package) *key_package = pending_package;
+ *added_leaf = pending_leaf;
+ *key_package = pending_package;
  *input = wire;
  return 1;
 }
@@ -780,7 +780,7 @@ int proposals_apply(struct dave_proposals *q, CBS batch, const uint8_t sender_ke
                     size_t known_count) {
  uint8_t revoke;
  CBS proposals;
- if(q->count > mls_leaves || !CBS_get_u8(&batch, &revoke) || revoke > 1 || !mls_v(&batch, &proposals) || CBS_len(&batch)) return 0;
+ if(!CBS_get_u8(&batch, &revoke) || revoke > 1 || !mls_v(&batch, &proposals) || CBS_len(&batch)) return 0;
  if(revoke) {
   struct mls_set mask;
   if(!proposal_refs(q, proposals, &mask)) return 0;
@@ -837,7 +837,7 @@ static int read_commit_prefix(CBS *wire, const struct mls_epoch *state, uint32_t
         mls_v(wire, &aad) && !CBS_len(&aad) && CBS_get_u8(wire, &type) && type == 3 && mls_v(wire, refs);
 }
 static int batch_order(const struct dave_proposals *q, CBS refs, size_t order[mls_leaves]) {
- if(!q->count || q->count > mls_leaves) return 0;
+ if(!q->count) return 0;
  size_t n = 0;
  struct mls_set seen = {};
  while(CBS_len(&refs)) {
@@ -981,7 +981,8 @@ int mls_dave_commit(CBS wire, const struct mls_epoch *previous, const struct dav
 static int key_reference(CBS package, uint8_t out[32]) {
  CBB hash;
  if(!CBB_init(&hash, 512)) return 0;
- const int ok = append_labeled(&hash, "MLS 1.0 KeyPackage Reference", package) && SHA256(CBB_data(&hash), CBB_len(&hash), out) != nullptr;
+ const int ok = append_labeled(&hash, "MLS 1.0 KeyPackage Reference", package);
+ if(ok) SHA256(CBB_data(&hash), CBB_len(&hash), out);
  CBB_cleanup(&hash);
  return ok;
 }
@@ -1089,7 +1090,7 @@ static int produce_leaf(CBB *out, CBS old, const uint8_t pub[65], CBS ph, EVP_PK
  CBB msg;
  if(!CBB_init(&msg, 256)) return 0;
  int ok = CBB_add_bytes(&msg, CBB_data(out), CBB_len(out)) && CBB_add_u8(&msg, 8) && CBB_add_u64(&msg, group) && CBB_add_u32(&msg, index) &&
-          labeled_signature(out, signer, "LeafNodeTBS", CBB_data(&msg), CBB_len(&msg));
+          labelsig(out, signer, "LeafNodeTBS", CBB_data(&msg), CBB_len(&msg));
  CBB_cleanup(&msg);
  return ok;
 }
@@ -1215,7 +1216,7 @@ static int welcome_for_queue(const struct dave_proposals *queue, CBS tree, CBS c
   ok = ok && CBB_add_u16(&b[1], 2) && append_v(&b[1], v);
   v = cbb_view(&b[1]);
   ok = ok && CBB_add_bytes(&b[2], CBS_data(&ctx), CBS_len(&ctx)) && append_v(&b[2], v) && CBB_add_u8(&b[2], 32) && CBB_add_bytes(&b[2], tag, 32) &&
-       CBB_add_u32(&b[2], (uint32_t)(self / 2)) && labeled_signature(&b[2], sig, "GroupInfoTBS", CBB_data(&b[2]), CBB_len(&b[2]));
+       CBB_add_u32(&b[2], (uint32_t)(self / 2)) && labelsig(&b[2], sig, "GroupInfoTBS", CBB_data(&b[2]), CBB_len(&b[2]));
   v = cbb_view(&b[2]);
   ok = ok && make_welcome_many(rec, nrec, v, joiner, welcome);
  }
@@ -1223,14 +1224,14 @@ static int welcome_for_queue(const struct dave_proposals *queue, CBS tree, CBS c
 }
 int mls_make_commit(const struct mls_epoch *prior, const struct dave_proposals *queue, const struct join_keys *keys, uint64_t user, CBB *commit, CBB *welcome,
                     EVP_HPKE_KEY *next_leaf, struct mls_epoch *next, CBB *next_ctx, CBB *next_tree, uint8_t media[16]) {
- if(!queue->count || queue->count > mls_leaves || prior->epoch == UINT64_MAX) return 0;
+ if(!queue->count || prior->epoch == UINT64_MAX) return 0;
  struct mls_tree_node nodes[mls_nodes] = {};
  size_t count, self = mls_nodes, order[mls_leaves];
  if(!parse_tree(prior->tree, nodes, &count)) return 0;
  for(size_t i = 0; i < count; i += 2)
   if(CBS_len(&nodes[i].raw) && nodes[i].id == user) self = i;
  if(self == mls_nodes) return 0;
- for(size_t i = 0; i < queue->count; ++i) { order[i] = i; }
+ for(size_t i = 0; i < queue->count; ++i) order[i] = i;
  CBB b[4];
  const size_t n = cbb_init_many(b, _Countof(b), 256);
  defer cbb_free_many(b, n);
@@ -1257,7 +1258,7 @@ int mls_make_commit(const struct mls_epoch *prior, const struct dave_proposals *
       CBB_add_u8(commit, (uint8_t)required) && CBB_add_bytes(commit, CBB_data(&b[1]), CBB_len(&b[1])) && CBB_add_bytes(auth, CBB_data(commit), CBB_len(commit)) &&
       CBB_add_bytes(auth, CBS_data(&prior->context), CBS_len(&prior->context));
  const size_t sig_offset = CBB_len(commit);
- if(!ok || !labeled_signature(commit, keys->signer, "FramedContentTBS", CBB_data(auth), CBB_len(auth))) goto fail;
+ if(!ok || !labelsig(commit, keys->signer, "FramedContentTBS", CBB_data(auth), CBB_len(auth))) goto fail;
  uint8_t confirmed[32], tag[32], mac[32], joiner[32], epoch[32];
  unsigned mac_len;
  confirmed_hash(prior->interim, CBB_data(commit) + 2, CBB_len(commit) - 2, confirmed);
@@ -1268,7 +1269,7 @@ int mls_make_commit(const struct mls_epoch *prior, const struct dave_proposals *
  ok = ok && commit_keys(prior->init, commit_secret, ctx, joiner, epoch) && confirm_hash(epoch, transcript, tag) && CBB_add_u8(commit, 32) && CBB_add_bytes(commit, tag, 32) &&
       CBB_add_bytes(auth, CBB_data(commit) + sig_offset, CBB_len(commit) - sig_offset) && HMAC(EVP_sha256(), prior->membership, 32, CBB_data(auth), CBB_len(auth), mac, &mac_len) &&
       mac_len == 32 && CBB_add_u8(commit, 32) && CBB_add_bytes(commit, mac, 32) && export_audio(epoch, user, media) && epoch_secrets(next, epoch);
- if(ok && welcome) {
+ if(ok) {
   CBS post_tree = cbb_view(next_tree);
   struct path_key_set welcome_paths = required ? cache : (struct path_key_set){};
   ok = welcome_for_queue(queue, post_tree, ctx, &welcome_paths, self, keys->signer, tag, joiner, welcome);
@@ -1301,7 +1302,7 @@ int mls_local_profile(CBS sender, CBB *extensions, uint8_t public_key[65], CBS *
  CBB_cleanup(&ext);
  if(ok) {
   memcpy(public_key, CBS_data(&key), 65);
-  if(stored_sender) CBS_init(stored_sender, CBB_data(extensions) + CBB_len(extensions) - CBS_len(&sender), CBS_len(&sender));
+  CBS_init(stored_sender, CBB_data(extensions) + CBB_len(extensions) - CBS_len(&sender), CBS_len(&sender));
  }
  return ok;
 }

@@ -10,7 +10,7 @@ void ws_server_free(struct ws_server *server) {
 }
 void ws_close_listener(struct ws_server *server) {
  if(server->listener == bad_socket) return;
- if(server->listener_on && server->loop && webcurl_loop_remove(server->loop, server->listener) != wc_ok) server_fail_loop(server);
+ if(server->listener_on && webcurl_loop_remove(server->loop, server->listener) != wc_ok) server_fail_loop(server);
  server->listener_on = false;
  socket_close(server->listener);
  server->listener = bad_socket;
@@ -19,14 +19,13 @@ static bool ws_open_listener(struct ws_server *server, const char *host, uint16_
  webcurl_url url = {.port = port, .ipv6 = strchr(host, ':') != nullptr};
  webcurl_address address;
  size_t count = 0;
- webcurl_result result;
  const size_t length = strlen(host);
  if(length <= url_host_max) memcpy(url.host, host, length + 1U);
  if(length > url_host_max || webcurl_url_resolve(&url, &address, 1, &count) != wc_ok || !count) {
   ws_set_error(error, error_capacity, "unable to resolve bind address");
   return false;
  }
- server->listener = listener_open((const struct sockaddr *)&address.address, address.length, SOMAXCONN, &result);
+ server->listener = listener_open((const struct sockaddr *)&address.address, address.length, SOMAXCONN);
  if(server->listener == bad_socket) {
   ws_set_error(error, error_capacity, "unable to bind listening socket");
   return false;
@@ -63,6 +62,5 @@ ws_result ws_server_create(const char *host, uint16_t port, const ws_callbacks *
   return ws_io_error;
  }
  *out_server = server;
- if(error && error_capacity) error[0] = '\0';
  return ws_ok;
 }

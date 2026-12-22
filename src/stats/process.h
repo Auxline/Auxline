@@ -2,7 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-typedef struct StatsCollector StatsCollector;
+typedef struct procstats procstats;
 typedef struct memstats {
  uint64_t free_bytes;
  uint64_t used_bytes;
@@ -22,5 +22,5 @@ typedef struct statssnap {
  int64_t frames_nulled;
  int64_t frames_deficit;
 } statssnap;
-[[nodiscard]] StatsCollector *stats_create(void);
-void stats_sample(StatsCollector *collector, size_t players, size_t playing_players, statssnap *out);
+[[nodiscard]] procstats *stats_create(void);
+void stats_sample(procstats *collector, size_t players, size_t playing_players, statssnap *out);

@@ -43,7 +43,6 @@ void log_line(loglevel level, const char *category, const char *format, ...) {
  va_start(arguments, format);
  const int message = vsnprintf(line + size, sizeof(line) - (size_t)size, format, arguments);
  va_end(arguments);
- if(message < 0) return;
  size = (size_t)size + (size_t)message >= sizeof(line) - 6U ? (int)sizeof(line) - 6 : size + message;
  size += snprintf(line + size, sizeof(line) - (size_t)size, "\x1b[0m\n");
  fwrite(line, 1, (size_t)size, stdout);

@@ -26,8 +26,7 @@ static inline void stutter_reset(stutter_state *state) {
  state->sent_ns = 0;
 }
 static inline void stutter_sent(stutter_state *state, int64_t now_ns, int64_t position_ms) {
- if(now_ns <= 0) return;
- if(state->sent_ns && now_ns >= state->sent_ns) {
+ if(state->sent_ns) {
   const int64_t late_ns = now_ns - state->sent_ns - frame_spacing_ns;
   if(late_ns >= 100'000'000) {
    const int64_t late_ms = late_ns / 1'000'000;

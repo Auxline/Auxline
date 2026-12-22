@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "connection.h"
-#include "outbound-policy.h"
+#include "policy.h"
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stddefer.h>
@@ -22,7 +22,7 @@ struct ssl_ctx_st *web_tls_context(void) {
  call_once(&tls_once, init_tls);
  return tls_context;
 }
-webcurl_result web_check_deadline(const media_web_check *check, int64_t deadline) {
+webcurl_result webdeadline(const media_web_check *check, int64_t deadline) {
  if(check->callback) {
   const webcurl_result result = check->callback(check->context);
   if(result != wc_ok) return result;
@@ -50,13 +50,13 @@ static webcurl_result wait_event(webcurl_loop *loop, int64_t deadline, int64_t s
  return webcurl_loop_wait(loop, &event, 1, &count, deadline - now > slice ? now + slice : deadline);
 }
 static webcurl_result web_resolve(const media_web_check *check, web_resolution *resolution, int64_t deadline) {
- const webcurl_result initial_check = web_check_deadline(check, deadline);
+ const webcurl_result initial_check = webdeadline(check, deadline);
  if(initial_check != wc_ok) return initial_check;
  webcurl_address address;
  if(out_numeric_addr(&resolution->url, &address)) {
   resolution->addresses[0] = address;
   resolution->count = 1;
-  return web_check_deadline(check, deadline);
+  return webdeadline(check, deadline);
  }
  resolution->completion = webcurl_loop_create();
  if(!resolution->completion) return wc_nomem;
@@ -68,17 +68,17 @@ static webcurl_result web_resolve(const media_web_check *check, web_resolution *
  }
  thrd_detach(thread);
  while(!atomic_load_explicit(&resolution->done, memory_order_acquire)) {
-  const webcurl_result checked = web_check_deadline(check, deadline);
+  const webcurl_result checked = webdeadline(check, deadline);
   if(checked != wc_ok) return checked;
   const webcurl_result waited = wait_event(resolution->completion, deadline, 10);
   if(waited != wc_ok && waited != wc_timeout) return waited;
  }
- const webcurl_result checked = web_check_deadline(check, deadline);
+ const webcurl_result checked = webdeadline(check, deadline);
  return checked == wc_ok ? resolution->result : checked;
 }
 static webcurl_result wait_stream(const media_web_check *check, webcurl_stream *stream, webcurl_result interest, int64_t deadline) {
  for(;;) {
-  webcurl_result result = web_check_deadline(check, deadline);
+  webcurl_result result = webdeadline(check, deadline);
   if(result != wc_ok) return result;
   const int64_t now = webcurl_now_ms();
   const int64_t until = deadline - now > 50 ? now + 50 : deadline;
@@ -89,7 +89,7 @@ static webcurl_result wait_stream(const media_web_check *check, webcurl_stream *
 static webcurl_result web_connect(const media_web_check *check, web_resolution *resolution, struct ssl_ctx_st *tls, int64_t deadline, webcurl_stream **out) {
  *out = nullptr;
  for(size_t index = 0; index < resolution->count; ++index) {
-  webcurl_result result = web_check_deadline(check, deadline);
+  webcurl_result result = webdeadline(check, deadline);
   if(result != wc_ok) return result;
   const webcurl_address *address = &resolution->addresses[index];
   webcurl_stream *stream = stream_connect((const struct sockaddr *)&address->address, address->length, tls, tls ? resolution->url.host : nullptr, &result);
@@ -98,7 +98,7 @@ static webcurl_result web_connect(const media_web_check *check, web_resolution *
    continue;
   }
   for(;;) {
-   result = web_check_deadline(check, deadline);
+   result = webdeadline(check, deadline);
    if(result != wc_ok) break;
    result = stream_progress(stream);
    if(result == wc_ok) {
@@ -111,7 +111,7 @@ static webcurl_result web_connect(const media_web_check *check, web_resolution *
   }
   stream_free(stream);
   if(result == wc_timeout || result == wc_nomem) return result;
-  const webcurl_result checked = web_check_deadline(check, deadline);
+  const webcurl_result checked = webdeadline(check, deadline);
   if(checked != wc_ok) return checked;
  }
  return wc_io_error;
@@ -122,33 +122,32 @@ struct web_transfer {
  webcurl_loop *loop;
  uint32_t interest;
 };
-void web_transfer_free(web_transfer *transfer) {
+void xferfree(web_transfer *transfer) {
  if(!transfer) return;
  webcurl_loop_free(transfer->loop);
  http_client_free(transfer->client);
- web_transfer_finish(transfer);
+ xferdone(transfer);
  free(transfer);
 }
-void web_transfer_finish(web_transfer *transfer) {
+void xferdone(web_transfer *transfer) {
  if(transfer->resolution) {
   web_res_release(transfer->resolution);
   transfer->resolution = nullptr;
  }
 }
-bool web_reusable(const web_transfer *transfer) { return transfer && http_client_reusable(transfer->client); }
-webcurl_result web_transfer_restart(web_transfer *transfer, const webcurl_request *request, const media_web_check *check, int64_t deadline) {
- if(transfer->resolution) return wc_invalid;
- const webcurl_result checked = web_check_deadline(check, deadline);
+bool web_reusable(const web_transfer *transfer) { return transfer && canreuse(transfer->client); }
+webcurl_result xferretry(web_transfer *transfer, const webcurl_request *request, const media_web_check *check, int64_t deadline) {
+ const webcurl_result checked = webdeadline(check, deadline);
  if(checked != wc_ok) return checked;
  return http_client_begin(transfer->client, request);
 }
-webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *request, bool allow_icy, const media_web_check *check, int64_t connect_by, web_transfer **out) {
+webcurl_result xferopen(const webcurl_url *url, const webcurl_request *request, bool allow_icy, const media_web_check *check, int64_t connect_by, web_transfer **out) {
  *out = nullptr;
- webcurl_result result = web_check_deadline(check, connect_by);
+ webcurl_result result = webdeadline(check, connect_by);
  if(result != wc_ok) return result;
  web_transfer *transfer = calloc(1, sizeof(*transfer));
  if(!transfer) return wc_nomem;
- defer web_transfer_free(transfer);
+ defer xferfree(transfer);
  web_resolution *resolution = calloc(1, sizeof(*resolution));
  if(!resolution) return wc_nomem;
  atomic_init(&resolution->references, 1);
@@ -169,10 +168,7 @@ webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *
  transfer->client = http_client_create(stream, http_max_head, http_max_head, 16384);
  stream = nullptr;
  if(!transfer->client) return wc_nomem;
- if(allow_icy) {
-  result = client_allow_icy(transfer->client);
-  if(result != wc_ok) return result;
- }
+ if(allow_icy) client_allow_icy(transfer->client);
  result = http_client_begin(transfer->client, request);
  if(result != wc_ok) return result;
  transfer->loop = webcurl_loop_create();
@@ -185,9 +181,9 @@ webcurl_result web_transfer_open(const webcurl_url *url, const webcurl_request *
  }
  return result;
 }
-webcurl_result web_transfer_step(web_transfer *transfer, const media_web_check *check, int64_t deadline, webcurl_bytes *body) {
+webcurl_result xferstep(web_transfer *transfer, const media_web_check *check, int64_t deadline, webcurl_bytes *body) {
  for(;;) {
-  webcurl_result result = web_check_deadline(check, deadline);
+  webcurl_result result = webdeadline(check, deadline);
   if(result != wc_ok) return result;
   result = http_client_step(transfer->client, body);
   if(result == wc_more) continue;
@@ -202,4 +198,4 @@ webcurl_result web_transfer_step(web_transfer *transfer, const media_web_check *
   if(result != wc_ok && result != wc_timeout) return result;
  }
 }
-const webcurl_http_head *web_transfer_head(const web_transfer *transfer) { return http_client_head(transfer->client); }
+const webcurl_http_head *xferhead(const web_transfer *transfer) { return http_client_head(transfer->client); }

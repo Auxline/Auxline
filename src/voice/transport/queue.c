@@ -40,11 +40,9 @@ void frameq_recycle(framequeue *queue, queuedframe frame) {
  else if(!slot->opus) *slot = frame;
  else queue->spare = frame;
 }
-bool frameq_drop(framequeue *queue) {
- if(!queue->count) return false;
+void frameq_drop(framequeue *queue) {
  queue->head = (queue->head + 1) % frameq_cap;
  --queue->count;
- return true;
 }
 size_t frameq_clear(framequeue *queue) {
  const size_t count = queue->count;

@@ -26,13 +26,11 @@ int http_server_fd(const http_server_conn *c) { return webcurl_stream_fd(c->peer
 const webcurl_http_head *http_server_head(const http_server_conn *c) { return http_get_head(&c->peer.parser); }
 webcurl_result http_receive(http_server_conn *c, webcurl_bytes *body) {
  *body = (webcurl_bytes){};
- if(c->state == request_done) return wc_done;
  if(c->state == conn) {
   webcurl_result r = stream_progress(c->peer.stream);
   if(r != wc_ok) return web_pending(r) ? r : fail(c, r);
   c->state = receive;
  }
- if(c->state != receive) return wc_invalid;
  const webcurl_result r = http_events(&c->peer, body, false);
  if(r == wc_done) c->state = request_done;
  return r == wc_headers || r == wc_body || r == wc_done || r == wc_more || web_pending(r) ? r : fail(c, r);
@@ -45,13 +43,9 @@ static void start_reply(http_server_conn *c, size_t length, webcurl_bytes body, 
  c->state = upgrade ? send_upgrade : sendhead;
 }
 webcurl_result http_respond(http_server_conn *c, unsigned status, webcurl_bytes reason, webcurl_bytes mime, webcurl_bytes body, bool close) {
- if((c->state != request_done && c->state != receive) || status < 200 || status > 599) return wc_invalid;
  const webcurl_http_head *h = http_get_head(&c->peer.parser);
- if(!h) return wc_invalid;
- if(c->state == receive) close = true;
  bool head = web_equal(h->method, web_literal("HEAD"));
  bool no_body = status == 204 || status == 304;
- if(no_body && body.len) return wc_invalid;
  bool keep = !close && http_keep(h);
  const webcurl_field type = {web_literal("Content-Type"), mime}, connection = {web_literal("Connection"), web_literal(keep ? "keep-alive" : "close")};
  const bool extra = !keep || h->minor_version == 0;
@@ -63,7 +57,6 @@ webcurl_result http_respond(http_server_conn *c, unsigned status, webcurl_bytes 
  return wc_ok;
 }
 webcurl_result http_upgrade(http_server_conn *c, webcurl_bytes protocol) {
- if(c->state != request_done) return wc_invalid;
  size_t n = 0;
  webcurl_result r = ws_server_reply(http_get_head(&c->peer.parser), protocol, c->storage, c->response_cap, &n);
  if(r != wc_ok) return r;
@@ -71,7 +64,6 @@ webcurl_result http_upgrade(http_server_conn *c, webcurl_bytes protocol) {
  return wc_ok;
 }
 webcurl_result http_server_flush(http_server_conn *c) {
- if(c->state == upgraded || c->state == closed) return wc_done;
  if(c->state == sendhead || c->state == send_upgrade) {
   webcurl_result r = http_send(c->peer.stream, web_bytes(c->storage, c->response_len), &c->sent);
   if(r != wc_done) return web_pending(r) || r == wc_more ? r : fail(c, r);
@@ -82,7 +74,6 @@ webcurl_result http_server_flush(http_server_conn *c) {
   }
   c->state = send_body;
  }
- if(c->state != send_body) return wc_invalid;
  webcurl_result r = http_send(c->peer.stream, c->body, &c->sent);
  if(r != wc_done) return web_pending(r) || r == wc_more ? r : fail(c, r);
  c->body = (webcurl_bytes){};
@@ -92,7 +83,6 @@ webcurl_result http_server_flush(http_server_conn *c) {
  return wc_done;
 }
 ws_link *http_take_ws(http_server_conn *c, size_t max_message, size_t queue_capacity, size_t read_capacity) {
- if(c->state != upgraded) return nullptr;
  c->state = closed;
  return http_peer_ws(&c->peer, wc_ws_server, max_message, queue_capacity, read_capacity);
 }

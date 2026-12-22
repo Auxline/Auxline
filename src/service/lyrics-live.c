@@ -2,7 +2,7 @@
 #include "lyrics-live.h"
 #include "lyrics.h"
 #include "deck-state.h"
-#include "../protocol/response-writer.h"
+#include "protocol/writer.h"
 #include <stdlib.h>
 #include <string.h>
 typedef struct livelyrics {
@@ -57,7 +57,7 @@ static size_t line_at(const livelyrics *live, int64_t position) {
  return low == 0 ? SIZE_MAX : low - 1U;
 }
 static void disarm(Service *service, livelyrics *live) {
- struct ServiceDeck *entry = deck_find(service, session(live), guild(live));
+ struct svcdeck *entry = deck_find(service, session(live), guild(live));
  if(entry) deck_lyrics_next(entry->deck, UINT64_MAX);
 }
 static void unannounce(Service *service, livelyrics *live) {
@@ -140,7 +140,7 @@ void lyrics_tick(Service *service, uint64_t now_ms) {
    if(!live->announced) continue;
   }
   if(!live->data.count) continue;
-  struct ServiceDeck *entry = deck_find(service, session(live), guild(live));
+  struct svcdeck *entry = deck_find(service, session(live), guild(live));
   int64_t position = player->position_ms;
   if(entry && entry->deck && !deck_lyrics_pos(entry->deck, generation, &position)) continue;
   const size_t index = line_at(live, position);

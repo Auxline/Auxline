@@ -7,32 +7,32 @@
 #include <string.h>
 #include <threads.h>
 static once_flag init = ONCE_FLAG_INIT;
-struct OpusEncoder {
+struct opusencoder {
  struct no_state enc;
  int bytes;
 };
-struct OpusDecoder {
+struct opusdecoder {
  uint8_t channels, streams, coupled;
  uint8_t map[8];
  float gain;
  wb_state *state[];
 };
-OpusEncoder *opus_encoder_create(int bitrate) {
+opusencoder *opus_encoder_create(int bitrate) {
  call_once(&init, no_init);
- OpusEncoder *s = calloc(1, sizeof *s);
+ opusencoder *s = calloc(1, sizeof *s);
  if(s) opus_rate(s, bitrate);
  return s;
 }
-void opus_rate(OpusEncoder *s, int bitrate) { s->bytes = (bitrate + opus_byte_rate / 2) / opus_byte_rate; }
-void opus_reset(OpusEncoder *s) { memset(&s->enc, 0, sizeof s->enc); }
-int opus_encode_float(OpusEncoder *s, const float *in, uint8_t *out) {
+void opus_rate(opusencoder *s, int bitrate) { s->bytes = (bitrate + opus_byte_rate / 2) / opus_byte_rate; }
+void opus_reset(opusencoder *s) { memset(&s->enc, 0, sizeof s->enc); }
+int opus_encode_float(opusencoder *s, const float *in, uint8_t *out) {
  const int bytes = no_stereo_10x2(&s->enc, in, out, s->bytes);
  return bytes > 0 ? bytes : opus_internal;
 }
-OpusDecoder *opus_decoder_create(uint8_t channels, uint8_t streams, uint8_t coupled, const uint8_t *mapping, int16_t gain_q8) {
+opusdecoder *opus_decoder_create(uint8_t channels, uint8_t streams, uint8_t coupled, const uint8_t *mapping, int16_t gain_q8) {
  call_once(&init, no_init);
  const size_t count = streams ? streams : 1;
- OpusDecoder *s = calloc(1, sizeof *s + count * sizeof *s->state);
+ opusdecoder *s = calloc(1, sizeof *s + count * sizeof *s->state);
  if(!s) return nullptr;
  s->channels = channels;
  s->streams = streams;
@@ -41,20 +41,20 @@ OpusDecoder *opus_decoder_create(uint8_t channels, uint8_t streams, uint8_t coup
  if(streams) memcpy(s->map, mapping, channels);
  return s;
 }
-void opus_decoder_destroy(OpusDecoder *s) {
+void opus_decoder_destroy(opusdecoder *s) {
  if(!s) return;
  for(int j = 0; j < (s->streams ? s->streams : 1); ++j) free(s->state[j]);
  free(s);
 }
-void opus_rewind(OpusDecoder *s) {
+void opus_rewind(opusdecoder *s) {
  for(int j = 0; j < (s->streams ? s->streams : 1); ++j)
   if(s->state[j]) wb_reset(s->state[j]);
 }
-static int decode(wb_state **state, const uint8_t *data, const struct no_packet *parsed, float *out, int frames, int channels, float gain) {
+static int decode(wb_state **state, const uint8_t *data, const struct no_packet *parsed, float *out, int channels, float gain) {
  if(!*state) *state = wb_create();
  if(!*state) return opus_alloc_fail;
- const int n = wb_decode48(*state, data, parsed, out, frames, channels);
- if(n < 0) return opus_invalid_packet;
+ const int n = wb_decode48(*state, data, parsed, out, channels);
+ if(n < 0) return opusbad;
  if(gain != 1)
   for(int i = 0; i < n * channels; i++) out[i] *= gain;
  return n;
@@ -63,7 +63,7 @@ static int ms_component(const unsigned char *data, int len, bool last, struct no
  if(last) *consumed = len;
  return no_packet_parse(data, len, p, last ? nullptr : consumed);
 }
-[[gnu::noinline]] static int ms_decode_components(OpusDecoder *s, const uint8_t *data, int len, float *out, int frames) {
+[[gnu::noinline]] static int ms_decode_components(opusdecoder *s, const uint8_t *data, int len, float *out, int frames) {
  float temp[2 * 5760];
  memset(out, 0, (size_t)frames * (size_t)s->channels * sizeof *out);
  int off = 0;
@@ -71,10 +71,10 @@ static int ms_component(const unsigned char *data, int len, bool last, struct no
   struct no_packet p;
   int bytes;
   const uint8_t *part = data + off;
-  if(ms_component(part, len - off, j + 1 == s->streams, &p, &bytes) != frames) return opus_invalid_packet;
+  if(ms_component(part, len - off, j + 1 == s->streams, &p, &bytes) != frames) return opusbad;
   const int width = 1 + (j < s->coupled);
-  const int k = decode(&s->state[j], part, &p, temp, frames, width, s->gain);
-  if(k != frames) return k < 0 ? k : opus_invalid_packet;
+  const int k = decode(&s->state[j], part, &p, temp, width, s->gain);
+  if(k < 0) return k;
   off += bytes;
   const int base = width == 2 ? 2 * j : j + s->coupled;
   for(int ch = 0; ch < s->channels; ch++) {
@@ -88,25 +88,25 @@ static int ms_component(const unsigned char *data, int len, bool last, struct no
 int opus_packet_samples(const uint8_t *data, int len, unsigned streams) {
  if(streams <= 1) {
   const int frames = no_packet_parse(data, len, nullptr, nullptr);
-  return frames < 0 ? opus_invalid_packet : frames;
+  return frames < 0 ? opusbad : frames;
  }
  int frames = 0, off = 0;
  for(unsigned j = 0; j < streams; j++) {
   int bytes, n = ms_component(data + off, len - off, j + 1 == streams, nullptr, &bytes);
-  if(n <= 0 || (j && frames != n)) return opus_invalid_packet;
+  if(n <= 0 || (j && frames != n)) return opusbad;
   frames = n;
   off += bytes;
  }
  return frames;
 }
-int opus_decode_float(OpusDecoder *s, const uint8_t *data, int len, float *out, int frames) {
+int opus_decode_float(opusdecoder *s, const uint8_t *data, int len, float *out, int frames) {
  if(s->streams) return ms_decode_components(s, data, len, out, frames);
  struct no_packet p;
- if(no_packet_parse(data, len, &p, nullptr) != frames) return opus_invalid_packet;
- return decode(&s->state[0], data, &p, out, frames, s->channels, s->gain);
+ if(no_packet_parse(data, len, &p, nullptr) != frames) return opusbad;
+ return decode(&s->state[0], data, &p, out, s->channels, s->gain);
 }
 const char *opus_strerror(int err) {
- if(err == opus_invalid_packet) return "unsupported or invalid Opus";
+ if(err == opusbad) return "unsupported or invalid Opus";
  if(err == opus_internal) return "native Opus encoder error";
  if(err == opus_alloc_fail) return "out of memory";
  return "unknown Opus status";

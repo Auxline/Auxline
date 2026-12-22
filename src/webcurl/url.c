@@ -8,7 +8,7 @@ static bool prefix(webcurl_bytes b, const char *s) {
  return b.len >= n && ascii_eq(b.data, s, n);
 }
 static bool visible(webcurl_bytes b) {
- if(!b.data || !b.len) return false;
+ if(!b.len) return false;
  for(size_t i = 0; i < b.len; ++i)
   if(b.data[i] <= 32 || b.data[i] >= 127 || b.data[i] == '\\') return false;
  return true;
@@ -82,7 +82,6 @@ bool webcurl_url_parse(webcurl_bytes v, webcurl_url *out) {
 }
 webcurl_result webcurl_url_authority(const webcurl_url *u, char *out, size_t cap, size_t *written) {
  *written = 0;
- if(!u->port || !u->host[0]) return wc_invalid;
  bool port = u->port != (u->tls ? 443 : 80);
  int n;
  if(u->ipv6) n = port ? snprintf(out, cap, "[%s]:%u", u->host, (unsigned)u->port) : snprintf(out, cap, "[%s]", u->host);
@@ -151,16 +150,13 @@ bool url_redirect(const webcurl_url *base, webcurl_bytes loc, webcurl_url *out) 
 }
 webcurl_result webcurl_url_resolve(const webcurl_url *u, webcurl_address *out, size_t cap, size_t *count) {
  *count = 0;
- if(!u->port || !u->host[0]) return wc_invalid;
  char port[6];
- int n = snprintf(port, sizeof(port), "%u", (unsigned)u->port);
- if((size_t)n >= sizeof(port)) return wc_invalid;
+ snprintf(port, sizeof(port), "%u", (unsigned)u->port);
  struct addrinfo hint = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM, .ai_protocol = IPPROTO_TCP, .ai_flags = AI_NUMERICSERV};
  if(u->ipv6) hint.ai_flags |= AI_NUMERICHOST;
  struct addrinfo *addresses = nullptr;
  if(getaddrinfo(u->host, port, &hint, &addresses)) return wc_io_error;
  for(struct addrinfo *a = addresses; a && *count < cap; a = a->ai_next) {
-  if(!a->ai_addr || (a->ai_family != AF_INET && a->ai_family != AF_INET6) || a->ai_addrlen > sizeof(struct sockaddr_storage)) continue;
   webcurl_address addr = {.length = (socklen_t)a->ai_addrlen};
   memcpy(&addr.address, a->ai_addr, a->ai_addrlen);
   out[(*count)++] = addr;

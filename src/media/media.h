@@ -20,7 +20,7 @@ typedef enum media_result : uint32_t {
  result_oom = 2,
  op_failed = 3,
  media_rejected = 4,
- media_unsupported = 5,
+ badmedia = 5,
  internal_error = 6,
  result_cancelled = 7,
  result_timeout = 8,
@@ -41,7 +41,7 @@ typedef enum media_error_code : uint32_t {
  error_timeout = 12
 } media_error_code;
 typedef enum load_kind { load_empty = 0, load_track = 1, load_search = 2, load_playlist = 3 } load_kind;
-typedef enum collection_kind : uint8_t { collection_unknown, collection_playlist, collection_album, collection_artist, collection_mix, collection_radio } collection_kind;
+typedef enum collection_kind : uint8_t { kind_unknown, kind_playlist, collection_album, kind_artist, collection_mix, collection_radio } collection_kind;
 typedef struct media_error_view {
  media_error_code code;
  strview detail;
@@ -140,32 +140,32 @@ bool cancel_wanted(const cancel_token *token);
 struct config;
 media_result catalog_create(const struct config *cfg, media_catalog **out);
 size_t catalog_names(const media_catalog *catalog, strview *names);
-media_result catalog_select_play(media_catalog *catalog, const trackref *track, cancel_token *cancel, media_play_id **out, media_error_view *error);
-media_result catalog_resolve_play(const media_play_id *identity, uint32_t attempt, cancel_token *cancel, strview rendition, media_reference *out, media_error_view *error);
+media_result pickplay(media_catalog *catalog, const trackref *track, cancel_token *cancel, media_play_id **out, media_error_view *error);
+media_result resolveplay(const media_play_id *identity, uint32_t attempt, cancel_token *cancel, strview rendition, media_reference *out, media_error_view *error);
 void results_free(media_load_result *result);
 void results_view(const media_load_result *result, load_result_view *view);
 void input_retain(media_input *input);
 void input_release(media_input *input);
 media_result resolver_create(media_catalog *catalog, struct ws_server *server, media_resolver **out);
 media_result resolver_resolve(media_resolver *resolver, strview identifier, cancel_token *cancel, resolver_done_fn completion, void *user_data, data_free_fn free_user_data);
-void resolver_snapshot_take(media_resolver *resolver, resolver_snapshot *snapshot);
+void takesnap(media_resolver *resolver, resolver_snapshot *snapshot);
 void resolver_stop(media_resolver *resolver);
 media_result resolver_release(media_resolver *resolver);
 media_result pipeline_create(int32_t bitrate, uint32_t fade_frames, media_pipeline **out);
 media_result pipeline_load(media_pipeline *pipeline, const trackref *track, const media_reference *media, int64_t play_end_ms, cancel_token *cancel, media_error_view *error);
-void pipeline_seek_ramp(media_pipeline *pipeline, uint32_t duration_ms, bool fade_in);
-bool pipeline_seek_faded(const media_pipeline *pipeline);
-void pipeline_pause_ramp(media_pipeline *pipeline, uint32_t duration_ms, bool fade_in);
-bool pipeline_pause_faded(const media_pipeline *pipeline);
-media_result pipeline_next_frame(media_pipeline *pipeline, media_frame_view *frame, media_error_view *error);
+void pipe_seekfade(media_pipeline *pipeline, uint32_t duration_ms, bool fade_in);
+bool pipe_seekdone(const media_pipeline *pipeline);
+void pipe_pause(media_pipeline *pipeline, uint32_t duration_ms, bool fade_in);
+bool pipe_paused(const media_pipeline *pipeline);
+media_result pipe_next(media_pipeline *pipeline, media_frame_view *frame, media_error_view *error);
 seek_outcome pipeline_seek(media_pipeline *pipeline, int64_t position_ms, media_error_view *error);
 media_result pipeline_set_end(media_pipeline *pipeline, int64_t play_end_ms, int64_t resume_ms, bool *continues, media_error_view *error);
-media_result pipeline_set_cancel(media_pipeline *pipeline, cancel_token *cancel);
-void pipeline_set_volume(media_pipeline *pipeline, int32_t volume_percent);
-void pipeline_set_bitrate(media_pipeline *pipeline, int32_t bitrate);
-void pipeline_set_smoothing(media_pipeline *pipeline, uint32_t frames);
+media_result pipe_cancel(media_pipeline *pipeline, cancel_token *cancel);
+void pipe_volume(media_pipeline *pipeline, int32_t volume_percent);
+void pipe_bitrate(media_pipeline *pipeline, int32_t bitrate);
+void pipe_smooth(media_pipeline *pipeline, uint32_t frames);
 bool pipeline_filters(media_pipeline *pipeline, const filter_values *values);
-void pipeline_enable_levels(media_pipeline *pipeline, bool enabled);
-void pipeline_reset_levels(media_pipeline *pipeline);
-[[nodiscard]] const metersnap *pipeline_take_levels(media_pipeline *pipeline);
+void pipe_levels_on(media_pipeline *pipeline, bool enabled);
+void pipe_levels_reset(media_pipeline *pipeline);
+[[nodiscard]] const metersnap *pipe_levels_take(media_pipeline *pipeline);
 void pipeline_release(media_pipeline *pipeline);

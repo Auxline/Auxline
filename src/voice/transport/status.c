@@ -15,8 +15,7 @@ void status_start_conn(voicestore *store) {
  atomic_fetch_add_explicit(&store->revision, 1, memory_order_release);
  mtx_unlock(&store->mutex);
 }
-void publish_voice_status(voicestore *store, bool connected, bool ready, bool awaiting_dave, int64_t ping_ms, bool reconnecting, voice_retry_error last_failure,
-                          uint16_t close_code) {
+void pushvoice(voicestore *store, bool connected, bool ready, bool awaiting_dave, int64_t ping_ms, bool reconnecting, voiceretry last_failure, uint16_t close_code) {
  mtx_lock(&store->mutex);
  store->snapshot.connected = connected;
  store->snapshot.ready = ready;
@@ -28,7 +27,7 @@ void publish_voice_status(voicestore *store, bool connected, bool ready, bool aw
  atomic_fetch_add_explicit(&store->revision, 1, memory_order_release);
  mtx_unlock(&store->mutex);
 }
-bool status_load(voicestore *store, voice_status_snapshot *snapshot, uint64_t *revision) {
+bool status_load(voicestore *store, voicesnap *snapshot, uint64_t *revision) {
  if(revision && *revision == atomic_load_explicit(&store->revision, memory_order_acquire)) return false;
  mtx_lock(&store->mutex);
  *snapshot = store->snapshot;
