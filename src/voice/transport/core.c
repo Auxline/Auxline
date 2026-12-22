@@ -67,7 +67,7 @@ void reset_gateway(voiceconn *transport) {
  queue_clear_gw(&transport->pending_ws);
  seq_reset(&transport->gateway_seq);
  heartbeat_reset(&transport->beatdog);
- handshake_reset(&transport->handshake_by);
+ transport->handshake_by = 0;
  transport->speaking = false;
  transport->speaking_pending = false;
  transport->speakpending = false;
@@ -178,8 +178,10 @@ void voice_sync_ready(voiceconn *transport) {
   return;
  }
  atomic_store_explicit(&transport->awaiting_dave, group_pending, memory_order_release);
- if(link_ready && !group_pending) handshake_reset(&transport->handshake_by);
- if(link_ready) transport->close_code = 0;
+ if(link_ready) {
+  transport->handshake_by = 0;
+  transport->close_code = 0;
+ }
  set_ready(transport, link_ready);
  set_connected(transport, link_ready);
 }
@@ -238,8 +240,7 @@ static int64_t clamp_us(int64_t value, int64_t maximum) { return value < 1000 ? 
 static int64_t serve_interval_us(voiceconn *transport, int64_t now_ns, int64_t queued_by_ns) {
  int64_t normal_by = now_ns + INT64_C(1'000'000'000);
  if(transport->nextbeat > now_ns && transport->nextbeat < normal_by) normal_by = transport->nextbeat;
- if(transport->handshake_by.active && transport->handshake_by.expires_at_ns > now_ns && transport->handshake_by.expires_at_ns < normal_by)
-  normal_by = transport->handshake_by.expires_at_ns;
+ if(transport->handshake_by > now_ns && transport->handshake_by < normal_by) normal_by = transport->handshake_by;
  if(transport->probing && transport->probetime.next_probe_atns > now_ns && transport->probetime.next_probe_atns < normal_by) normal_by = transport->probetime.next_probe_atns;
  if(!transport->client && !transport->upgrade && !transport->resolution && transport->next_attempt_ns > now_ns && transport->next_attempt_ns < normal_by)
   normal_by = transport->next_attempt_ns;
@@ -317,9 +318,7 @@ bool voice_poll_step(voiceconn *transport) {
  }
  const int64_t now_ns = monotonic_ns();
  if(!transport->client && !transport->upgrade && !transport->resolution && now_ns >= transport->next_attempt_ns) gateway_open(transport);
- if((transport->client || transport->upgrade || transport->resolution) && handshake_late(&transport->handshake_by, now_ns) &&
-    (!atomic_load_explicit(&transport->ready, memory_order_acquire) || atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire)))
-  request_retry(transport, shaketimeout);
+ if(transport->handshake_by && now_ns >= transport->handshake_by) request_retry(transport, shaketimeout);
  if(gateway_event || transport->reactor_drain || !transport->client || transport->gateway_invalid || transport->peergone || transport->gateway_interest != wc_readable ||
     transport->outgoing.bytes || transport->control_valid || !queue_empty_gw(&transport->pending_ws) || ws_conn_queued(transport->client) ||
     !atomic_load_explicit(&transport->ready, memory_order_acquire))

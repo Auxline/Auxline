@@ -32,15 +32,6 @@ const char *voice_close_reason(uint16_t code) {
  }
  return "closed";
 }
-void handshake_begin(handshake_end *deadline, int64_t now_ns) {
- deadline->expires_at_ns = now_ns + INT64_C(30'000'000'000);
- deadline->active = true;
-}
-void handshake_reset(handshake_end *deadline) {
- deadline->expires_at_ns = 0;
- deadline->active = false;
-}
-bool handshake_late(const handshake_end *deadline, int64_t now_ns) { return deadline->active && now_ns >= deadline->expires_at_ns; }
 bool heartbeat_ok(const heartbeat_watch *watchdog) { return watchdog->count < 2; }
 int64_t heartbeat_nonce(const heartbeat_watch *watchdog, int64_t now_ms) {
  if(!watchdog->has_last_sent) return now_ms;

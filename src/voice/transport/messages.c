@@ -122,7 +122,6 @@ void gateway_on_json(voiceconn *transport, const uint8_t *bytes, size_t length) 
   }
   dave_session(transport->dave, (uint16_t)version_value);
   transport->udp_key_ready = true;
-  if(transport->heartbeat_ms > 0) handshake_begin(&transport->handshake_by, monotonic_ns());
   voice_sync_ready(transport);
   break;
  }

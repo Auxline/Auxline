@@ -44,7 +44,7 @@ struct voiceconn {
  framequeue frames;
  seq_tracker gateway_seq;
  heartbeat_watch beatdog;
- handshake_end handshake_by;
+ int64_t handshake_by;
  probetimer probetime;
  pingtimer udp_keepalive;
  udp_budget keepalive_budget;

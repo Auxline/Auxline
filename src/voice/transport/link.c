@@ -123,7 +123,7 @@ void gateway_open(voiceconn *transport) {
   gateway_failed(transport, badconn);
   return;
  }
- handshake_begin(&transport->handshake_by, monotonic_ns());
+ transport->handshake_by = monotonic_ns() + INT64_C(30'000'000'000);
  voice_publish(transport);
 }
 static void serve_resolve(voiceconn *transport) {
