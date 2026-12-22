@@ -23,6 +23,13 @@ typedef struct mp4_fragment_config {
  uint32_t default_duration;
  uint32_t default_size;
 } mp4_fragment_config;
+typedef struct mp4_fragments {
+ uint64_t *ends;
+ uint64_t *offsets;
+ size_t count;
+ mp4_fragment_config config;
+} mp4_fragments;
+mediastatus mp4_idx_read(const media_input *io, uint64_t file_size, mp4_audio_index *index, mp4_fragments *fragments);
 mediastatus mp4_fragment_init(const uint8_t *data, size_t size, mp4_audio_index *index, mp4_fragment_config *config);
 mediastatus mp4_fragment_index(const uint8_t *data, size_t size, const mp4_fragment_config *config, uint64_t expected_start, uint64_t expected_length, mp4_audio_index *index);
 void mp4_idx_clear(mp4_audio_index *index);

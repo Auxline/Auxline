@@ -157,10 +157,6 @@ int mp4_aac_decode(const uint8_t *stsd, size_t stsd_size, const uint8_t *minf, s
  if(!mp4_uint(config, 0, 2, &bits)) return mp4_bad_aac;
  const unsigned index = (unsigned)((bits >> 7) & 15);
  const unsigned channels = (unsigned)((bits >> 3) & 15);
- if(config.size != 2) {
-  uint64_t extension = 0;
-  if(config.size != 5 || !mp4_uint(config, 2, 3, &extension) || extension != ((0x2b7U << 13U) | (5U << 8U))) return mp4_aac_unsupported;
- }
  if((bits >> 11) != 2 || index >= _Countof(aac_sample_rates) || aac_sample_rates[index] < 8000 || (channels != 1 && channels != 2 && channels != 6) || (bits & 7))
   return mp4_aac_unsupported;
  result->sample_rate = aac_sample_rates[index];

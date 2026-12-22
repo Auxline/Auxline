@@ -205,7 +205,7 @@ static mediastatus aac_probe(const demux_source *source, bool *matches) {
 }
 static void aac_close(void *opaque) {
  aac_demuxer_state *state = opaque;
- if(state->opened && state->segment_count) io_view_prefetch(state->io, SIZE_MAX, true);
+ if(state->opened && in_is_segmented(state->io)) io_view_prefetch(state->io, SIZE_MAX, true);
  free(state->decoder);
  pcm_clear(&state->pcm);
  free(state->cache);
@@ -221,6 +221,11 @@ static mediastatus aac_index(aac_demuxer_state *state) {
  uint8_t header[8];
  status = aac_read_exact(state, header, sizeof(header));
  if(status != media_ok) return status;
+ if(aac_mp4_box(header)) {
+  mp4_fragments fragments = {};
+  status = mp4_idx_read(state->io, state->logical_size, &state->index, &fragments);
+  return status == media_ok && fragments.count ? aac_open_fragments(state, &fragments) : status;
+ }
  return adts_sync(header) ? aac_build_adts(state) : no_source;
 }
 static mediastatus aac_open(const demux_source *source, void *opaque, mediainfo *info) {
@@ -241,7 +246,7 @@ static mediastatus aac_seek(void *opaque, uint64_t sample) {
  const mediastatus status = aac_check_io(state);
  if(status != media_ok) return status;
  const uint64_t target = sample < state->pcm.output_samples ? sample : state->pcm.output_samples;
- if(state->segment_count && target != state->pcm.position) {
+ if(in_is_segmented(state->io) && target != state->pcm.position) {
   size_t keep = SIZE_MAX;
   const uint64_t source_sample = target * state->index.sample_rate / pcm_rate;
   const size_t next = state->hinted_segment;
