@@ -1,175 +1,225 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "form.h"
+#include "log.h"
+#include "youtube.h"
 #include <stddefer.h>
-#include "player.h"
-#include "shared.h"
-#include "log/log.h"
-#include "oauth.h"
-#include "webcurl.h"
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <threads.h>
-static constexpr size_t visitor_cap = 4001;
-static constexpr char player_agent[] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, "
-                                       "like Gecko) Version/26.0 Safari/605.1.15";
-static constexpr char visionos_client[] = "\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.02\",\"hl\":\"en\",\"deviceMake\":\"Apple\","
-                                          "\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26.5.23O471\"";
-static once_flag visitor_once = ONCE_FLAG_INIT;
-static mtx_t visitor_mutex;
-static int64_t visitor_until;
-static char visitor_cache[visitor_cap];
-static size_t visitor_size;
-static size_t visitor_uses;
-static uint64_t visitor_gen;
-static thread_local uint64_t visitor_used_gen;
-static void visitor_init(void) { mtx_init(&visitor_mutex, mtx_plain); }
-static bool visitor_copy(char value[visitor_cap]) {
- call_once(&visitor_once, visitor_init);
- mtx_lock(&visitor_mutex);
- const int64_t now = webcurl_now_ms();
- const bool valid = now < visitor_until && visitor_uses < 500;
- if(valid) {
-  memcpy(value, visitor_cache, visitor_size);
-  ++visitor_uses;
-  visitor_used_gen = visitor_gen;
+#define safari "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+#define vision \
+ "\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.02\",\"hl\":\"en\",\"deviceMake\":\"Apple\",\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26." \
+ "5.23O471\"" \
+ ",\"userAgent\":\"" safari "\""
+enum { visionos, tv, cast };
+static const char *const names[] = {[visionos] = "visionos", [tv] = "tv", [cast] = "cast"};
+static size_t clients[3], clientcount;
+static const char aged[] = "age restricted";
+static yyjson_doc *post(src *s, const char *url, strview body, const strview *extra) {
+ const strview headers[] = {textfrom("Content-Type: application/json"), textfrom("X-YouTube-Client-Name: 101"), textfrom("X-YouTube-Client-Version: 1.02"),
+                            extra ? *extra : (strview){}};
+ return pulljson(s, (fetchreq){.url = textfrom(url), .agent = textfrom(safari), .body = body, .headers = headers, .headercount = extra ? 4 : 3}, nullptr);
+}
+static bool visitor(src *s, bool renew, char out[tokenmax + 1]) {
+ static token saved;
+ static int64_t until;
+ static int uses;
+ mtx_lock(&saved.lock);
+ defer mtx_unlock(&saved.lock);
+ if(mono_ms() >= until || uses >= 500 || (renew && !strcmp(out, saved.text))) {
+  yyjson_doc *doc = post(s, "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false", textfrom("{\"context\":{\"client\":{" vision "}}}"), nullptr);
+  if(!doc) return false;
+  const strview id = jsonfield(dig(yyjson_doc_get_root(doc), "responseContext"), "visitorData");
+  const bool ok = id.size && id.size <= tokenmax;
+  if(ok) textcopyz(saved.text, id);
+  yyjson_doc_free(doc);
+  if(!ok) return refused(s, "visitor id unavailable");
+  until = mono_ms() + 60000;
+  uses = 0;
  }
- mtx_unlock(&visitor_mutex);
- return valid;
+ ++uses;
+ memcpy(out, saved.text, strlen(saved.text) + 1);
+ return true;
 }
-static void dropvisitor(void) {
- mtx_lock(&visitor_mutex);
- if(visitor_used_gen == visitor_gen) visitor_until = 0;
- mtx_unlock(&visitor_mutex);
+static yyjson_doc *ask(src *s, strview id, bool renew, char who[tokenmax + 1]) {
+ char header[tokenmax + 32];
+ json b = {};
+ if(!visitor(s, renew, who)) return nullptr;
+ snprintf(header, sizeof(header), "X-Goog-Visitor-Id: %s", who);
+ add(&b, "{\"videoId\":");
+ quote(&b, id);
+ add(&b, ",\"context\":{\"client\":{" vision ",\"visitorData\":\"%s\"}}}", who);
+ const strview extra = textfrom(header);
+ yyjson_doc *doc = post(s, "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false", jsonview(&b), &extra);
+ free(b.data);
+ if(!doc || textis(jsonfield(dig(yyjson_doc_get_root(doc), "playabilityStatus"), "status"), "OK")) return doc;
+ lose(s, noaccess, htmlfind(jsonfield(dig(yyjson_doc_get_root(doc), "playabilityStatus"), "reason"), "your age") ? aged : "player denied");
+ yyjson_doc_free(doc);
+ return nullptr;
 }
-static void visitor_update(strview value) {
- mtx_lock(&visitor_mutex);
- const int64_t now = webcurl_now_ms();
- visitor_used_gen = 0;
- if(now >= visitor_until || visitor_uses >= 500) {
-  text_copyz(visitor_cache, value);
-  visitor_size = value.size + 1;
-  visitor_until = now + 60000L;
-  visitor_uses = 1;
-  visitor_used_gen = ++visitor_gen;
+yyjson_doc *ytplayer(src *s, strview id) {
+ char who[tokenmax + 1] = "";
+ return ask(s, id, false, who);
+}
+static uint64_t rankof(yyjson_val *f) {
+ const strview mime = jsonfield(f, "mimeType");
+ const bool opus = textis(mime, "audio/webm; codecs=\"opus\"");
+ if((!opus && !textis(mime, "audio/mp4; codecs=\"mp4a.40.2\"")) || yyjson_is_true(yyjson_obj_get(f, "isDrc"))) return 0;
+ return (uint64_t)opus << 32 | yyjson_get_uint(yyjson_obj_get(f, "bitrate"));
+}
+static bool direct(yyjson_val *f) { return rankof(f) && jsonfield(f, "url").size && jsonfield(f, "contentLength").size; }
+size_t ytoptions(yyjson_val *root, trackopt options[32]) {
+ size_t count = 0, i, n;
+ yyjson_val *f;
+ yyjson_arr_foreach(dig(root, "streamingData", "adaptiveFormats"), i, n, f) {
+  yyjson_val *audio = yyjson_obj_get(f, "audioTrack");
+  const strview id = jsonfield(audio, "id"), name = jsonfield(audio, "displayName");
+  size_t j = 0;
+  while(j < count && !textequal(options[j].id, id)) ++j;
+  if(j < count || count == 32 || !id.size || !name.size || !direct(f)) continue;
+  options[count++] =
+  (trackopt){.id = id, .name = name, .main = yyjson_is_true(yyjson_obj_get(audio, "audioIsDefault")), .dubbed = yyjson_is_true(yyjson_obj_get(audio, "isAutoDubbed"))};
  }
- mtx_unlock(&visitor_mutex);
+ return count > 1 ? count : 0;
 }
-static media_result visitor(sources_host *host, char value[visitor_cap], media_error_view *error) {
- if(visitor_copy(value)) return result_ok;
- char payload[1024];
- const int n = snprintf(payload, sizeof(payload), "{\"context\":{\"client\":{%s,\"userAgent\":\"%s\"}}}", visionos_client, player_agent);
- const strview headers[] = {text_from("Content-Type: application/json"), text_from("X-YouTube-Client-Name: 101"), text_from("X-YouTube-Client-Version: 1.02")};
- const sources_http request = {.url = text_from("https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false"),
-                               .user_agent = text_from(player_agent),
-                               .body = {payload, (size_t)n},
-                               .headers = headers,
-                               .header_count = _Countof(headers)};
- strview body = {};
- httpreply *owner = nullptr;
- media_result status = sources_get(host, &request, &body, &owner, error);
- if(status != result_ok) return status;
- yyjson_doc *doc = json_parse(body);
- reply_free(owner);
+static strview maintrack(yyjson_val *formats) {
+ strview wanted = {};
+ size_t i, n;
+ yyjson_val *f;
+ yyjson_arr_foreach(formats, i, n, f) {
+  yyjson_val *audio = yyjson_obj_get(f, "audioTrack");
+  if(!wanted.size || yyjson_is_true(yyjson_obj_get(audio, "audioIsDefault"))) wanted = jsonfield(audio, "id");
+ }
+ return wanted;
+}
+static bool fromvision(src *s, strview id, uint32_t attempt, strview wanted) {
+ char who[tokenmax + 1] = "";
+ yyjson_doc *doc = ask(s, id, false, who);
  defer yyjson_doc_free(doc);
- yyjson_val *root = yyjson_doc_get_root(doc);
- const strview v = json_field(yyjson_obj_get(root, "responseContext"), "visitorData");
- if(!doc || yyjson_obj_get(root, "error") || !v.size || v.size >= visitor_cap || !yt_id_chars(v, true)) return error_bad_media(error, "youtube public visitor context unavailable");
- text_copyz(value, v);
- visitor_update(v);
- return result_ok;
-}
-media_result yt_player_request(sources_host *host, strview id, yyjson_doc **out, media_error_view *error) {
- *out = nullptr;
- static constexpr char header_prefix[] = "X-Goog-Visitor-Id: ";
- struct {
-  char payload[sizeof("{\"videoId\":\"%.*s\",\"context\":{\"client\":{%s,\"userAgent\":\"%s\",\"visitorData\":\"%s\"}}}") + 11UL + sizeof(visionos_client) + sizeof(player_agent) +
-               visitor_cap];
-  char visitor_header[sizeof(header_prefix) - 1 + visitor_cap];
- } *buffers = malloc(sizeof(*buffers));
- if(!buffers) return error_oom(error);
- defer free(buffers);
- memcpy(buffers->visitor_header, header_prefix, sizeof(header_prefix) - 1);
- char *visitor_id = buffers->visitor_header + sizeof(header_prefix) - 1;
- media_result status = visitor(host, visitor_id, error);
- if(status != result_ok) return status;
- const int n = snprintf(buffers->payload, sizeof(buffers->payload), "{\"videoId\":\"%.*s\",\"context\":{\"client\":{%s,\"userAgent\":\"%s\",\"visitorData\":\"%s\"}}}",
-                        (int)id.size, id.data, visionos_client, player_agent, visitor_id);
- const strview headers[] = {text_from("Content-Type: application/json"), text_from("X-YouTube-Client-Name: 101"), text_from("X-YouTube-Client-Version: 1.02"),
-                            text_from(buffers->visitor_header)};
- const sources_http request = {.url = text_from("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"),
-                               .user_agent = text_from(player_agent),
-                               .body = {buffers->payload, (size_t)n},
-                               .headers = headers,
-                               .header_count = _Countof(headers)};
- strview body = {};
- httpreply *owner = nullptr;
- status = sources_get(host, &request, &body, &owner, error);
- if(status != result_ok) return status;
- yyjson_doc *doc = json_parse(body);
- reply_free(owner);
- if(!doc) return error_bad_media(error, "invalid youtube response");
- defer if(!*out) yyjson_doc_free(doc);
- yyjson_val *root = yyjson_doc_get_root(doc);
- const strview actual = json_field(yyjson_obj_get(root, "videoDetails"), "videoId");
- if(!text_is(json_field(yyjson_obj_get(root, "playabilityStatus"), "status"), "OK")) return error_set(error, media_rejected, access_err, "youtube player denied");
- if(yyjson_obj_get(root, "error") || !text_equal(actual, id)) return error_bad_media(error, "youtube player identity mismatch");
- *out = doc;
- return result_ok;
-}
-static bool digit_at(strview value, size_t at) { return at < value.size && ascii_digit((unsigned char)value.data[at]); }
-static bool visitor_limited(yyjson_val *root) {
- const strview url = json_field(yyjson_arr_get_first(yyjson_obj_get(yyjson_obj_get(root, "streamingData"), "adaptiveFormats")), "url");
- const char *fexp = url.size ? memmem(url.data, url.size, "fexp=", 5) : nullptr;
- if(!fexp) return false;
- strview rest = {fexp + 5, url.size - (size_t)(fexp - url.data) - 5U};
- const strview value = text_split(&rest, '&');
- for(size_t at = 0; at + 8U <= value.size; ++at)
-  if(!memcmp(value.data + at, "52227522", 8) && (!at || !digit_at(value, at - 1)) && !digit_at(value, at + 8U)) return true;
- return false;
-}
-static youtube_client youtube_clients[3] = {youtube_visionos, youtube_cast, youtube_tv};
-static size_t ytclients = _Countof(youtube_clients);
-static const char *const names[] = {[youtube_visionos] = "visionos", [youtube_tv] = "tv", [youtube_cast] = "cast"};
-media_result yt_configure(char *const *clients, size_t count, strview token) {
- if(count > _Countof(youtube_clients)) return result_bad_arg;
- for(size_t i = 0; i < count; ++i) {
-  size_t client = 0;
-  while(strcmp(clients[i], names[client])) ++client;
-  youtube_clients[i] = (youtube_client)client;
- }
- if(count) ytclients = count;
- return yt_set_token(token) ? result_ok : result_bad_arg;
-}
-media_result sources_media(sources_host *host, strview id, uint32_t attempt, strview requested, media_error_view *error) {
- media_result status = error_set(error, badmedia, error_no_source, "no youtube client for this attempt");
- for(size_t i = 0; i < ytclients; ++i) {
-  if(attempt && youtube_clients[i] != youtube_visionos) continue;
-  const int64_t started = webcurl_now_ms();
-  if(youtube_clients[i] == youtube_visionos) {
-   yyjson_doc *doc = nullptr;
-   status = yt_player_request(host, id, &doc, error);
-   if(status == result_ok && visitor_limited(yyjson_doc_get_root(doc))) {
-    yyjson_doc_free(doc);
-    dropvisitor();
-    status = yt_player_request(host, id, &doc, error);
-    if(status == result_ok && visitor_limited(yyjson_doc_get_root(doc))) status = error_set(error, media_rejected, access_err, "visitor in limited experiment");
-   }
-   if(status == result_ok) status = yt_select_audio(host, yyjson_doc_get_root(doc), attempt, requested, error);
+ for(bool renew = false;; renew = true) {
+  yyjson_val *formats = dig(yyjson_doc_get_root(doc), "streamingData", "adaptiveFormats"), *f;
+  strview url = jsonfield(yyjson_arr_get_first(formats), "url");
+  if(!doc) return false;
+  if(htmlfind(url, "52227522")) {
+   if(renew) return lose(s, noaccess, "visitor in limited experiment");
    yyjson_doc_free(doc);
-  } else {
-   status = yt_tv_media(host, id, youtube_clients[i], requested, error);
+   doc = ask(s, id, true, who);
+   continue;
   }
-  const bool stop = status == result_ok || srccancelled(host);
-  size_t next = i + 1;
-  while(!stop && next < ytclients && attempt && youtube_clients[next] != youtube_visionos) ++next;
-  const strview detail = status == result_ok ? (strview){} : error->detail.size ? error->detail : text_from("failed");
-  if(!stop && next < ytclients)
-   log_line(log_debug, "youtube", "%s failed · %.*s · %.*s · %s · trying %s", names[youtube_clients[i]], (int)id.size, id.data, (int)detail.size, detail.data,
-            log_ms(webcurl_now_ms() - started).text, names[youtube_clients[next]]);
-  else if(log_enabled(log_debug))
-   log_line(log_debug, "youtube", "%s · %.*s%s%.*s · %s", names[youtube_clients[i]], (int)id.size, id.data, detail.size ? " · " : "", (int)detail.size,
-            detail.size ? detail.data : "", log_ms(webcurl_now_ms() - started).text);
-  if(stop) return status;
+  if(!wanted.size) wanted = maintrack(formats);
+  uint64_t cap = UINT64_MAX;
+  for(uint32_t k = 0; k <= attempt; ++k) {
+   uint64_t top = 0;
+   size_t i, n;
+   url = (strview){};
+   yyjson_arr_foreach(formats, i, n, f) {
+    const uint64_t rank = direct(f) ? rankof(f) : 0;
+    if(rank <= top || rank >= cap || (wanted.size && !textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) continue;
+    top = rank;
+    url = jsonfield(f, "url");
+   }
+   cap = top;
+  }
+  return publish(s, url, false);
  }
- return status;
+}
+static bool cipher(src *s, const char *action, json *body, char *out, size_t cap, const char *key) {
+ const strview headers[] = {textfrom("Content-Type: application/json")};
+ char url[64];
+ snprintf(url, sizeof(url), "https://cipher.kikkia.dev/%s", action);
+ yyjson_doc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .agent = textfrom(useragent), .body = jsonview(body), .headers = headers, .headercount = 1}, nullptr);
+ free(body->data);
+ if(!doc) return false;
+ yyjson_val *value = yyjson_obj_get(yyjson_doc_get_root(doc), key);
+ const char *text = yyjson_get_str(value);
+ if(text) snprintf(out, cap, "%s", text);
+ else snprintf(out, cap, "%" PRIu64, yyjson_get_uint(value));
+ yyjson_doc_free(doc);
+ return strlen(out) > 1 || refused(s, "cipher service failed");
+}
+static strview field(strview form, const char *key, char *out, size_t cap) {
+ while(form.size) {
+  strview value = textsplit(&form, '&');
+  size_t size;
+  if(textis(textsplit(&value, '='), key) && urldecode(value, out, cap, &size, true)) return (strview){out, size};
+ }
+ return (strview){};
+}
+static bool fromtv(src *s, strview id, size_t client, strview wanted) {
+ static const struct {
+  const char *name, *version, *agent;
+ } kinds[] = {
+ [tv] = {"TVHTML5", "5.20260707", "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"},
+ [cast] = {"TVHTML5_CAST", "7.20190924", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 CrKey/1.54.248666"},
+ };
+ char bearer[tokenmax] = "", url[8192], name[64], script[128], sts[32], version[64], sig[1024], key[32];
+ if(client == tv && !ytauth(s, bearer)) return false;
+ snprintf(url, sizeof(url), "https://www.youtube.com/embed/%.*s", (int)id.size, id.data);
+ if(!scrape(s, url, "\"jsUrl\":\"/s/player/", "/", name, sizeof(name))) return false;
+ snprintf(script, sizeof(script), "https://www.youtube.com/s/player/%s/player_ias_tcl.vflset/en_US/base.js", name);
+ json b = {};
+ add(&b, "{\"player_url\":\"%s\"}", script);
+ if(!cipher(s, "get_sts", &b, sts, sizeof(sts), "sts")) return false;
+ b = (json){};
+ add(&b,
+     "{\"videoId\":\"%.*s\",\"playbackContext\":{\"contentPlaybackContext\":{\"signatureTimestamp\":%s}},\"context\":{\"client\":{\"clientName\":\"%s\",\"clientVersion\":\"%s\","
+     "\"userAgent\":\"%s\",\"hl\":\"en\",\"gl\":\"US\"},"
+     "\"user\":{\"lockedSafetyMode\":false},\"request\":{\"useSsl\":true}}}",
+     (int)id.size, id.data, sts, kinds[client].name, kinds[client].version, kinds[client].agent);
+ snprintf(version, sizeof(version), "X-YouTube-Client-Version: %s", kinds[client].version);
+ const strview headers[] = {textfrom("Content-Type: application/json"), textfrom("X-YouTube-Client-Name: 7"), textfrom(version), textfrom(bearer)};
+ yyjson_doc *doc = pulljson(s,
+                            (fetchreq){.url = textfrom("https://www.youtube.com/youtubei/v1/player?prettyPrint=false"),
+                                       .agent = textfrom(kinds[client].agent),
+                                       .body = jsonview(&b),
+                                       .headers = headers,
+                                       .headercount = *bearer ? 4 : 3},
+                            nullptr);
+ free(b.data);
+ defer yyjson_doc_free(doc);
+ yyjson_val *root = yyjson_doc_get_root(doc), *formats = dig(root, "streamingData", "adaptiveFormats"), *f, *best = nullptr;
+ if(!doc) return false;
+ if(!textis(jsonfield(yyjson_obj_get(root, "playabilityStatus"), "status"), "OK")) return lose(s, noaccess, "player denied");
+ if(!wanted.size) wanted = maintrack(formats);
+ size_t i, n;
+ yyjson_arr_foreach(formats, i, n, f) if(yyjson_get_uint(yyjson_obj_get(f, "itag")) == 251 && rankof(f) &&
+                                         (!wanted.size || textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) best = f;
+ strview link = jsonfield(best, "url"), form = jsonfield(best, "signatureCipher");
+ if(!form.size) form = jsonfield(best, "cipher");
+ if(!form.size && !htmlfind(link, "?n=") && !htmlfind(link, "&n=")) return publish(s, link, false);
+ if(form.size) link = field(form, "url", url, sizeof(url));
+ b = (json){};
+ add(&b, "{\"player_url\":\"%s\",\"stream_url\":", script);
+ quote(&b, link);
+ if(form.size) {
+  const strview nameof = field(form, "sp", key, sizeof(key));
+  add(&b, ",\"encrypted_signature\":");
+  quote(&b, field(form, "s", sig, sizeof(sig)));
+  add(&b, ",\"signature_key\":");
+  quote(&b, nameof.size ? nameof : textfrom("sig"));
+ }
+ add(&b, "}");
+ return cipher(s, "resolve_url", &b, url, sizeof(url), "resolved_url") && publish(s, textfrom(url), false);
+}
+bool ytmedia(src *s, strview id, uint32_t attempt, strview wanted) {
+ bool ok = unsupported(s, "no youtube client for this attempt"), old = false;
+ for(size_t i = 0; i < clientcount; ++i) {
+  const int64_t begun = mono_ms();
+  if(attempt && clients[i] != visionos) continue;
+  ok = clients[i] == visionos ? fromvision(s, id, attempt, wanted) : fromtv(s, id, clients[i], wanted);
+  const bool stop = ok || gaveup(s->cancel) || mono_ms() >= s->until, last = attempt || i + 1 == clientcount;
+  logline(logdebug, "youtube", "%s · %.*s%s%s · %s%s%s", names[clients[i]], (int)id.size, id.data, ok ? "" : " · ", ok ? "" : *s->why, log_ms(mono_ms() - begun).text,
+          stop || last ? "" : " · trying ", stop || last ? "" : names[clients[i + 1]]);
+  old |= !ok && *s->why == aged;
+  if(stop) break;
+ }
+ return ok || (old && lose(s, noaccess, aged));
+}
+bool ytclients(strview list) {
+ for(clientcount = 0; list.size && clientcount < _Countof(clients); ++clientcount) {
+  const strview name = texttrim(textsplit(&list, ','));
+  size_t i = 0;
+  while(i < _Countof(names) && !textis(name, names[i])) ++i;
+  if(i == _Countof(names)) return false;
+  clients[clientcount] = i;
+ }
+ return true;
 }

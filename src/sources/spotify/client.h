@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: Apache-2.0
-#pragma once
-#include "parser.h"
-#include "fetch.h"
-media_result spotify_load(strview identifier, cancel_check is_cancelled, void *cancel_context, results_builder **out, media_error_view *error);

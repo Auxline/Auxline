@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "../media/media.h"
+#include "webcurl.h"
 #include <yyjson.h>
-#include <stdint.h>
-static inline yyjson_doc *json_parse(strview text) {
- if(!text.size) return nullptr;
- return yyjson_read(text.data, text.size, YYJSON_READ_ALLOW_BOM);
+static inline yyjson_doc *jsonparse(strview text) { return yyjson_read(text.data, text.size, YYJSON_READ_STOP_WHEN_DONE); }
+static inline yyjson_doc *jsontake(httpreply *r) {
+ yyjson_doc *doc = jsonparse(replytext(r));
+ replyfree(r);
+ return doc;
 }
-static inline strview json_text(const yyjson_val *value) { return yyjson_is_str(value) ? (strview){yyjson_get_str(value), yyjson_get_len(value)} : (strview){}; }
-static inline strview json_field(const yyjson_val *value, const char *key) { return json_text(yyjson_obj_get(value, key)); }
-static inline bool json_string_view(yyjson_val *value, strview *result) {
- const strview text = json_text(value);
- if(!text.data) return false;
- *result = text;
- return true;
+static inline strview jsontext(const yyjson_val *value) { return (strview){yyjson_get_str(value), yyjson_get_len(value)}; }
+static inline strview jsonfield(const yyjson_val *value, const char *key) { return jsontext(yyjson_obj_get(value, key)); }
+static inline int64_t jsonint(const yyjson_val *value, const char *key) { return yyjson_get_sint(yyjson_obj_get(value, key)); }
+static inline yyjson_val *jsonat(yyjson_val *value, size_t count, const char *const *path) {
+ for(size_t i = 0; i < count; ++i) value = yyjson_obj_get(value, path[i]);
+ return value;
 }
-static inline bool json_uint(yyjson_val *value, uint64_t *result) {
- if(!yyjson_is_uint(value)) return false;
- *result = yyjson_get_uint(value);
- return true;
-}
-static inline bool json_integer(yyjson_val *value, int64_t minimum, int64_t maximum, int64_t *result) {
- int64_t number;
- if(yyjson_is_uint(value)) {
-  const uint64_t unsigned_number = yyjson_get_uint(value);
-  if(unsigned_number > INT64_MAX) return false;
-  number = (int64_t)unsigned_number;
- } else if(yyjson_is_sint(value)) {
-  number = yyjson_get_sint(value);
- } else {
-  return false;
- }
- if(number < minimum || number > maximum) return false;
- *result = number;
- return true;
-}
+#define dig(value, ...) jsonat((value), _Countof(((const char *const[]){__VA_ARGS__})), (const char *const[]){__VA_ARGS__})

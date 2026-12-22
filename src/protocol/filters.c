@@ -1,183 +1,92 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "filters.h"
-#include "writer.h"
-#include "filter-names.h"
-#include "../media/media.h"
-#include <ctype.h>
 #include <float.h>
-#include <math.h>
-#include <stddef.h>
-#include <stdlib.h>
-static bool read_number(const yyjson_val *value, double *result) {
- double number;
- if(yyjson_is_num(value)) {
-  number = yyjson_get_num(value);
- } else if(yyjson_is_str(value)) {
-  const char *const text = yyjson_get_str(value);
-  const size_t length = yyjson_get_len(value);
-  char *end = nullptr;
-  number = strtod(text, &end);
-  if(end == text) return false;
-  const char *const limit = text + length;
-  while(end < limit && isspace((unsigned char)*end)) ++end;
-  if(end != limit) return false;
- } else {
-  return false;
- }
- if(!isfinite(number)) return false;
- *result = number;
- return true;
-}
-static bool parse_number(const yyjson_val *value, double minimum, double maximum, float *result) {
- double number;
- if(!read_number(value, &number) || number < -(double)FLT_MAX || number > (double)FLT_MAX || (minimum < maximum && (number < minimum || number > maximum))) return false;
- *result = (float)number;
- return true;
-}
-typedef struct filter_field {
+typedef struct field {
  const char *name;
- size_t length, offset;
+ size_t at;
  double min, max;
  float normal;
-} filter_field;
-#define field_default(key, member, min, max, value) {key, sizeof(key) - 1, offsetof(filter_values, member), min, max, value}
-#define field_def(key, member, min, max) field_default(key, member, min, max, 0.0F)
-static bool parse_fields(const yyjson_val *value, filter_patch *patch, const filter_field *fields, bool compat) {
- yyjson_obj_iter iterator = yyjson_obj_iter_with(value);
- yyjson_val *key;
- while((key = yyjson_obj_iter_next(&iterator))) {
-  const filter_field *field = fields;
-  while(field->name && !yyjson_equals_strn(key, field->name, field->length)) ++field;
-  if(field->name ? !parse_number(yyjson_obj_iter_get_val(key), field->min, field->max, (float *)((char *)&patch->values + field->offset)) : !compat) return false;
- }
- return true;
-}
-static const struct {
- enum filter_id id;
- const filter_field *fields;
-} specs[] = {
-{low_filter, (const filter_field[]){field_default("smoothing", smoothing, 0.0, 0.0, 20.0F), {}}},
-{verb_filter,
- (const filter_field[]){
- field_default("mix", reverb.mix, 0.0, 1.0, 0.25F), field_default("decay", reverb.decay, 0.1, 10.0, 1.5F), field_default("damping", reverb.damping, 0.0, 1.0, 0.5F), {}}},
-{mix_filter, (const filter_field[]){field_default("leftToLeft", channel_mix.left_to_left, 0.0, 1.0, 1.0F),
-                                    field_def("leftToRight", channel_mix.left_to_right, 0.0, 1.0),
-                                    field_def("rightToLeft", channel_mix.right_to_left, 0.0, 1.0),
-                                    field_default("rightToRight", channel_mix.right_to_right, 0.0, 1.0, 1.0F),
-                                    {}}},
-{rot_filter, (const filter_field[]){field_def("rotationHz", rotation, 0.0, 0.0), {}}},
-{dist_filter, (const filter_field[]){field_def("sinOffset", distortion.sin_offset, 0.0, 0.0),
-                                     field_default("sinScale", distortion.sin_scale, 0.0, 0.0, 1.0F),
-                                     field_def("cosOffset", distortion.cos_offset, 0.0, 0.0),
-                                     field_default("cosScale", distortion.cos_scale, 0.0, 0.0, 1.0F),
-                                     field_def("tanOffset", distortion.tan_offset, 0.0, 0.0),
-                                     field_default("tanScale", distortion.tan_scale, 0.0, 0.0, 1.0F),
-                                     field_def("offset", distortion.offset, 0.0, 0.0),
-                                     field_default("scale", distortion.scale, 0.0, 0.0, 1.0F),
-                                     {}}},
-{vib_filter, (const filter_field[]){field_default("frequency", vibrato.frequency, 0.0, 14.0, 2.0F), field_default("depth", vibrato.depth, 0.0, 1.0, 0.5F), {}}},
-{time_filter,
- (const filter_field[]){
- field_default("speed", timescale.speed, 0.0, 0.0, 1.0F), field_default("pitch", timescale.pitch, 0.0, 0.0, 1.0F), field_default("rate", timescale.rate, 0.0, 0.0, 1.0F), {}}},
-{trem_filter, (const filter_field[]){field_default("frequency", tremolo.frequency, 0.0, 0.0, 2.0f), field_default("depth", tremolo.depth, 0.0, 0.0, 0.5f), {}}},
+} field;
+#define is(member) offsetof(filterset, member)
+static const field fields[filtercount][9] = {
+[lowfilter] = {{"smoothing", is(smoothing), .normal = 20}},
+[verbfilter] = {{"mix", is(reverb.mix), 0, 1, .25f}, {"decay", is(reverb.decay), .1, 10, 1.5f}, {"damping", is(reverb.damping), 0, 1, .5f}},
+[mixfilter] = {{"leftToLeft", is(channelmix.ll), 0, 1, 1},
+               {"leftToRight", is(channelmix.lr), 0, 1, 0},
+               {"rightToLeft", is(channelmix.rl), 0, 1, 0},
+               {"rightToRight", is(channelmix.rr), 0, 1, 1}},
+[rotfilter] = {{"rotationHz", is(rotation), .normal = 0}},
+[distfilter] = {{"sinOffset", is(distortion.sinoffset), .normal = 0},
+                {"sinScale", is(distortion.sinscale), .normal = 1},
+                {"cosOffset", is(distortion.cosoffset), .normal = 0},
+                {"cosScale", is(distortion.cosscale), .normal = 1},
+                {"tanOffset", is(distortion.tanoffset), .normal = 0},
+                {"tanScale", is(distortion.tanscale), .normal = 1},
+                {"offset", is(distortion.offset), .normal = 0},
+                {"scale", is(distortion.scale), .normal = 1}},
+[vibfilter] = {{"frequency", is(vibrato.frequency), 0, 14, 2}, {"depth", is(vibrato.depth), 0, 1, .5f}},
+[tremfilter] = {{"frequency", is(tremolo.frequency), .normal = 2}, {"depth", is(tremolo.depth), 0, 1, .5f}},
+[timefilter] = {{"speed", is(timescale.speed), .normal = 1}, {"pitch", is(timescale.pitch), .normal = 1}, {"rate", is(timescale.rate), .normal = 1}},
 };
-static void reset_fields(filter_values *values, const filter_field *fields) {
- for(; fields->name; ++fields) *(float *)((char *)values + fields->offset) = fields->normal;
+static float *slot(const filterset *v, const field *f) { return (float *)((char *)(uintptr_t)v + f->at); }
+static bool number(const yyjson_val *value, double min, double max, float *out) {
+ const double n = yyjson_get_num(value);
+ const bool ok = yyjson_is_num(value) && fabs(n) <= (double)FLT_MAX && (min >= max || (n >= min && n <= max));
+ if(ok) *out = (float)n;
+ return ok;
 }
-static filters_status parse_object(const yyjson_val *value, filter_patch *patch, enum filter_id kind, const filter_field *fields, bool compat) {
- const bool present = !yyjson_is_null(value);
- if(kind == time_filter && !present) patch->values.present &= (uint16_t)~(1U << kind);
- if(!present) return filters_ok;
- if(!yyjson_is_obj(value)) return filters_invalid;
- if(kind != time_filter && kind != rot_filter) reset_fields(&patch->values, fields);
- if(!parse_fields(value, patch, fields, compat)) return filters_invalid;
- if((kind == low_filter && patch->values.smoothing <= 1.0f) || (kind == verb_filter && patch->values.reverb.mix <= 0.0f)) patch->values.present &= (uint16_t)~(1U << kind);
- else patch->values.present |= (uint16_t)(1U << kind);
- if(kind == vib_filter && patch->values.vibrato.depth > 0.0f && patch->values.vibrato.frequency <= 0.0f) return filters_invalid;
- if(kind == time_filter && !ts_valid(patch->values.timescale)) return filters_invalid;
- if(kind == trem_filter && !valid_modulation(patch->values.tremolo.frequency, patch->values.tremolo.depth)) return filters_invalid;
- return filters_ok;
+filterset filtersnone(void) {
+ filterset v = {};
+ for(size_t id = 0; id < filtercount; ++id)
+  for(const field *f = fields[id]; f->name; ++f) *slot(&v, f) = f->normal;
+ return v;
 }
-#undef field_def
-#undef field_default
-static filters_status parse_equalizer(const yyjson_val *value, filter_patch *patch) {
- if(!yyjson_is_arr(value) || yyjson_arr_size(value) > eq_bands) return filters_invalid;
- patch->values.present |= 1U << eq_filter;
- yyjson_arr_iter iterator = yyjson_arr_iter_with(value);
- yyjson_val *entry;
- while((entry = yyjson_arr_iter_next(&iterator))) {
-  if(!yyjson_is_obj(entry)) return filters_invalid;
-  const yyjson_val *band_value = yyjson_obj_get(entry, "band");
-  const yyjson_val *gain_value = yyjson_obj_get(entry, "gain");
-  const double band_number = yyjson_get_num(band_value);
-  if(!yyjson_is_int(band_value) || band_number < 0.0 || band_number >= (double)eq_bands) return filters_invalid;
-  float gain = 0.0f;
-  if(gain_value && !parse_number(gain_value, -0.25, 1.0, &gain)) return filters_invalid;
-  patch->values.gains[(size_t)band_number] = gain;
- }
- return filters_ok;
-}
-filters_status filters_parse(const yyjson_val *root, filter_patch *patch, bool compat) {
- if(!yyjson_is_obj(root)) return filters_invalid;
- *patch = (filter_patch){};
- for(size_t i = 0; i < _Countof(specs); ++i)
-  if(specs[i].id != verb_filter) reset_fields(&patch->values, specs[i].fields);
- const yyjson_val *filters = yyjson_obj_get(root, "filters");
- if(!filters) return filters_ok;
- if(!yyjson_is_obj(filters)) return filters_invalid;
- patch->present = true;
- yyjson_obj_iter iterator = yyjson_obj_iter_with(filters);
- yyjson_val *key;
- while((key = yyjson_obj_iter_next(&iterator))) {
-  size_t i = 0;
-  while(i < filter_count && !yyjson_equals_str(key, filter_names[i])) ++i;
-  if(i == filter_count) return filters_invalid;
-  patch->requested |= 1U << i;
-  const yyjson_val *value = yyjson_obj_iter_get_val(key);
-  size_t slot = 0;
-  while(slot < _Countof(specs) && specs[slot].id != i) ++slot;
-  const filters_status status = i == eq_filter ? parse_equalizer(value, patch) : parse_object(value, patch, specs[slot].id, specs[slot].fields, compat);
-  if(status != filters_ok) return status;
- }
- if((patch->values.present & (1U << vib_filter)) && patch->values.vibrato.depth <= 0.0f) return filters_invalid;
- if((patch->values.present & (1U << trem_filter)) && patch->values.tremolo.depth <= 0.0f) return filters_invalid;
- return filters_ok;
-}
-bool append_filters(jsonreply *buffer, const plr *player) {
- if(!byte(buffer, '{')) return false;
- bool comma = false;
- for(size_t i = 0; i < _Countof(specs); ++i) {
-  const char *data = (const char *)&player->filters;
-  if(!(player->filters.present & (1U << specs[i].id))) continue;
-  if((comma && !byte(buffer, ',')) || !string(buffer, text_from(filter_names[specs[i].id])) || !lit(buffer, ":{")) return false;
-  for(const filter_field *field = specs[i].fields; field->name; ++field)
-   if((field != specs[i].fields && !byte(buffer, ',')) || !string(buffer, (strview){field->name, field->length}) || !byte(buffer, ':') ||
-      !real_number(buffer, (double)*(const float *)(data + field->offset)))
-    return false;
-  if(!byte(buffer, '}')) return false;
-  comma = true;
- }
- if(player->filters.present & (1U << eq_filter)) {
-  if((comma && !byte(buffer, ',')) || !lit(buffer, "\"equalizer\":[")) return false;
-  comma = false;
-  for(size_t i = 0; i < eq_bands; ++i) {
-   const float gain = player->filters.gains[i];
-   if(gain == 0.0f) continue;
-   if((comma && !byte(buffer, ',')) || !lit(buffer, "{\"band\":") || !unsigned_number(buffer, i) || !lit(buffer, ",\"gain\":") || !real_number(buffer, (double)gain) ||
-      !byte(buffer, '}'))
-    return false;
-   comma = true;
+const char *readfilters(const yyjson_val *filters, unsigned allowed, filterset *out) {
+ static const char bad[] = "invalid filters";
+ *out = filtersnone();
+ if(!yyjson_is_obj(filters)) return bad;
+ for(size_t id = 0; id < filtercount; ++id) {
+  const yyjson_val *value = yyjson_obj_get(filters, filternames[id]);
+  yyjson_val *entry;
+  size_t i, n;
+  if(value && !(allowed & 1U << id)) return "player patch sets a disabled filter";
+  if(!value || yyjson_is_null(value)) continue;
+  if(id == eqfilter ? !yyjson_is_arr(value) : !yyjson_is_obj(value)) return bad;
+  yyjson_arr_foreach(value, i, n, entry) {
+   const yyjson_val *band = yyjson_obj_get(entry, "band"), *gain = yyjson_obj_get(entry, "gain");
+   if(!yyjson_is_uint(band) || yyjson_get_uint(band) >= eqbands || (gain && !number(gain, -0.25, 1, &out->gains[yyjson_get_uint(band)]))) return bad;
   }
-  if(!byte(buffer, ']')) return false;
+  for(const field *f = fields[id]; f->name; ++f) {
+   const yyjson_val *given = yyjson_obj_get(value, f->name);
+   if(given && !number(given, f->min, f->max, slot(out, f))) return bad;
+  }
+  out->present |= 1U << id;
  }
- return byte(buffer, '}');
+ if(out->smoothing <= 1) out->present &= ~(1U << lowfilter);
+ if(out->reverb.mix <= 0) out->present &= ~(1U << verbfilter);
+ const fxtime t = out->timescale;
+ const float step = t.pitch * t.rate, tempo = t.speed / t.pitch;
+ const bool moving = out->vibrato.depth > 0 && out->vibrato.frequency > 0 && out->tremolo.depth > 0 && out->tremolo.frequency > 0;
+ return moving && t.speed > 0 && t.pitch > 0 && step >= .25f && step <= 4 && tempo >= .25f && tempo <= 4 ? nullptr : bad;
 }
-bool filters_equal(const filter_values *a, const filter_values *b) {
- if(a->present != b->present) return false;
- for(size_t i = 0; i < _Countof(specs); ++i)
-  for(const filter_field *f = specs[i].fields; f->name; ++f)
-   if(*(const float *)((const char *)a + f->offset) != *(const float *)((const char *)b + f->offset)) return false;
- for(size_t i = 0; i < eq_bands; ++i)
-  if(a->gains[i] != b->gains[i]) return false;
- return true;
+void addfilters(json *b, const filterset *v) {
+ const char *comma = "";
+ add(b, "{");
+ for(size_t id = 0; id < filtercount; ++id) {
+  const char *inner = "";
+  if(!(v->present & 1U << id)) continue;
+  add(b, "%s\"%s\":%s", comma, filternames[id], id == eqfilter ? "[" : "{");
+  for(size_t i = 0; id == eqfilter && i < eqbands; ++i) {
+   if(v->gains[i] == 0) continue;
+   add(b, "%s{\"band\":%zu,\"gain\":%.9g}", inner, i, (double)v->gains[i]);
+   inner = ",";
+  }
+  for(const field *f = fields[id]; f->name; ++f) {
+   add(b, "%s\"%s\":%.9g", inner, f->name, (double)*slot(v, f));
+   inner = ",";
+  }
+  add(b, id == eqfilter ? "]" : "}");
+  comma = ",";
+ }
+ add(b, "}");
 }

@@ -2,60 +2,57 @@
 #include "update.h"
 #include "fetch.h"
 #include "json.h"
-#include "log/log.h"
+#include "log.h"
 #include <stdio.h>
 #include <string.h>
 #include <threads.h>
-static constexpr char revision[] = git_rev;
-static httpreply *github(strview url, strview accept) {
- const fetch_request request = {.url = url, .headers = &accept, .header_count = 1};
+static httpreply *github(const char *url, const char *type) {
+ const strview accept = textfrom(type);
+ const fetchreq q = {.url = textfrom(url), .headers = &accept, .headercount = 1};
  httpreply *body = nullptr;
  long code = 0;
- media_error_view error = {};
- if(sources_fetch(&request, &body, &code, &error) != result_ok) return nullptr;
+ const char *why;
+ if(grab(&q, &body, &code, &why) != mediaok) return nullptr;
  if(code == 200) return body;
- reply_free(body);
+ replyfree(body);
  return nullptr;
 }
-static void check_once(char announced[8]) {
- httpreply *body = github(text_from("https://api.github.com/repos/Auxline/Auxline/commits/dev"), text_from("Accept: application/vnd.github.sha"));
+static void newdev(char told[8]) {
+ httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/commits/dev", "Accept: application/vnd.github.sha");
  if(!body) return;
- const char *latest = (const char *)reply_data(body);
- const bool fresh = reply_size(body) >= sizeof(revision) - 1U && memcmp(latest, revision, sizeof(revision) - 1U) && memcmp(announced, latest, 7) != 0;
- if(fresh) memcpy(announced, latest, 7);
- reply_free(body);
- if(fresh)
-  log_line(log_warn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", revision, announced, revision,
-           announced);
+ const strview latest = replytext(body);
+ const bool fresh = latest.size >= 7 && !textstarts(latest, git_rev) && !textstarts(latest, *told ? told : git_rev);
+ if(fresh) memcpy(told, latest.data, 7);
+ replyfree(body);
+ if(fresh) logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", git_rev, told, git_rev, told);
 }
-static void check_release(unsigned long announced[3]) {
- httpreply *body = github(text_from("https://api.github.com/repos/Auxline/Auxline/releases/latest"), text_from("Accept: application/vnd.github+json"));
+static void newtag(unsigned long told[3]) {
+ httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/releases/latest", "Accept: application/vnd.github+json");
  if(!body) return;
- yyjson_doc *document = json_parse(reply_text(body));
+ yyjson_doc *doc = jsontake(body);
  unsigned long latest[3];
- const char *tag = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(document), "tag_name"));
- const bool parsed = tag && sscanf(tag, "v%lu.%lu.%lu", &latest[0], &latest[1], &latest[2]) == 3;
- yyjson_doc_free(document);
- reply_free(body);
- if(!parsed) return;
- const unsigned long current[3] = {version_major, version_minor, version_patch};
+ const char *tag = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "tag_name"));
+ const bool ok = tag && sscanf(tag, "v%lu.%lu.%lu", &latest[0], &latest[1], &latest[2]) == 3;
+ yyjson_doc_free(doc);
+ if(!ok) return;
+ const unsigned long now[3] = {version_major, version_minor, version_patch};
  size_t part = 0;
- while(part < 2 && latest[part] == current[part]) ++part;
- if(latest[part] <= current[part] || !memcmp(latest, announced, sizeof(latest))) return;
- memcpy(announced, latest, sizeof(latest));
- log_line(log_warn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/releases/tag/v%lu.%lu.%lu\x1b\\%s → %lu.%lu.%lu\x1b]8;;\x1b\\", latest[0], latest[1],
-          latest[2], appver, latest[0], latest[1], latest[2]);
+ while(part < 2 && latest[part] == now[part]) ++part;
+ if(latest[part] <= now[part] || !memcmp(latest, told, sizeof(latest))) return;
+ memcpy(told, latest, sizeof(latest));
+ logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/releases/tag/v%lu.%lu.%lu\x1b\\%s → %lu.%lu.%lu\x1b]8;;\x1b\\", latest[0], latest[1],
+         latest[2], appver, latest[0], latest[1], latest[2]);
 }
 static int check(void *) {
- char announced[8] = "";
- unsigned long announced_release[3] = {};
+ char told[8] = "";
+ unsigned long toldtag[3] = {};
  for(;;) {
-  if(relflag) check_release(announced_release);
-  else check_once(announced);
+  if(relflag) newtag(toldtag);
+  else newdev(told);
   thrd_sleep(&(struct timespec){.tv_sec = 1800}, nullptr);
  }
 }
-void update_check(void) {
+void updatecheck(void) {
  thrd_t thread;
  if(thrd_create(&thread, check, nullptr) != thrd_success) return;
  thrd_detach(thread);

@@ -1,177 +1,198 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "config.h"
+#include "log.h"
+#include "media.h"
 #include "sources.h"
-#include <stddefer.h>
-#include "ascii.h"
-#include "youtube/shared.h"
-#include "youtube/music.h"
-#include "youtube/player.h"
-#include "youtube/route.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-bool yt_id_chars(strview id, bool token) {
- for(size_t i = 0; i < id.size; ++i) {
-  const unsigned char c = (unsigned char)id.data[i];
-  if(!ascii_alnum(c) && c != '_' && c != '-' && !(token && (c == '=' || c == '%' || c == '+' || c == '/'))) return false;
- }
- return true;
+#include "youtube/youtube.h"
+size_t searchmax, listmax;
+bool lose(src *s, mediastatus status, const char *why) {
+ s->status = blame(s->why, status, why);
+ return false;
 }
-bool yt_video_id_ok(strview id) { return id.size == 11 && yt_id_chars(id, false); }
-void yt_free_continues(strview seen[continue_limit]) {
- for(size_t i = 0; i < continue_limit; ++i) text_free(seen[i]);
+bool unsupported(src *s, const char *why) { return lose(s, nosource, why); }
+bool refused(src *s, const char *why) { return lose(s, nonetwork, why); }
+static bool stopped(void *data) {
+ const src *s = data;
+ return gaveup(s->cancel) || mono_ms() >= s->until;
 }
-bool yt_save_token(strview *slot, strview token) {
- char *copy = malloc(token.size);
- if(!copy) return false;
- memcpy(copy, token.data, token.size);
- *slot = (strview){copy, token.size};
- return true;
+httpreply *pull(src *s, fetchreq q, long *code) {
+ httpreply *reply;
+ if(!q.agent.size) q.agent = textfrom("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36");
+ q.stop = stopped;
+ q.stoparg = s;
+ s->status = grab(&q, &reply, code, s->why);
+ return reply;
 }
-static bool walk_renderer(yyjson_val *node, const char *key, yyjson_val **found, size_t *budget, size_t depth) {
- if(*found) return true;
- if(!*budget || !depth) return false;
- --*budget;
- if(yyjson_is_obj(node)) {
-  yyjson_val *candidate = yyjson_obj_get(node, key);
-  if(candidate) {
-   if(!yyjson_is_obj(candidate)) return false;
-   *found = candidate;
-   return true;
-  }
-  yyjson_obj_iter it = yyjson_obj_iter_with(node);
-  yyjson_val *member;
-  while((member = yyjson_obj_iter_next(&it)))
-   if(!walk_renderer(yyjson_obj_iter_get_val(member), key, found, budget, depth - 1)) return false;
- } else if(yyjson_is_arr(node)) {
-  yyjson_arr_iter it = yyjson_arr_iter_with(node);
-  yyjson_val *child;
-  while((child = yyjson_arr_iter_next(&it)))
-   if(!walk_renderer(child, key, found, budget, depth - 1)) return false;
- }
- return true;
-}
-bool yt_find_renderer(yyjson_val *root, const char *key, size_t levels, yyjson_val **found) {
- size_t budget = 100'000;
- *found = nullptr;
- return !root || walk_renderer(root, key, found, &budget, levels);
-}
-media_result yt_add_unique(sources_host *host, const trackref *track, char seen[][11], size_t *count, media_error_view *error) {
- for(size_t i = 0; i < *count; ++i)
-  if(!memcmp(seen[i], track->identifier.data, 11)) return result_ok;
- if(!addtrack(host->builder, track)) return error_oom(error);
- memcpy(seen[(*count)++], track->identifier.data, 11);
- return result_ok;
-}
-static media_result related(sources_host *host, strview seed, media_error_view *error) {
- yyjson_doc *doc = nullptr;
- media_result status = yt_innertube(host, yt_web, "next", "videoId", seed, nullptr, (strview){}, &doc, error);
- if(status != result_ok) return status;
- defer yyjson_doc_free(doc);
- yyjson_val *root = yyjson_doc_get_root(doc);
- yyjson_val *watch = yyjson_obj_get(yyjson_obj_get(root, "contents"), "twoColumnWatchNextResults");
- yyjson_val *secondary = yyjson_obj_get(yyjson_obj_get(watch, "secondaryResults"), "secondaryResults");
- yyjson_val *results = yyjson_is_arr(secondary) ? secondary : yyjson_obj_get(secondary, "results");
- if(!yyjson_is_arr(results)) return error_set(error, media_rejected, bad_media_err, "invalid recommendation results");
- char seen[25][11];
- size_t found = 0;
- for(size_t i = 0; i < yyjson_arr_size(results) && found < _Countof(seen); ++i) {
-  yyjson_val *entry = yyjson_arr_get(results, i);
-  yyjson_val *section = yyjson_obj_get(entry, "itemSectionRenderer");
-  yyjson_val *items = yyjson_obj_get(section, "contents");
-  const size_t count = section ? yyjson_arr_size(items) : 1;
-  for(size_t j = 0; j < count && found < _Countof(seen); ++j) {
-   yyjson_val *item = section ? yyjson_arr_get(items, j) : entry;
-   trackref track;
-   char title[1024], author[1024], uri[64];
-   if(!yt_video_renderer(yyjson_obj_get(item, "compactVideoRenderer"), &track, title, author, uri) &&
-      !yt_lockup_renderer(yyjson_obj_get(item, "lockupViewModel"), &track, author, uri))
-    continue;
-   if(text_equal(track.identifier, seed)) continue;
-   status = yt_add_unique(host, &track, seen, &found, error);
-   if(status != result_ok) return status;
-  }
- }
- return found ? result_ok : error_set(error, badmedia, error_no_matches, "no supported recommendations");
-}
-void yt_capture_token(strview candidate, strview *token) {
- if(!token->size && candidate.size) *token = candidate;
-}
-static void nextitems(yyjson_val *items, strview *token, const char *key, bool nested) {
- for(size_t i = 0; i < yyjson_arr_size(items); ++i) {
-  yyjson_val *entry = yyjson_arr_get(items, i);
-  if(nested) entry = yyjson_obj_get(entry, "continuation");
-  yt_capture_token(json_field(yyjson_obj_get(entry, key), "continuation"), token);
+static const char *badcode(long code) {
+ switch(code) {
+ case 400: return "source said 400";
+ case 401: return "source said 401";
+ case 403: return "source said 403";
+ case 429: return "source said 429";
+ case 500: return "source said 500";
+ case 503: return "source said 503";
+ default: return "source request failed";
  }
 }
-void yt_list_token(yyjson_val *list, strview *token, yt_token_kind kind) {
- const bool radio = kind == token_radio;
- if(radio) *token = (strview){};
- yyjson_val *items = yyjson_obj_get(list, "continuations");
- nextitems(items, token, radio ? "nextRadioContinuationData" : "nextContinuationData", false);
- if(kind == token_album) nextitems(items, token, "reloadContinuationData", true);
-}
-strview yt_bullet(strview *rest) {
- strview part = *rest;
- const char *mark = part.size >= 3 ? memmem(part.data, part.size, "\xe2\x80\xa2", 3) : nullptr;
- if(mark) {
-  part.size = (size_t)(mark - part.data);
-  *rest = (strview){mark + 3, rest->size - part.size - 3};
- } else *rest = (strview){};
- return yt_trim(part);
-}
-static bool script_space(unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'; }
-strview yt_trim(strview value) {
- while(value.size && script_space((unsigned char)value.data[0])) {
-  ++value.data;
-  --value.size;
- }
- while(value.size && script_space((unsigned char)value.data[value.size - 1])) --value.size;
- return value;
-}
-media_result sources_load(sources_host *host, strview id, bool search, media_error_view *error) {
- sources_route r = {.type = load_search, .query = id, .music = true, .valid = true};
- if(!search && !route_parse(id, &r)) return error_set(error, badmedia, error_no_source, "unsupported identifier");
- if(!r.valid) return error_set(error, badmedia, error_no_source, "unsupported youtube identifier");
- host->builder = results_create(r.type);
- if(!host->builder) return error_oom(error);
- if(r.artist) return yt_artist_load(host, r.artist_id, r.radio, error);
- if(r.related) return r.music ? yt_music_related(host, r.video, error) : related(host, r.video, error);
- if(r.type == load_search) {
-  char decoded[512];
-  if(r.encoded_query && !route_decode_param(r.query, decoded, sizeof(decoded), &r.query)) return error_set(error, result_bad_arg, bad_media_err, "invalid youtube request");
-  return r.music ? yt_music_search(host, yt_trim(r.query), error) : yt_search(host, yt_trim(r.query), error);
- }
- if(r.type == load_playlist) return r.album ? yt_music_album(host, r.list, error) : yt_playlist(host, r.list, r.video, r.has_position, r.position, error);
- id = r.video;
- char uri[64];
- snprintf(uri, sizeof(uri), "https://www.youtube.com/watch?v=%.*s", (int)id.size, id.data);
- yyjson_doc *doc = nullptr;
- media_result status = yt_player_request(host, id, &doc, error);
- if(status != result_ok) return status;
- yyjson_val *root = yyjson_doc_get_root(doc);
- yyjson_val *details = yyjson_obj_get(root, "videoDetails");
- const strview title = json_field(details, "title"), author = json_field(details, "author");
- const int64_t duration = yt_seconds_ms(json_field(details, "lengthSeconds"));
- if(!title.size || !author.size || !duration || !yt_finite_renderer(details)) {
-  status = error_set(error, badmedia, error_no_source, "unsupported youtube video metadata");
- } else if(r.has_position && r.position >= duration) {
-  status = error_set(error, media_rejected, bad_media_err, "youtube start timestamp is outside the track");
- } else {
-  trackref track = {.source_name = text_from("youtube"),
-                    .identifier = id,
-                    .title = title,
-                    .author = author,
-                    .uri = text_from(uri),
-                    .length_ms = duration,
-                    .position_ms = r.position,
-                    .seekable = true};
-  trackopt options[32];
-  track.audio_track_count = yt_audio_options(root, options);
-  if(track.audio_track_count) track.audio_tracks = options;
-  track.artwork_url = yt_thumbnail(yyjson_obj_get(details, "thumbnail"));
-  track.has_artwork_url = track.artwork_url.size != 0;
-  if(!addtrack(host->builder, &track)) status = error_oom(error);
- }
+yyjson_doc *pulljson(src *s, fetchreq q, long *code) {
+ long status;
+ if(!code) code = &status;
+ httpreply *reply = pull(s, q, code);
+ if(!reply) return nullptr;
+ yyjson_doc *doc = jsontake(reply);
+ if(doc && *code == 200) return doc;
  yyjson_doc_free(doc);
+ lose(s, *code == 404 ? nomatch : nonetwork, badcode(*code));
+ return nullptr;
+}
+bool begin(src *s, loadkind kind) {
+ s->list = resultsnew(kind);
+ return s->list || lose(s, nomemory, "out of memory");
+}
+bool addsong(src *s, trackref t) {
+ if(!t.identifier.size || !t.title.size || !t.author.size || t.length_ms <= 0) return true;
+ t.sourcename = s->entry->name;
+ t.seekable = true;
+ if(t.isrc.size != 12) t.isrc = (strview){};
+ if(!textstarts(t.artworkurl, "https://")) t.artworkurl = (strview){};
+ return addtrack(s->list, &t) || lose(s, nomemory, "out of memory");
+}
+bool addlist(src *s, strview name, listinfo c, bool partial) {
+ c.name = name;
+ c.sourcename = s->entry->name;
+ if(!textstarts(c.artworkurl, "https://")) c.artworkurl = (strview){};
+ s->list->partial = partial;
+ return setlist(s->list, &c) || lose(s, nomemory, "out of memory");
+}
+int64_t clock_ms(strview text) {
+ int64_t total = 0, n = 0;
+ for(size_t i = 0; i < text.size && total < 10'000'000 && n < 10'000'000; ++i) {
+  const unsigned char c = asciilower((unsigned char)text.data[i]);
+  if(asciidigit(c)) {
+   n = n * 10 + c - '0';
+   continue;
+  }
+  total = c == ':' ? (total + n) * 60 : total + n * (c == 'h' ? 3600 : c == 'm' ? 60 : c == 's');
+  n = 0;
+ }
+ return (total + n) * 1000;
+}
+void addname(char names[1024], size_t *used, strview name) {
+ const size_t gap = *used ? 2 : 0;
+ if(!name.size || name.size + gap > 1024 - *used) return;
+ memcpy(names + *used, ", ", gap);
+ memcpy(names + *used + gap, name.data, name.size);
+ *used += gap + name.size;
+}
+strview biggest(yyjson_val *images, const char *width) {
+ strview best = {};
+ int64_t most = 0;
+ size_t i, n;
+ yyjson_val *image;
+ yyjson_arr_foreach(images, i, n, image) {
+  if(jsonint(image, width) <= most) continue;
+  most = jsonint(image, width);
+  best = jsonfield(image, "url");
+ }
+ return best;
+}
+bool publish(src *s, strview url, bool hls) {
+ char *copy = url.size ? malloc(url.size + 1) : nullptr;
+ if(!copy) return url.size ? lose(s, nomemory, "out of memory") : unsupported(s, "no public stream");
+ *s->media = (refview){.url = textcopyz(copy, url), .hls = hls};
+ return true;
+}
+bool scrape(src *s, const char *url, const char *open, const char *close, char *out, size_t cap) {
+ long code;
+ httpreply *page = pull(s, (fetchreq){.url = textfrom(url)}, &code);
+ const strview found = page ? between(replytext(page), open, close) : (strview){};
+ const bool ok = found.size && found.size < cap;
+ if(ok) textcopyz(out, found);
+ else if(page) refused(s, "source page changed");
+ replyfree(page);
+ return ok;
+}
+bool tokenget(src *s, token *t, bool renew, char out[tokenmax + 1], bool (*find)(src *s, char *out)) {
+ mtx_lock(&t->lock);
+ const bool ok = (*t->text && (!renew || strcmp(t->text, out))) || find(s, t->text);
+ if(ok) memcpy(out, t->text, strlen(t->text) + 1);
+ mtx_unlock(&t->lock);
+ return ok;
+}
+typedef struct lane {
+ src s;
+ const char *why;
+ size_t at, step, count;
+ void (*run)(src *s, size_t i, void *data);
+ void *data;
+} lane;
+static int drive(void *data) {
+ lane *l = data;
+ for(; l->at < l->count; l->at += l->step) l->run(&l->s, l->at, l->data);
+ return 0;
+}
+void pullall(src *s, size_t count, void (*run)(src *s, size_t i, void *data), void *data) {
+ lane lanes[8];
+ thrd_t threads[8];
+ const size_t n = count < 8 ? count : 8;
+ size_t started = 0;
+ for(size_t i = 0; i < n; ++i) {
+  lanes[i] = (lane){.s = *s, .at = i, .step = n, .count = count, .run = run, .data = data};
+  lanes[i].s.why = &lanes[i].why;
+  if(i + 1 == n || thrd_create(&threads[started], drive, &lanes[i]) != thrd_success) drive(&lanes[i]);
+  else ++started;
+ }
+ for(size_t i = 0; i < started; ++i) thrd_join(threads[i], nullptr);
+}
+static mediastatus finish(const src *s, bool ok) {
+ if(ok) return mediaok;
+ return mono_ms() >= s->until && !gaveup(s->cancel) ? blame(s->why, timedout, "source took too long") : s->status;
+}
+mediastatus sourceload(const srcentry *entry, strview id, bool search, stopflag *cancel, int64_t until, results **out, const char **why) {
+ src s = {.entry = entry, .cancel = cancel, .until = until, .why = why, .status = nomemory, .all = search};
+ if(texttake(&id, entry->prefixes[0])) search = true;
+ const mediastatus status = finish(&s, search ? begin(&s, loadsearch) && entry->search(&s, id) : entry->load(&s, id));
+ if(status == mediaok) *out = s.list;
+ else resultsfree(s.list);
  return status;
+}
+mediastatus findmedia(const srcentry *entry, strview id, uint32_t attempt, strview dub, stopflag *cancel, int64_t until, refview *out, const char **why) {
+ src s = {.entry = entry, .cancel = cancel, .until = until, .why = why, .status = nomemory, .media = out};
+ const int64_t begun = mono_ms();
+ const bool ok = entry->media(&s, id, attempt, dub);
+ for(strview rest = id; rest.size;) id = textsplit(&rest, ':');
+ if(ok && entry->media != ytmedia) logline(logdebug, entry->name.data, "%s · %.*s · %s", out->hls ? "aac" : "mp3", (int)id.size, id.data, log_ms(mono_ms() - begun).text);
+ return finish(&s, ok);
+}
+bool sourcesinit(const config *cfg) {
+ searchmax = cfg->searchlimit;
+ listmax = cfg->listlimit;
+ return ytconfigure(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
+}
+const srcentry allsources[sourceslen] = {
+{{"youtube", 7}, {"youtube.com", "youtu.be", "youtube-nocookie.com"}, {"ytmsearch:", "ytsearch:", "ytmartist:", "ytmradio:", "ytrec:", "ytmrec:"}, ytload, ytsongs, ytmedia},
+{{"spotify", 7}, {"open.spotify.com"}, {"spsearch:", "spotify:"}, spotifyload, spotifysearch, nullptr},
+{{"applemusic", 10}, {"music.apple.com"}, {"apsearch:"}, appleload, applesearch, nullptr},
+{{"soundcloud", 10}, {"soundcloud.com"}, {"scsearch:"}, scload, scsearch, scmedia},
+{{"deezer", 6}, {"deezer.com"}, {"dzsearch:", "deezer:"}, deezerload, deezersearch, nullptr},
+{{"amazonmusic", 11},
+ {"music.amazon.com", "music.amazon.com.br", "music.amazon.co.uk", "music.amazon.de", "music.amazon.fr", "music.amazon.it", "music.amazon.es", "music.amazon.co.jp",
+  "music.amazon.in", "music.amazon.com.mx", "music.amazon.ca", "music.amazon.com.au"},
+ {"amsearch:"},
+ amazonload,
+ amazonsearch,
+ nullptr},
+{{"bandcamp", 8}, {"bandcamp.com"}, {"bcsearch:", "bandcamp:"}, bcload, bcsearch, bcmedia},
+};
+size_t sourceindex(strview name) {
+ size_t i = 0;
+ while(i < sourceslen && !textequal(allsources[i].name, name)) ++i;
+ return i;
+}
+bool sourceowns(const srcentry *source, strview host) {
+ for(const char *const *domain = source->domains; *domain; ++domain) {
+  const size_t size = strlen(*domain);
+  if(host.size >= size && asciieq(host.data + host.size - size, *domain, size) && (host.size == size || host.data[host.size - size - 1] == '.')) return true;
+ }
+ return false;
 }

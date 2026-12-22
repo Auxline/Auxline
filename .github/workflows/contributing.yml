@@ -12,7 +12,6 @@ jobs:
   - run: |
      python3 - <<'PY_CHECK'
      import json, os, re, subprocess, sys
-
      with open(os.environ["GITHUB_EVENT_PATH"]) as event:
          pr = json.load(event)["pull_request"]
      base, head = pr["base"], pr["head"]
@@ -20,10 +19,8 @@ jobs:
          if head["ref"] != "dev" or head["repo"]["full_name"] != base["repo"]["full_name"]:
              sys.exit("contributions go to dev")
          sys.exit(0)
-
      def git(*args):
          return subprocess.check_output(["git", "--literal-pathspecs", *args], text=True, errors="replace")
-
      span = f'{base["sha"]}..{head["sha"]}'
      diff = f'{base["sha"]}...{head["sha"]}'
      pattern = re.compile(r"(feat|fix|docs|refactor|chore)!?: \S")
@@ -35,7 +32,6 @@ jobs:
              sys.exit(f"rejected subject: {sha} {subject!r}")
      if git("log", "--merges", "--format=%h", span).strip():
          sys.exit("rebase on dev instead of adding merge commits")
-
      tokens = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(/\*.*?\*/|//(?:\\\n|[^\n])*)""", re.S)
      spdx = re.compile(r"(?:/\* ?SPDX-License-Identifier: [^*\n]+ ?\*/|// ?SPDX-License-Identifier: [^\n]+)")
      for path in git("diff", "--name-only", "-z", "--diff-filter=ACMR", diff).split("\0"):

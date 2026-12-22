@@ -13,13 +13,13 @@ auxline speaks lavalink v4 under `/v4` and its own api under `/v1`. this page on
 | feature | present when |
 |:--|:--|
 | `audioLevels` | players can turn on `AudioLevelsEvent` |
-| `health` | the source resolver is running |
+| `health` | always |
 | `lyrics` | `lyrics = true` in `auxline.conf` |
 
 ## tracks
 
 - `encoded` is base64 of a json object, not lavalink's binary format. send it back unchanged
-- clients that decode tracks locally won't work. use `GET /decodetrack?encodedTrack=…` or `POST /decodetracks` with up to 64 encoded strings
+- clients that decode tracks locally won't work. use `GET /decodetrack?encodedTrack=…` or `POST /decodetracks` with a list of encoded strings
 - the deprecated `encodedTrack` player field is ignored
 - the player doesn't resolve `track.identifier`. load the url or search with `/loadtracks`, then send `track.encoded` in the player update
 
@@ -37,12 +37,12 @@ the routes auxline implements use the same payloads as `/v4` unless listed below
 errors use the lavalink v4 shape on both `/v1` and `/v4`:
 
 ```json
-{ "timestamp": 1700000000000, "status": 404, "error": "Not Found", "message": "unknown route", "path": "/v1/sessions/abc" }
+{ "timestamp": 1700000000000, "status": 404, "error": "Not Found", "message": "session not found", "path": "/v1/sessions/abc" }
 ```
 
 ### GET /v1/info
 
-sources include built-in `http` and the sources enabled in `auxline.conf`. filters only list enabled filters, same for `sourceManagers` and `filters` in `/v4/info`
+sources only list the ones enabled in `auxline.conf`. filters only list enabled filters, same for `sourceManagers` and `filters` in `/v4/info`
 
 ```json
 {
@@ -56,8 +56,6 @@ sources include built-in `http` and the sources enabled in `auxline.conf`. filte
 
 ### GET /v1/health
 
-`503` when the source resolver isn't running
-
 ```json
 {
   "status": "ok",
@@ -66,15 +64,15 @@ sources include built-in `http` and the sources enabled in `auxline.conf`. filte
   "playingPlayers": 2,
   "voiceEnabled": true,
   "opusBitrate": 128000,
-  "playbackWorkers": { "active": 3, "retiring": 0, "capacity": 4096 },
+  "playbackWorkers": { "active": 3, "retiring": 0 },
   "sourceResolver": {
-    "workers": 4, "active": 0, "queued": 0, "queueCapacity": 256,
-    "accepted": 120, "rejected": 0, "processed": 120, "cancelledBeforeStart": 0, "pendingDispatch": 0
+    "workers": 64, "active": 0, "queued": 0,
+    "accepted": 120, "rejected": 0, "processed": 120, "cancelledBeforeStart": 0
   }
 }
 ```
 
-- `playbackWorkers`: active and retiring decks and the player limit
+- `playbackWorkers`: active and retiring decks
 - `sourceResolver`: load workers and queue. `accepted`, `rejected`, `processed` and `cancelledBeforeStart` are totals since startup
 
 ### metrics
@@ -143,7 +141,7 @@ sent every 200 ms of played audio while `audioLevels` is on:
 
 set `lyrics = true` in `auxline.conf`. works under `/v1` and `/v4`
 
-- `GET /v1/lyrics?track=<encoded>` with `track.encoded` url-encoded. `200` with lyrics, `204` when there are none, `400` for an invalid track, `429` when the queue is busy, `502` or `503` when the provider is down
+- `GET /v1/lyrics?track=<encoded>` with `track.encoded` url-encoded. `200` with lyrics, `204` when there are none, `400` for an invalid track, `502` or `503` when the provider is down
 - `POST /v1/sessions/{id}/players/{guild}/lyrics/subscribe` starts live lyrics and `DELETE` stops them. no body, `204` on success, `404` when the player doesn't exist
 
 `timestamp` and `duration` are in ms, `text` can be `null` and `lines` is empty when only plain lyrics exist

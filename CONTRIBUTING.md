@@ -12,17 +12,17 @@ use these prefixes:
 - `refactor:` for reorganizing existing code
 - `chore:` for anything that keeps behavior the same, like formatting, ci and dependency bumps
 
-skip scopes. write `fix: handle opus seek`, not `fix(opus): handle seek`. if the area matters, put it in the subject
+skip scopes, i dont like it
 
-put `!` before the colon for a breaking change. `feat`, `fix`, and breaking changes end up in the release notes, so write the subject for someone reading them
+`!` before the colon if it breaks something. `feat`, `fix` and `!` go to the release notes
 
-## local checks
+## before you open a pr
 
-you'll need docker and the most recent clang-format (`pip install clang-format` matches ci). format the code and make sure the image builds. the first build takes a while, later ones are cached:
+format the code with the latest clang-format and check that the image builds
 
 ```sh
-git ls-files '*.c' '*.h' | xargs clang-format -i
+clang-format -i $(find src -type f)
 docker build .
 ```
 
-anything that touches playback, voice or a source should be tested with a real bot playing audio
+if you touched playback, voice or a source, test it with a real bot playing audio

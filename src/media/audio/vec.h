@@ -9,6 +9,10 @@ static inline f8 load8(const void *p) {
  return v;
 }
 static inline void store8(void *p, f8 v) { __builtin_memcpy_inline(p, &v, sizeof v); }
+static inline float sum8(f8 v) {
+ const f4 four = __builtin_shufflevector(v, v, 0, 1, 2, 3) + __builtin_shufflevector(v, v, 4, 5, 6, 7), two = four + __builtin_shufflevector(four, four, 2, 3, -1, -1);
+ return two[0] + two[1];
+}
 static inline void turn4(f8 *v) {
  const f8 a = __builtin_shufflevector(v[0], v[1], 0, 8, 1, 9, 4, 12, 5, 13), b = __builtin_shufflevector(v[0], v[1], 2, 10, 3, 11, 6, 14, 7, 15);
  const f8 c = __builtin_shufflevector(v[2], v[3], 0, 8, 1, 9, 4, 12, 5, 13), d = __builtin_shufflevector(v[2], v[3], 2, 10, 3, 11, 6, 14, 7, 15);

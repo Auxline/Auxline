@@ -1,129 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "fetch.h"
-#include "body.h"
-#include "http/connection.h"
-#include "internal/error.h"
-#include <stdlib.h>
-#include <string.h>
-#include "webcurl.h"
-bool urlencode(char *output, size_t capacity, size_t *length, strview input) {
- static constexpr char hex[] = "0123456789ABCDEF";
- size_t end = *length;
- if(end >= capacity) return false;
+#include "ascii.h"
+#include "media.h"
+#include <stddefer.h>
+#include <stdio.h>
+bool urlencode(char *output, size_t cap, size_t *length, strview input) {
  for(size_t i = 0; i < input.size; ++i) {
+  if(cap - *length < 4) return false;
   const unsigned char c = (unsigned char)input.data[i];
-  const bool plain = ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~';
-  if(capacity - end <= (plain ? 1 : 3)) return false;
-  if(plain) {
-   output[end++] = (char)c;
-  } else {
-   output[end++] = '%';
-   output[end++] = hex[c >> 4U];
-   output[end++] = hex[c & 15U];
-  }
+  *length += (size_t)sprintf(output + *length, asciialnum(c) || memchr("-_.~", c, 4) ? "%c" : "%%%02X", c);
  }
- *length = end;
- output[end] = '\0';
  return true;
 }
-typedef struct cancel_state {
- cancel_check callback;
- void *context;
- bool cancelled;
-} cancel_state;
-static bool cancel_latched(void *context) {
- cancel_state *state = context;
- if(!state->cancelled && state->callback) state->cancelled = state->callback(state->context);
- return state->cancelled;
+static bool stopped(const void *context) {
+ const fetchreq *q = context;
+ return q->stop && q->stop(q->stoparg);
 }
-static webcurl_bytes bytes(const char *data, size_t size) { return (webcurl_bytes){(const uint8_t *)data, size}; }
-static webcurl_bytes literal(const char *data) { return bytes(data, strlen(data)); }
-bool http_init(void) { return web_tls_context() != nullptr; }
-media_result sources_fetch(const fetch_request *request, httpreply **body, long *http_status, media_error_view *error) {
- *body = nullptr;
- *http_status = 0;
- if(request->redirurl) request->redirurl[0] = 0;
- const uint32_t timeout_ms = request->timeout_ms == 0 ? 10000 : request->timeout_ms;
- uint32_t connect_ms = request->connect_ms == 0 ? 5000 : request->connect_ms;
- if(connect_ms > timeout_ms) connect_ms = timeout_ms;
- cancel_state cancellation = {.callback = request->is_cancelled, .context = request->cancel_context};
- fetch_request active_request = *request;
- active_request.is_cancelled = cancel_latched;
- active_request.cancel_context = &cancellation;
- request = &active_request;
- if(opcancelled(request)) return error_set(error, result_cancelled, error_cancelled, "metadata request cancelled");
- webcurl_url *url = malloc(sizeof(*url));
- if(!url) return error_oom(error);
- if(!webcurl_url_parse(bytes(request->url.data, request->url.size), url)) {
-  free(url);
-  return error_set(error, result_bad_arg, bad_media_err, "invalid provider url");
- }
- const media_web_check check = {provider_op_check, request};
- webcurl_result result = wc_invalid;
- web_transfer *transfer = nullptr;
- httpreply *response = nullptr;
- long status = 0;
- media_result final_status = op_failed;
- const int64_t now = webcurl_now_ms();
- const int64_t deadline = now + timeout_ms, connect_by = now + connect_ms;
- char authority[url_host_max + 8U];
- size_t authority_size;
- result = webcurl_url_authority(url, authority, sizeof(authority), &authority_size);
- if(result != wc_ok) goto cleanup;
- webcurl_field fields[37] = {{literal("Host"), bytes(authority, authority_size)},
-                             {literal("User-Agent"), request->user_agent.size ? bytes(request->user_agent.data, request->user_agent.size) : literal(useragent)},
-                             {literal("Accept-Encoding"), literal("gzip")},
-                             {literal("Connection"), literal("keep-alive")}};
- size_t field_count = 4;
- bool has_accept = false;
- for(size_t index = 0; index < request->header_count; ++index) {
-  const strview header = request->headers[index];
-  const char *separator = memchr(header.data, ':', header.size);
-  const size_t name_size = (size_t)(separator - header.data);
-  const char *value = separator + 1;
-  size_t value_size = header.size - name_size - 1U;
-  while(value_size && *value == ' ') {
-   ++value;
-   --value_size;
+typedef struct progress {
+ size_t at;
+ int step;
+} progress;
+static bool enough(const fetchreq *q, strview text, progress seen[2]) {
+ bool all = q->htmlcount;
+ for(size_t i = 0; i < q->htmlcount; ++i)
+  for(progress *p = &seen[i]; p->step < 2; ++p->step) {
+   const char *mark = p->step ? q->htmlparts[i].close : q->htmlparts[i].open;
+   const size_t size = strlen(mark);
+   const char *hit = memmem(text.data + p->at, text.size - p->at, mark, size);
+   if(!hit) {
+    if(text.size - p->at >= size) p->at = text.size - size + 1;
+    all = false;
+    break;
+   }
+   p->at = (size_t)(hit - text.data) + size;
   }
-  const webcurl_bytes name = bytes(header.data, name_size);
-  has_accept = has_accept || field_equals(name, "Accept");
-  fields[field_count++] = (webcurl_field){name, bytes(value, value_size)};
+ return all;
+}
+static webrc receive(const fetchreq *q, webconn *conn, const webcheck *check, int64_t until, httpreply *r) {
+ if(q->want) {
+  const strview value = httpfind(&conn->head, q->want);
+  snprintf(q->got, q->gotmax, "%.*s", (int)value.size, value.data);
  }
- if(!has_accept) fields[field_count++] = (webcurl_field){literal("Accept"), literal("*/*")};
- response = reply_create(SIZE_MAX);
- if(!response) {
-  result = wc_nomem;
-  goto cleanup;
- }
- const webcurl_request wire_request = {.method = literal(request->method == fetch_post ? "POST" : "GET"),
-                                       .target = literal(url->target),
-                                       .body = bytes(request->body.data, request->body.size),
-                                       .fields = fields,
-                                       .field_count = field_count};
- transfer = xfertake(url);
- bool reused = transfer != nullptr;
+ const bool packed = httphas(&conn->head, "Content-Encoding", "gzip");
+ zip z = {};
+ progress seen[2] = {};
  for(;;) {
-  result = reused ? xferretry(transfer, &wire_request, &check, connect_by) : xferopen(url, &wire_request, false, &check, connect_by, &transfer);
-  if(result == wc_ok) result = fetch_receive(request, transfer, response, deadline, &status);
-  if(result == wc_ok) break;
-  if(!reused || status || opcancelled(request) || (result != wc_io_error && result != wc_tls_error && result != wc_invalid)) goto cleanup;
-  xferfree(transfer);
-  transfer = nullptr;
-  reused = false;
+  strview part;
+  webrc rc = webstep(conn, check, until, &part);
+  if(rc == wcbody) rc = packed ? unzip(&z, part, r) : replyadd(r, part) ? wcbody : wcnomem;
+  if(rc != wcbody) return rc;
+  if(conn->head.status == 200 && enough(q, replytext(r), seen)) return wcdone;
  }
- *http_status = status;
- *body = response;
- response = nullptr;
- final_status = result_ok;
-cleanup:
- xferpark(transfer);
- reply_free(response);
- free(url);
- if(final_status == result_ok) return final_status;
- if(opcancelled(request)) return error_set(error, result_cancelled, error_cancelled, "metadata request cancelled");
- if(result == wc_timeout) return error_set(error, result_timeout, error_timeout, "metadata provider request timed out");
- if(result == wc_limit) return error_set(error, media_rejected, bad_media_err, "provider response exceeds the permitted size");
- if(result == wc_nomem) return error_oom(error);
- return error_set(error, op_failed, error_network, "metadata provider request failed");
+}
+mediastatus grab(const fetchreq *q, httpreply **body, long *httpstatus, const char **why) {
+ *body = nullptr;
+ *httpstatus = 0;
+ weburl url;
+ if(!urlparse(q->url, &url)) return blame(why, badmedia, "invalid provider url");
+ bool accept = false;
+ for(size_t i = 0; i < q->headercount; ++i) accept |= startsci(q->headers[i], "Accept:");
+ const strview agent = q->agent.size ? q->agent : textfrom(useragent);
+ char fields[512];
+ snprintf(fields, sizeof(fields), "User-Agent: %.*s\r\nAccept-Encoding: gzip\r\n%s", (int)agent.size, agent.data, accept ? "" : "Accept: */*\r\n");
+ const webreq ask = {.url = &url, .method = q->body.size ? "POST" : "GET", .fields = fields, .lines = q->headers, .count = q->headercount, .body = q->body};
+ const webcheck check = {stopped, q};
+ const int64_t now = mono_ms(), wait = q->timeout_ms ? q->timeout_ms : 10000;
+ httpreply *reply = calloc(1, sizeof(*reply));
+ if(!reply) return blame(why, nomemory, "out of memory");
+ webconn *conn = nullptr;
+ defer webpark(&conn);
+ webrc rc = webask(&conn, &ask, &check, now + (wait < 5000 ? wait : 5000), now + wait);
+ if(rc == wcheaders) rc = receive(q, conn, &check, now + wait, reply);
+ if(rc == wcdone) {
+  *httpstatus = conn->head.status;
+  *body = reply;
+  return mediaok;
+ }
+ replyfree(reply);
+ if(stopped(q)) return blame(why, cancelled, "cancelled");
+ if(rc == wctimeout) return blame(why, timedout, "source timed out");
+ if(rc == wcnomem) return blame(why, nomemory, "out of memory");
+ return blame(why, nonetwork, "source request failed");
 }

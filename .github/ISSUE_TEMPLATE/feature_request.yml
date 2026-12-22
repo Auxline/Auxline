@@ -4,12 +4,8 @@ labels: [feature]
 body:
 - type: textarea
   id: problem
-  attributes:
-   label: the problem
-   description: what you can't do today
+  attributes: {label: the problem, description: what you can't do today}
   validations: {required: true}
 - type: textarea
   id: idea
-  attributes:
-   label: your idea
-   description: how you'd solve it, if you have something in mind
+  attributes: {label: your idea, description: 'how you''d solve it, if you have something in mind'}
