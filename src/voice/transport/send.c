@@ -41,7 +41,7 @@ void voice_send_frames(voiceconn *transport, int64_t now_ns, int64_t *queued_by_
  if(!atomic_load_explicit(&transport->ready, memory_order_acquire)) return;
  const bool awaiting = atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire);
  if(!awaiting && (!dave_send_ready(transport->dave) || transport->speakpending)) return;
- bool notify = false, wake = false, speaking_stop = false, reconnect = false;
+ bool notify = false, now = true, wake = false, speaking_stop = false, reconnect = false;
  mtx_lock(&transport->send_mutex);
  mtx_lock(&transport->queue_mutex);
  if(transport->paused) goto done;
@@ -104,8 +104,8 @@ void voice_send_frames(voiceconn *transport, int64_t now_ns, int64_t *queued_by_
  } else if(transport->refill_streak < 16) {
   ++transport->refill_streak;
  }
- const unsigned int refill_at = transport->refill_streak == 16 ? 2 : 4;
- notify = !has_media || result != udp_send_sent || !transport->counts.local_sent || remaining <= refill_at;
+ notify = !has_media || result != udp_send_sent || !transport->counts.local_sent || remaining <= 4;
+ now = !has_media || result != udp_send_sent || remaining <= 2 || transport->refill_streak < 16;
  if(has_media) {
   frameq_recycle(&transport->frames, frame);
   if(result == udp_send_sent) {
@@ -138,5 +138,5 @@ done:
  if(wake) wake_serve(transport);
  if(reconnect) request_retry(transport, retry_udp_link);
  if(speaking_stop) (void)queue_speaking(transport, false, control_none);
- if(notify) voice_link_notify(transport);
+ if(notify) wake_notify(transport->wake_signal, now);
 }

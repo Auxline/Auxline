@@ -44,7 +44,6 @@ static void conceal_scan(struct conceal *s, int ch) {
  s->period = 0;
  s->progress.gain = 1;
  if(s->observed < 1200) return;
- typedef float sample8 [[gnu::vector_size(32)]];
  typedef double sum8 [[gnu::vector_size(64)]];
  float history[296];
  for(int j = 0; j < 296; j++) history[j] = conceal_mono(s, (int)s->progress.cursor - 1 - 4 * j, ch);
@@ -54,8 +53,7 @@ static void conceal_scan(struct conceal *s, int ch) {
  for(int lag = 24; lag < 192; lag += 8) {
   sum8 xy = {}, yy = {1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10, 1e-10};
   for(int j = 0; j < 104; j++) {
-   sample8 b;
-   __builtin_memcpy_inline(&b, history + j + lag, sizeof b);
+   const f8 b = load8(history + j + lag);
    xy += __builtin_convertvector(history[j] * b, sum8);
    yy += __builtin_convertvector(b * b, sum8);
   }

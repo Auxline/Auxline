@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "resampler.h"
+#include "vec.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -8,7 +9,7 @@ struct resamp {
  unsigned rate;
  size_t phase_count;
  size_t references;
- float weights[];
+ alignas(64) float weights[];
 };
 static resamp identity = {.rate = pcm_rate};
 static atomic_flag phase_mutex = ATOMIC_FLAG_INIT;
@@ -72,6 +73,7 @@ mediastatus get_window(const resamp *resampler, uint64_t source_samples, uint64_
  }
  return media_ok;
 }
+static unsigned tapslot(unsigned tap) { return (tap & ~6U) | (tap & 2U) << 1 | (tap & 4U) >> 1; }
 static void generate_phases(resamp *table) {
  const size_t phase_count = table->phase_count;
  float *phases = table->weights;
@@ -86,8 +88,8 @@ static void generate_phases(resamp *table) {
    const double angle = pi * distance;
    const double window = 0.42 + 0.5 * cos(angle / radius) + 0.08 * cos(2.0 * angle / radius);
    const double sinc = fabs(distance) < 1e-12 ? cutoff : sin(angle * cutoff) / angle;
-   const double weight = fabs(distance) <= radius ? window * sinc : 0.0;
-   phases[phase * resampler_taps + tap] = (float)weight;
+   const double weight = window * sinc;
+   phases[phase * resampler_taps + tapslot(tap)] = (float)weight;
    sum += weight;
   }
   for(unsigned tap = 0; tap < resampler_taps; ++tap) {
@@ -99,7 +101,7 @@ static void generate_phases(resamp *table) {
 static resamp *new_phase_table(unsigned rate) {
  size_t phase_count = pcm_rate / common_divisor(rate);
  if(phase_count > 1024) phase_count = 1024;
- resamp *table = malloc(sizeof(*table) + phase_count * resampler_taps * sizeof(float));
+ resamp *table = aligned_alloc(64, sizeof(*table) + phase_count * resampler_taps * sizeof(float));
  if(table) {
   table->rate = rate;
   table->phase_count = phase_count;
@@ -131,10 +133,27 @@ void resampler_free(resamp *resampler) {
  phase_unlock();
  free(garbage);
 }
+static constexpr float normalize = 1.0f / 32768.0f;
+static void render4(const float *const inputs[4], const float *const phases[4], unsigned channels, float *output) {
+ f8 sums[4] = {};
+ for(unsigned tap = 0; tap < resampler_taps; tap += 8) {
+  for(unsigned lane = 0; lane < 4; ++lane) {
+   const f8 taps = load8(phases[lane] + tap), first = load8(inputs[lane] + channels * tap);
+   const f8 low = channels == 2 ? first : __builtin_shufflevector(first, first, 0, 0, 1, 1, 2, 2, 3, 3);
+   const f8 high = channels == 2 ? load8(inputs[lane] + 2U * tap + 8U) : __builtin_shufflevector(first, first, 4, 4, 5, 5, 6, 6, 7, 7);
+   sums[lane] += low * __builtin_shufflevector(taps, taps, 0, 0, 1, 1, 4, 4, 5, 5);
+   sums[lane] += high * __builtin_shufflevector(taps, taps, 2, 2, 3, 3, 6, 6, 7, 7);
+  }
+ }
+ turn2(sums);
+ const f8 mixed = (sums[0] + sums[1] + (sums[2] + sums[3])) * normalize;
+ if(channels == 2) store8(output, mixed);
+ else
+  for(unsigned lane = 0; lane < 4; ++lane) output[lane] = mixed[2U * lane];
+}
 void resampler_render(const resamp *resampler, const float *samples, resampler_window range, uint64_t source_samples, unsigned channels, uint64_t output_start, unsigned count,
                       float *output) {
  const unsigned rate = resampler->rate;
- const float normalize = 1.0f / 32768.0f;
  if(rate == pcm_rate) {
   for(size_t index = 0; index < (size_t)count * channels; ++index) output[index] = samples[index] * normalize;
   return;
@@ -145,66 +164,48 @@ void resampler_render(const resamp *resampler, const float *samples, resampler_w
  unsigned remainder = (unsigned)(position % pcm_rate);
  const unsigned step = rate / pcm_rate;
  const unsigned fraction = rate % pcm_rate;
- const uint64_t phase_numerator = (uint64_t)remainder * (uint64_t)phase_count;
- size_t phase = (size_t)(phase_numerator / pcm_rate);
- uint64_t phase_fraction = phase_numerator % pcm_rate;
- const uint64_t phase_step_num = (uint64_t)fraction * (uint64_t)phase_count;
- const size_t phase_step = (size_t)(phase_step_num / pcm_rate);
- const uint64_t phase_frac_step = phase_step_num % pcm_rate;
- for(unsigned frame = 0; frame < count; ++frame) {
-  const float *weights = resampler->weights + phase * resampler_taps;
-  const int64_t start = base - resampler_radius + 1;
-  float left = 0.0f;
-  float right = 0.0f;
-  if(start >= 0 && (uint64_t)(base + resampler_radius) < source_samples) {
-   const float *input = samples + (size_t)((uint64_t)start - range.first) * channels;
-   if(channels == 1) {
-    float left0 = 0.0f;
-    float left1 = 0.0f;
-    float left2 = 0.0f;
-    float left3 = 0.0f;
-    for(unsigned tap = 0; tap < resampler_taps; tap += 4) {
-     left0 += input[tap] * weights[tap];
-     left1 += input[tap + 1U] * weights[tap + 1U];
-     left2 += input[tap + 2U] * weights[tap + 2U];
-     left3 += input[tap + 3U] * weights[tap + 3U];
-    }
-    left = (left0 + left1) + (left2 + left3);
-   } else {
-    typedef float stereotaps [[gnu::vector_size(32), gnu::aligned(4)]];
-    typedef float monotaps [[gnu::vector_size(16), gnu::aligned(4)]];
-    stereotaps sums = {};
-    for(unsigned tap = 0; tap < resampler_taps; tap += 4) {
-     const monotaps taps = *(const monotaps *)(weights + tap);
-     sums += *(const stereotaps *)(input + 2U * tap) * __builtin_shufflevector(taps, taps, 0, 0, 1, 1, 2, 2, 3, 3);
-    }
-    left = (sums[0] + sums[2]) + (sums[4] + sums[6]);
-    right = (sums[1] + sums[3]) + (sums[5] + sums[7]);
+ for(unsigned frame = 0; frame < count; frame += 4) {
+  int64_t starts[4];
+  const float *phases[4];
+  for(unsigned lane = 0; lane < 4; ++lane) {
+   starts[lane] = base - resampler_radius + 1;
+   phases[lane] = resampler->weights + remainder * phase_count / pcm_rate * resampler_taps;
+   base += step;
+   remainder += fraction;
+   if(remainder >= pcm_rate) {
+    remainder -= pcm_rate;
+    ++base;
    }
-  } else {
+  }
+  if(count - frame >= 4 && starts[0] >= 0 && (uint64_t)starts[3] + resampler_taps <= source_samples) {
+   const float *inputs[4];
+   for(unsigned lane = 0; lane < 4; ++lane) inputs[lane] = samples + (size_t)((uint64_t)starts[lane] - range.first) * channels;
+   render4(inputs, phases, channels, output + (size_t)frame * channels);
+   continue;
+  }
+  for(unsigned lane = 0; lane < 4 && frame + lane < count; ++lane) {
+   float *frame_output = output + (size_t)(frame + lane) * channels;
+   if(starts[lane] >= 0 && (uint64_t)starts[lane] + resampler_taps <= source_samples) {
+    const float *input = samples + (size_t)((uint64_t)starts[lane] - range.first) * channels;
+    const float *const inputs[4] = {input, input, input, input};
+    const float *const weights[4] = {phases[lane], phases[lane], phases[lane], phases[lane]};
+    float rendered[8];
+    render4(inputs, weights, channels, rendered);
+    for(unsigned channel = 0; channel < channels; ++channel) frame_output[channel] = rendered[channel];
+    continue;
+   }
+   float left = 0.0f;
+   float right = 0.0f;
    for(unsigned tap = 0; tap < resampler_taps; ++tap) {
-    int64_t absolute = start + tap;
+    int64_t absolute = starts[lane] + tap;
     if(absolute < 0) absolute = 0;
     else if((uint64_t)absolute >= source_samples) absolute = (int64_t)(source_samples - 1);
     const size_t index = (size_t)((uint64_t)absolute - range.first) * channels;
-    left += samples[index] * weights[tap];
-    if(channels == 2) right += samples[index + 1] * weights[tap];
+    left += samples[index] * phases[lane][tapslot(tap)];
+    if(channels == 2) right += samples[index + 1] * phases[lane][tapslot(tap)];
    }
+   frame_output[0] = left * normalize;
+   if(channels == 2) frame_output[1] = right * normalize;
   }
-  output[(size_t)frame * channels] = left * normalize;
-  if(channels == 2) output[(size_t)frame * 2 + 1] = right * normalize;
-  base += step;
-  remainder += fraction;
-  if(remainder >= pcm_rate) {
-   remainder -= pcm_rate;
-   ++base;
-  }
-  phase += phase_step;
-  phase_fraction += phase_frac_step;
-  if(phase_fraction >= pcm_rate) {
-   phase_fraction -= pcm_rate;
-   ++phase;
-  }
-  if(phase >= phase_count) phase -= phase_count;
  }
 }

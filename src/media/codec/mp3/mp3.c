@@ -35,7 +35,7 @@ static void mp3_close(void *opaque) {
  mp3decoder *decoder = opaque;
  free(decoder->frame_index);
  free(decoder->cache);
- pcm_clear(&decoder->cursor);
+ resampler_free(decoder->cursor.resampler);
 }
 static mediastatus mp3_seek(void *opaque, uint64_t sample) {
  mp3decoder *decoder = opaque;

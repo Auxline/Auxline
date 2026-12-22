@@ -74,7 +74,7 @@ static mtx_t deck_work_mutex;
 static cnd_t deck_has_work;
 static deckqueue deck_playing_queue, deck_control_queue;
 static bool deck_started;
-static unsigned deck_worker_count, deck_work_running, deck_work_queued;
+static unsigned deck_worker_count, deck_work_running, deck_work_queued, deck_lazy;
 static uint64_t work_pressure_ms;
 static int deck_worker(void *context);
 static bool deck_worker_start(void) {
@@ -103,6 +103,12 @@ static void deck_finish(Deck *deck) {
  release_terminal(deck);
  deck_wake(deck);
 }
+static void addworker(void) {
+ const unsigned demand = deck_work_queued - deck_lazy + deck_work_running;
+ if(demand < deck_worker_count || demand <= 1) return;
+ work_pressure_ms = deck_now_ms();
+ if(demand > deck_worker_count && deck_worker_count < 96) (void)deck_worker_start();
+}
 static void deck_queue_locked(Deck *deck) {
  deckqueue *queue = deck->work_playing ? &deck_playing_queue : &deck_control_queue;
  deck->work_active = true;
@@ -111,18 +117,24 @@ static void deck_queue_locked(Deck *deck) {
  else queue->head = deck;
  queue->tail = deck;
  ++deck_work_queued;
- const unsigned demand = deck_work_queued + deck_work_running;
- if(demand >= deck_worker_count && demand > 1) {
-  work_pressure_ms = deck_now_ms();
-  if(demand > deck_worker_count && deck_worker_count < 96) (void)deck_worker_start();
- }
- cnd_signal(&deck_has_work);
 }
-static void deck_worker_wake(voicewake *signal) {
+static void deck_worker_wake(voicewake *signal, bool now) {
  mtx_lock(&deck_work_mutex);
  Deck *deck = wake_ctx(signal);
- if(deck && !deck->work_active) deck_queue_locked(deck);
+ const bool idle = deck && !deck->work_active;
+ now = now && deck && (idle || deck->lazy);
+ if(idle) {
+  deck_queue_locked(deck);
+  deck->lazy = true;
+  ++deck_lazy;
+ }
+ if(now) {
+  deck->lazy = false;
+  --deck_lazy;
+  addworker();
+ }
  mtx_unlock(&deck_work_mutex);
+ if(now) cnd_signal(&deck_has_work);
 }
 static bool wait_work_locked(void) {
  while(!deck_work_queued) {
@@ -158,6 +170,8 @@ static int deck_worker(void *) {
   queue->head = deck->work_next;
   if(!queue->head) queue->tail = nullptr;
   deck->work_next = nullptr;
+  deck_lazy -= deck->lazy;
+  deck->lazy = false;
   mtx_unlock(&deck_work_mutex);
   bool progress = false;
   uint64_t observed = 0;
@@ -189,6 +203,7 @@ static int deck_worker(void *) {
   if(done) deck_finish(deck);
   const bool playing = !done && deck->track_started && deck->pipeline_loaded && !deck->pipeline_eof && !deck->track_completed && deck->current_snapshot &&
                        (!deck->current_snapshot->paused || deck->pause_pending) && deck->has_last_voice && deck->lastvoice.ready;
+  bool share = false;
   mtx_lock(&deck_work_mutex);
   --deck_work_running;
   if(done) {
@@ -198,9 +213,14 @@ static int deck_worker(void *) {
   } else {
    deck->work_active = false;
    deck->work_playing = playing;
-   if(progress || !wake_arm(deck->wake_signal, observed)) deck_queue_locked(deck);
+   if(progress || !wake_arm(deck->wake_signal, observed)) {
+    deck_queue_locked(deck);
+    addworker();
+    share = deck_work_queued > 1;
+   }
   }
   mtx_unlock(&deck_work_mutex);
+  if(share) cnd_signal(&deck_has_work);
  }
 }
 static void deck_workers_start(void) {
@@ -259,7 +279,9 @@ deckstatus deck_create(const deckcfg *config, plr *initial_snapshot, Deck **out)
  doginit(&deck->watchdog);
  mtx_lock(&deck_work_mutex);
  deck_queue_locked(deck);
+ addworker();
  mtx_unlock(&deck_work_mutex);
+ cnd_signal(&deck_has_work);
  *out = deck;
  return deck_ok;
 }

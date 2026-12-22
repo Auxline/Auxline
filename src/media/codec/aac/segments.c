@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "segments.h"
-#include "grow.h"
+#include "bytes.h"
 #include <stdckdint.h>
 #include <stdlib.h>
+#include <string.h>
 static mediastatus aac_set_segments(aacdemux *state, size_t count) {
  const uint64_t end = state->segment_ends[count - 1U];
  if(end > UINT64_C(414'720'000'000)) return no_source;
@@ -22,17 +23,25 @@ mediastatus aac_open_fragments(aacdemux *state, const mp4_fragments *fragments) 
 static mediastatus aac_load_segment(aacdemux *state, size_t segment) {
  if(in_is_segmented(state->io)) return packet_status(io_view_segment(state->io, segment, &state->segment_data, &state->segment_size));
  const uint64_t offset = state->segment_offsets[segment];
- const size_t size = (size_t)(state->segment_offsets[segment + 1U] - offset);
- if(size > state->input_capacity) {
-  uint8_t *input = grow_array(state->input, &state->input_capacity, size, 1024, SIZE_MAX, 1);
-  if(!input) return media_oom;
-  state->input = input;
- }
- const mediastatus status = packet_status(io_view_seek(state->io, offset));
+ state->segment_size = (size_t)(state->segment_offsets[segment + 1U] - offset);
+ mediastatus status = packet_status(io_view_seek(state->io, offset));
  if(status != media_ok) return status;
- state->segment_data = state->input;
- state->segment_size = size;
- return packet_status(view_read_exact(state->io, state->input, size));
+ for(size_t filled = 0, box = 0;;) {
+  const size_t wanted = box + 16;
+  if(wanted > state->segment_size) return invalid_media;
+  status = aac_grow_input(state, wanted);
+  if(status != media_ok) return status;
+  status = packet_status(view_read_exact(state->io, state->input + filled, wanted - filled));
+  if(status != media_ok) return status;
+  filled = wanted;
+  if(!memcmp(state->input + box + 4, "mdat", 4)) {
+   state->segment_data = state->input;
+   return media_ok;
+  }
+  const uint32_t size = read_be32(state->input + box);
+  if(size < 8) return invalid_media;
+  box += size;
+ }
 }
 mediastatus aac_open_segments(aacdemux *state) {
  const uint64_t *end_us = nullptr;
@@ -59,7 +68,7 @@ mediastatus aac_open_segments(aacdemux *state) {
  }
  return aac_set_segments(state, count);
 }
-mediastatus aac_segment_sample(aacdemux *state, uint64_t frame, const uint8_t **data, size_t *size) {
+mediastatus aac_segment_sample(aacdemux *state, uint64_t frame, const uint8_t **data, mp4_sample *entry) {
  const uint64_t sample = frame * aac_frame_samples;
  size_t low = state->loaded_segment;
  if(low >= state->segment_count || sample >= state->segment_ends[low] || (low && sample < state->segment_ends[low - 1U])) {
@@ -71,7 +80,6 @@ mediastatus aac_segment_sample(aacdemux *state, uint64_t frame, const uint8_t **
    else low = middle + 1U;
   }
  }
- if(low == state->segment_count) return invalid_media;
  const uint64_t start = low == 0 ? 0 : state->segment_ends[low - 1U];
  if(low != state->loaded_segment) {
   mp4_index_clear(&state->fragment);
@@ -82,14 +90,14 @@ mediastatus aac_segment_sample(aacdemux *state, uint64_t frame, const uint8_t **
   if(status != media_ok) return status;
   state->loaded_segment = low;
  }
- const uint64_t local = (sample - start) / aac_frame_samples;
- if(local >= state->fragment.sample_count) return invalid_media;
- const mp4_sample entry = state->fragment.samples[local];
- if(entry.offset > state->segment_size || entry.size > state->segment_size - entry.offset) return invalid_media;
- *data = state->segment_data + entry.offset;
- *size = entry.size;
+ *entry = state->fragment.samples[(sample - start) / aac_frame_samples];
+ if(!in_is_segmented(state->io)) {
+  entry->offset += state->segment_offsets[low];
+  return media_ok;
+ }
+ *data = state->segment_data + entry->offset;
  const size_t next = low + 1;
- if(in_is_segmented(state->io) && next < state->segment_count && state->hinted_segment != next && state->segment_ends[low] - sample <= (uint64_t)state->index.sample_rate * 3U) {
+ if(next < state->segment_count && state->hinted_segment != next && state->segment_ends[low] - sample <= (uint64_t)state->index.sample_rate * 3U) {
   state->hinted_segment = next;
   io_view_prefetch(state->io, next, false);
  }

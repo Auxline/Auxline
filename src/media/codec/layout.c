@@ -13,12 +13,11 @@ static constexpr downmix_matrix matrices[] = {
 {{0.455310f, 0.321953f, 0.0f, 0.394310f, 0.227655f, 0.278819f, 0.321953f}, {0.0f, 0.321953f, 0.455310f, 0.227655f, 0.394310f, 0.278819f, 0.321953f}},
 {{0.388631f, 0.274804f, 0.0f, 0.336565f, 0.194316f, 0.336565f, 0.194316f, 0.274804f}, {0.0f, 0.274804f, 0.388631f, 0.194316f, 0.336565f, 0.194316f, 0.336565f, 0.274804f}},
 };
-static inline void downmix(float *samples, const int16_t *pcm, size_t frames, uint32_t channels, const downmix_matrix *matrix) {
+static inline void downmix(float *samples, size_t frames, uint32_t channels, const downmix_matrix *matrix) {
  for(size_t frame = 0; frame < frames; ++frame) {
   float left = 0.0f, right = 0.0f;
   for(uint32_t channel = 0; channel < channels; ++channel) {
-   const size_t index = frame * channels + channel;
-   const float value = pcm ? (float)pcm[index] : samples[index];
+   const float value = samples[frame * channels + channel];
    left += value * matrix->left[channel];
    right += value * matrix->right[channel];
   }
@@ -26,7 +25,5 @@ static inline void downmix(float *samples, const int16_t *pcm, size_t frames, ui
   samples[2 * frame + 1] = right;
  }
 }
-void downmix_aac(float *samples, const int16_t *pcm, size_t frames, uint32_t channels) {
- downmix(samples, pcm, frames, channels, channels == 4 ? &back_center : &matrices[channels - 3]);
-}
-void compact_stereo(float *samples, size_t frames, uint32_t channels) { downmix(samples, nullptr, frames, channels, &matrices[channels - 3]); }
+void downmix_aac(float *samples, size_t frames, uint32_t channels) { downmix(samples, frames, channels, channels == 4 ? &back_center : &matrices[channels - 3]); }
+void compact_stereo(float *samples, size_t frames, uint32_t channels) { downmix(samples, frames, channels, &matrices[channels - 3]); }

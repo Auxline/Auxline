@@ -3,9 +3,9 @@
 #include "../media-io.h"
 #include <stddef.h>
 #include <stdint.h>
-typedef struct [[gnu::packed]] mp4_sample {
- uint64_t offset;
- uint32_t size;
+typedef struct mp4_sample {
+ uint64_t offset : 40;
+ uint64_t size : 24;
 } mp4_sample;
 typedef struct mp4_index {
  mp4_sample *samples;

@@ -31,54 +31,72 @@ static int coarse(struct coder *r, int gain, int room, const uint8_t p[2]) {
   f = ((2 * (f - 1) * d) >> 15) + 1;
  }
 }
-[[gnu::always_inline]] static inline void encode_vector(struct coder *r, const float *x, int n, int k, uint32_t total) {
- float l1 = 0, score[88];
- int y[88];
- for(int j = 0; j < n; j++) l1 += (score[j] = fabsf(x[j]));
- float scale = l1 > 1e-15f ? ((float)k - .375f) / l1 : 0;
+union scores {
+ f8 row[11];
+ float at[88];
+};
+union counts {
+ index8 row[11];
+ int at[88];
+};
+static f8 pick(index8 yes, f8 a, f8 b) { return (f8)choose(yes, (index8)a, (index8)b); }
+static f8 share(f8 size, index8 y, float half) { return size / (__builtin_convertvector(y, f8) + half); }
+static int argmax(const f8 *score, int rows) {
+ index8 best = (index8)score[0], at = lanes;
+ for(int i = 1; i < rows; i++) {
+  const index8 v = (index8)score[i], up = v > best;
+  best = choose(up, v, best);
+  at = choose(up, lanes + 8 * i, at);
+ }
+ return __builtin_reduce_min(at | ((best != __builtin_reduce_max(best)) & 127));
+}
+[[gnu::always_inline]] static inline void encode_vector(struct coder *r, const float *x, int n, int k, uint32_t total, float l1, int rows) {
+ union scores size, score, next;
+ union counts y;
+ const float scale = l1 > 1e-15f ? ((float)k - .375f) / l1 : 0;
  int sum = 0;
- for(int j = 0; j < n; j++) {
-  y[j] = (int)(score[j] * scale);
-  sum += y[j];
+ for(int i = 0; i < rows; i++) {
+  size.row[i] = (f8)((index8)load8(x + 8 * i) & INT32_MAX & (lanes + 8 * i < n));
+  y.row[i] = __builtin_convertvector(size.row[i] * scale, index8);
+  sum += __builtin_reduce_add(y.row[i]);
  }
  if(sum < k && l1 == 0.f) {
-  y[0] = k;
+  y.at[0] = k;
   sum = k;
  }
  if(sum < k) {
   int batch = 0;
   const float cutoff = scale > 0.f && sum + 1 < k ? 1.f / scale : INFINITY;
-  for(int j = 0; j < n; j++) {
-   score[j] /= (float)y[j] + .5f;
-   batch += score[j] >= cutoff;
+  for(int i = 0; i < rows; i++) {
+   next.row[i] = share(size.row[i], y.row[i], 1.5f);
+   score.row[i] = share(size.row[i], y.row[i], .5f);
+   batch -= __builtin_reduce_add(score.row[i] >= cutoff);
   }
   if(batch && batch <= k - sum) {
    sum += batch;
-   for(int j = 0; j < n; j++) y[j] += score[j] >= cutoff;
-   if(sum < k)
-    for(int j = 0; j < n; j++) score[j] = fabsf(x[j]) / ((float)y[j] + .5f);
+   for(int i = 0; i < rows; i++) {
+    const index8 up = score.row[i] >= cutoff;
+    y.row[i] -= up;
+    score.row[i] = pick(up, next.row[i], score.row[i]);
+    next.row[i] = share(size.row[i], y.row[i], 1.5f);
+   }
   }
-  while(sum < k) {
-   float hi = -1;
-   int best = 0;
-   for(int j = 0; j < n; j++)
-    if(score[j] > hi) {
-     hi = score[j];
-     best = j;
-    }
-   y[best]++;
-   sum++;
-   if(sum < k) score[best] = fabsf(x[best]) / ((float)y[best] + .5f);
+  for(; sum < k; sum++) {
+   const int best = argmax(score.row, rows);
+   y.at[best]++;
+   score.at[best] = next.at[best];
+   next.at[best] = size.at[best] / ((float)y.at[best] + 1.5f);
   }
  }
- int last = y[n - 1];
- uint32_t idx = (uint32_t)(last != 0 && x[n - 1] < 0);
+ union counts minus;
+ for(int i = 0; i < rows; i++) minus.row[i] = (load8(x + 8 * i) < 0.f) & (y.row[i] > 0);
+ int last = y.at[n - 1];
+ uint32_t idx = minus.at[n - 1] & 1;
  for(int j = n - 2; j >= 0; j--) {
   const uint32_t *row = urow(n - j);
   idx += row[last];
-  last += y[j];
-  const unsigned neg = (unsigned)((y[j] != 0) & (x[j] < 0));
-  idx += row[last + (int)neg] & (0u - neg);
+  last += y.at[j];
+  idx += row[(last + 1) & minus.at[j]];
  }
  if(idx >= total) {
   r->bad = 1;
@@ -125,6 +143,8 @@ static void write_part_lm2(struct spec *s, const float *x, int n, int b, int lm)
   write_split(s, x, x + half, half, b, lm - 1, theta * 16384 / lev);
   return;
  }
+ float l1 = 0;
+ for(int j = 0; j < n; j++) l1 += fabsf(x[j]);
  int q = pulse_index(cache, b, s->room);
  if(q) {
   int k = pulses(q);
@@ -133,10 +153,8 @@ static void write_part_lm2(struct spec *s, const float *x, int n, int b, int lm)
    s->r->bad = 1;
    return;
   }
-  if(n == 2) encode_vector(s->r, x, 2, k, v);
-  else if(n == 4) encode_vector(s->r, x, 4, k, v);
-  else if(n == 8) encode_vector(s->r, x, 8, k, v);
-  else encode_vector(s->r, x, n, k, v);
+  if(n <= 8) encode_vector(s->r, x, n, k, v, l1, 1);
+  else encode_vector(s->r, x, n, k, v, l1, (n + 7) / 8);
   s->room -= cache[q] + 1;
  }
 }
@@ -255,37 +273,30 @@ static int encode_lm2(struct no_state *s, float x[2][480], uint8_t *out, int siz
  s->phase++;
  return size;
 }
+typedef double wide [[gnu::vector_size(32)]];
+typedef int64_t long4 [[gnu::vector_size(32)]];
 int no_stereo_10x2(struct no_state *s, const float *in, uint8_t *p, int target) {
  float x[2][2][480], norm[2][2][m];
- double above8 = 0, above12 = 0, power[2];
- bool dual[2];
- for(int j = 0; j < 2; j++) {
-  analyze_lm2(s, in + 960 * j, x[j]);
-  float left = 0, right = 0, cross = 0;
-  double pwr = 0;
-  for(int band = 0; band < m; band++) {
-   float el = 1e-20f, er = 1e-20f;
-   for(int k = 4 * edge[band]; k < 4 * edge[band + 1]; k++) {
-    const float l = x[j][0][k], r = x[j][1][k];
-    const float ll = l * l, rr = r * r;
-    const double both = (double)ll + (double)rr;
-    left += ll;
-    right += rr;
-    el += ll;
-    er += rr;
-    cross += l * r;
-    pwr += both;
-    if(band >= 17) above8 += both;
-    if(band >= 19) above12 += both;
-   }
-   norm[j][0][band] = el;
-   norm[j][1][band] = er;
+ for(int j = 0; j < 2; j++) analyze_lm2(s, in + 960 * j, x[j]);
+ f8 total = {};
+ wide power = {};
+ float cross[2] = {};
+ for(int band = 0; band < m; band++) {
+  const long4 use = {-1, -1, -(band >= 17), -(band >= 19)};
+  for(int i = 4; i < 8; i++) total[i] = 1e-20f;
+  for(int k = 4 * edge[band]; k < 4 * edge[band + 1]; k++) {
+   const f4 v = {x[0][0][k], x[0][1][k], x[1][0][k], x[1][1][k]}, q = v * v;
+   const double a = (double)q[0] + (double)q[1], b = (double)q[2] + (double)q[3];
+   total += __builtin_shufflevector(q, q, 0, 1, 2, 3, 0, 1, 2, 3);
+   for(int j = 0; j < 2; j++) cross[j] += x[j][0][k] * x[j][1][k];
+   power += (wide)((long4)(wide){a, b, a + b, a + b} & use);
   }
-  dual[j] = left * right > 0.f && cross * cross < .49f * left * right;
-  power[j] = pwr;
+  for(int i = 0; i < 4; i++) norm[i / 2][i % 2][band] = total[4 + i];
  }
+ bool dual[2];
+ for(int j = 0; j < 2; j++) dual[j] = total[2 * j] * total[2 * j + 1] > 0.f && cross[j] * cross[j] < .49f * total[2 * j] * total[2 * j + 1];
  const double energy = power[0] + power[1];
- const int bands = above8 <= .001 * energy ? 17 : above12 <= .001 * energy ? 19 : m, use = 2 * bands - 12;
+ const int bands = power[2] <= .001 * energy ? 17 : power[3] <= .001 * energy ? 19 : m, use = 2 * bands - 12;
  if(use != s->profile) {
   s->phase = 0;
   s->profile = use;

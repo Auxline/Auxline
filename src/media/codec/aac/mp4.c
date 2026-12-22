@@ -355,7 +355,7 @@ mediastatus mp4_fragment_index(const uint8_t *data, size_t size, const mp4_track
  uint64_t flags, track, value, duration, sample_size, decode_time, count, offset, end;
  size_t pos = 0, moof_start = 0;
  if(!expected_length || ckd_add(&end, expected_start, expected_length)) return invalid_argument;
- while(pos < size) {
+ while(!mdat.data && pos < size) {
   const size_t start = pos;
   mp4_box_header box;
   mp4_bytes payload;
@@ -365,7 +365,6 @@ mediastatus mp4_fragment_index(const uint8_t *data, size_t size, const mp4_track
    moof_start = start;
    moof = payload;
   } else if(box.type == mp4_tag('m', 'd', 'a', 't')) {
-   if(mdat.data) return no_source;
    mdat = payload;
   }
  }

@@ -72,7 +72,7 @@ typedef struct packettotals {
 } packettotals;
 packettotals voice_packet_totals(void);
 void wake_free(voicewake *signal);
-void wake_notify(voicewake *signal);
+void wake_notify(voicewake *signal, bool now);
 voiceconn *voice_link_create(const voice_config *config);
 voice_result voice_link_connect(voiceconn *transport, const voice_creds *credentials);
 voice_result voice_send_frame(voiceconn *transport, encoded_frame frame);

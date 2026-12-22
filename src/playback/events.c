@@ -14,7 +14,7 @@ void deck_prune_events(Deck *deck) {
  if(queue_prune(&deck->event_queue, deck_event_stale, deck)) cnd_signal(&deck->spacecond);
  mtx_unlock(&deck->event_mutex);
 }
-void deck_notify(Deck *deck) { wake_notify(deck->wake_signal); }
+void deck_notify(Deck *deck) { wake_notify(deck->wake_signal, true); }
 void deck_wake(Deck *deck) {
  if(!deck->ready_notice) return;
  atomic_store_explicit(&deck->ready_pending, true, memory_order_release);

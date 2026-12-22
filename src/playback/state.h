@@ -14,6 +14,7 @@ void deck_process(Deck *deck, plr *snapshot);
 struct Deck {
  Deck *work_next;
  bool work_active;
+ bool lazy;
  bool work_playing;
  mtx_t state_mutex;
  mtx_t transport_mutex;

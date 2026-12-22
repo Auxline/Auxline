@@ -145,7 +145,7 @@ static void serve_resolve(voiceconn *transport) {
   webcurl_result result;
   webcurl_stream *stream = stream_connect((const struct sockaddr *)&address->address, address->length, transport->tls_context, url.host, &result);
   if(!stream) continue;
-  transport->upgrade = upgrade_create(stream, (webcurl_bytes){(const uint8_t *)authority, auth_len}, target, http_max_head, 16384);
+  transport->upgrade = upgrade_create(stream, (webcurl_bytes){(const uint8_t *)authority, auth_len}, target, http_max_head, 2048);
   if(transport->upgrade) break;
  }
  resolve_release(transport->resolution);
@@ -203,7 +203,7 @@ void gateway_serve(voiceconn *transport, bool *drain_pending) {
  if(transport->upgrade) {
   const webcurl_result result = upgrade_step(transport->upgrade);
   if(result == wc_done) {
-   transport->client = upgrade_take(transport->upgrade, 256U * 1024U, 256U * 1024U + 139U, 16384);
+   transport->client = upgrade_take(transport->upgrade, 256U * 1024U, 256U * 1024U + 139U, 2048);
    upgrade_free(transport->upgrade);
    transport->upgrade = nullptr;
    if(!transport->client) goto failure;

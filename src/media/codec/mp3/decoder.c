@@ -3,6 +3,7 @@
 #include "grow.h"
 #include <string.h>
 static constexpr uint64_t mp3_index_stride = 16;
+static thread_local float framepcm[mp3_frame_max * 2];
 static mediastatus seek_relative(mp3decoder *decoder, uint64_t offset) {
  if(offset > decoder->stream_size) return invalid_media;
  return packet_status(io_view_seek(decoder->io_view, decoder->io_origin + offset));
@@ -127,7 +128,7 @@ static mediastatus decode_next_frame(mp3decoder *decoder) {
   if(!decoder->input.size) return finish_input(decoder);
   const uint64_t cur_frame_offset = decoder->input.offset - decoder->input.size;
   l3_frame_info info = {};
-  const int samples = l3_decode(&decoder->layer3, decoder->input.bytes + decoder->input.start, (int)decoder->input.size, decoder->pcm, &info);
+  const int samples = l3_decode(&decoder->layer3, decoder->input.bytes + decoder->input.start, (int)decoder->input.size, framepcm, &info);
   if(!info.hz) {
    mp3_consume(&decoder->input, (size_t)info.frame_bytes);
    continue;
@@ -136,14 +137,14 @@ static mediastatus decode_next_frame(mp3decoder *decoder) {
   const mediastatus index_status = record_frame(decoder, cur_frame_offset, (size_t)info.frame_bytes);
   if(index_status != media_ok) return index_status;
   mp3_consume(&decoder->input, (size_t)info.frame_bytes);
-  if(!samples) memset(decoder->pcm, 0, (size_t)decoder->frame_samples * decoder->cursor.channels * sizeof(*decoder->pcm));
+  if(!samples) memset(framepcm, 0, (size_t)decoder->frame_samples * decoder->cursor.channels * sizeof(*framepcm));
   return media_ok;
  }
  return invalid_media;
 }
 static mediastatus reserve_cache(mp3decoder *decoder, size_t needed) {
  if(needed <= decoder->cache_capacity) return media_ok;
- float *cache = grow_array(decoder->cache, &decoder->cache_capacity, needed, 8192, SIZE_MAX, sizeof(*cache));
+ float *cache = grow_array(decoder->cache, &decoder->cache_capacity, needed, 4608, SIZE_MAX, sizeof(*cache));
  if(!cache) return media_oom;
  decoder->cache = cache;
  return media_ok;
@@ -182,7 +183,7 @@ static mediastatus append_frame(mp3decoder *decoder, uint64_t frame) {
  const size_t needed = decoder->cache_size + values;
  const mediastatus status = reserve_cache(decoder, needed);
  if(status != media_ok) return status;
- const float *source = decoder->pcm + skip;
+ const float *source = framepcm + skip;
  float *destination = decoder->cache + decoder->cache_size;
  const float scale = decoder->sample_rate == pcm_rate ? 1.0f : 32768.0f;
  for(size_t index = 0; index < values; ++index) destination[index] = source[index] * scale;
@@ -197,8 +198,8 @@ mediastatus mp3_ready(mp3decoder *decoder, resampler_window range, const float *
  } else if(range.first > decoder->cache_start) {
   decoder->cache_offset += (size_t)(range.first - decoder->cache_start) * channels;
   decoder->cache_start = range.first;
-  const size_t remaining = decoder->cache_size - decoder->cache_offset;
-  if(decoder->cache_offset >= remaining) {
+  if(cache_end(decoder) <= range.last) {
+   const size_t remaining = decoder->cache_size - decoder->cache_offset;
    if(remaining) memmove(decoder->cache, decoder->cache + decoder->cache_offset, remaining * sizeof(*decoder->cache));
    decoder->cache_size = remaining;
    decoder->cache_offset = 0;

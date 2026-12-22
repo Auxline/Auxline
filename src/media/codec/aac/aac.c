@@ -81,7 +81,7 @@ static mediastatus aac_build_adts(aacdemux *state) {
  state->index.length = (uint64_t)state->index.sample_count * aac_frame_samples;
  return media_ok;
 }
-static mediastatus aac_grow_input(aacdemux *state, size_t needed) {
+mediastatus aac_grow_input(aacdemux *state, size_t needed) {
  if(needed <= state->input_capacity) return media_ok;
  uint8_t *replacement = grow_array(state->input, &state->input_capacity, needed, 1024, SIZE_MAX, 1);
  if(!replacement) return media_oom;
@@ -104,15 +104,14 @@ static void aac_reset_decoder(aacdemux *state, uint64_t frame) {
 }
 static mediastatus aac_decode_frame(aacdemux *state) {
  if(state->next_frame >= state->index.sample_count) return invalid_media;
- size_t input_size = 0;
  const uint8_t *input = nullptr;
+ mp4_sample sample;
  mediastatus status;
  if(state->segment_count) {
-  status = aac_segment_sample(state, state->next_frame, &input, &input_size);
+  status = aac_segment_sample(state, state->next_frame, &input, &sample);
   if(status != media_ok) return status;
- } else {
-  const mp4_sample sample = state->index.samples[state->next_frame];
-  if(!sample.size || sample.offset > state->logical_size || sample.size > state->logical_size - sample.offset) return invalid_media;
+ } else sample = state->index.samples[state->next_frame];
+ if(!input) {
   status = aac_grow_input(state, sample.size);
   if(status != media_ok) return status;
   status = aac_seek_io(state, sample.offset);
@@ -120,9 +119,7 @@ static mediastatus aac_decode_frame(aacdemux *state) {
   status = aac_read_exact(state, state->input, sample.size);
   if(status != media_ok) return status;
   input = state->input;
-  input_size = sample.size;
  }
- if(!input_size) return invalid_argument;
  if(!state->decoder) {
   aac_lc_config format;
   status = aac_lc_asc(state->index.config, state->index.config_size, &format);
@@ -130,8 +127,10 @@ static mediastatus aac_decode_frame(aacdemux *state) {
   state->decoder = aac_lc_create(&format);
   if(!state->decoder) return media_oom;
  }
- int16_t pcm[aac_frame_samples * aac_ch_max];
- status = aac_lc_decode(state->decoder, input, input_size, pcm);
+ status = aac_grow_cache(state, aac_frame_samples * state->index.channels);
+ if(status != media_ok) return status;
+ float *pcm = state->cache + state->cache_values;
+ status = aac_lc_decode(state->decoder, input, sample.size, pcm);
  if(status != media_ok) return status;
  const uint64_t start = state->next_frame++ * aac_frame_samples;
  const uint64_t first = start > state->index.start ? start : state->index.start;
@@ -142,20 +141,13 @@ static mediastatus aac_decode_frame(aacdemux *state) {
  const uint64_t relative = first - state->index.start;
  const uint32_t channels = state->pcm.channels;
  if(!state->cache_values) state->cache_start = relative;
- else if(relative != state->cache_start + state->cache_values / channels) return invalid_media;
  const size_t offset = (size_t)(first - start) * state->index.channels;
  const size_t frames = (size_t)(end - first);
- const size_t values = frames * channels;
- status = aac_grow_cache(state, values);
- if(status != media_ok) return status;
- float *converted = state->cache + state->cache_values;
- if(state->index.channels > 2) {
-  downmix_aac(converted, pcm + offset, frames, state->index.channels);
- } else {
-  const float scale = !state->pcm.packet ? 1.0f / 32768.0f : 1.0f;
-  for(size_t value = 0; value < values; ++value) converted[value] = (float)pcm[offset + value] * scale;
- }
- state->cache_values += values;
+ if(offset) memmove(pcm, pcm + offset, frames * state->index.channels * sizeof(*pcm));
+ if(state->index.channels > 2) downmix_aac(pcm, frames, state->index.channels);
+ else if(!state->pcm.render)
+  for(size_t value = 0; value < frames * channels; ++value) pcm[value] *= 1.0f / 32768.0f;
+ state->cache_values += frames * channels;
  return media_ok;
 }
 static mediastatus aac_ensure_window(aacdemux *state, resampler_window range, const float **data) {
@@ -163,25 +155,22 @@ static mediastatus aac_ensure_window(aacdemux *state, resampler_window range, co
  if(!state->cache_values || range.first < state->cache_start || range.first > state->cache_start + state->cache_values / channels) {
   const uint64_t frame = (state->index.start + range.first) / aac_frame_samples;
   const uint64_t start_frame = frame > 4 ? frame - 4 : 0;
-  const uint64_t bounded_frame = start_frame < state->index.sample_count ? start_frame : state->index.sample_count - 1u;
-  if(state->cache_values || state->next_frame != bounded_frame) aac_reset_decoder(state, bounded_frame);
+  if(state->cache_values || state->next_frame != start_frame) aac_reset_decoder(state, start_frame);
  }
  while(!state->cache_values || state->cache_start + state->cache_values / channels <= range.last) {
+  if(state->cache_values && range.first > state->cache_start) {
+   const size_t behind = (size_t)(range.first - state->cache_start) * channels;
+   const size_t drop = behind < state->cache_values ? behind : state->cache_values;
+   state->cache_values -= drop;
+   state->cache_start += drop / channels;
+   memmove(state->cache, state->cache + drop, state->cache_values * sizeof(*state->cache));
+  }
   mediastatus status = aac_check_io(state);
   if(status != media_ok) return status;
   status = aac_decode_frame(state);
   if(status != media_ok) return status;
  }
- if(state->cache_start > range.first) return invalid_media;
- size_t offset = (size_t)(range.first - state->cache_start) * channels;
- const size_t remaining = state->cache_values - offset;
- if(offset >= remaining) {
-  memmove(state->cache, state->cache + offset, remaining * sizeof(*state->cache));
-  state->cache_values = remaining;
-  state->cache_start = range.first;
-  offset = 0;
- }
- *data = state->cache + offset;
+ *data = state->cache + (size_t)(range.first - state->cache_start) * channels;
  return media_ok;
 }
 static bool aac_mp4_box(const uint8_t *header) {
@@ -207,7 +196,7 @@ static void aac_close(void *opaque) {
  aacdemux *state = opaque;
  if(state->opened && in_is_segmented(state->io)) io_view_prefetch(state->io, SIZE_MAX, true);
  free(state->decoder);
- pcm_clear(&state->pcm);
+ resampler_free(state->pcm.resampler);
  free(state->cache);
  free(state->input);
  mp4_index_clear(&state->index);

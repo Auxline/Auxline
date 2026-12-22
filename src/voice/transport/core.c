@@ -23,7 +23,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <openssl/rand.h>
-void voice_link_notify(voiceconn *transport) { wake_notify(transport->wake_signal); }
+void voice_link_notify(voiceconn *transport) { wake_notify(transport->wake_signal, true); }
 void voice_publish(voiceconn *transport) {
  pushvoice(&transport->status_store, atomic_load_explicit(&transport->connected, memory_order_acquire), atomic_load_explicit(&transport->ready, memory_order_acquire),
            atomic_load_explicit(&transport->awaiting_dave, memory_order_acquire), atomic_load_explicit(&transport->ping_ms, memory_order_acquire), transport->reconnecting,

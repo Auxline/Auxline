@@ -7,6 +7,18 @@ static uint32_t *urow(int n) { return u_data + u_offset[n]; }
 struct rot { float c, s; };
 static struct rot rot[3][109];
 static uint8_t cache_map[sizeof cache_bits50], pulse_q[23][257];
+static int16_t logtab[16384];
+static int mulq(int a, int b) { return (16384 + a * b) >> 15; }
+static int cosq(int a) {
+ int y = (4096 + a * a) >> 13;
+ return 32768 - y + mulq(y, -7651 + mulq(y, 8277 + mulq(-626, y)));
+}
+static int logtan(int a, int b) {
+ int x = bits((uint32_t)a), y = bits((uint32_t)b);
+ a <<= 15 - x;
+ b <<= 15 - y;
+ return (x - y) * 2048 + mulq(a, 7932 + mulq(a, -2597)) - mulq(b, 7932 + mulq(b, -2597));
+}
 static void init_pulse_q(void) {
  unsigned rows = 0;
  for(size_t j = 0; j < sizeof cache_bits50;) {
@@ -50,6 +62,7 @@ static void init_pulses(void) {
   u_offset[n] = (uint16_t)cells;
   cells += width;
  }
+ for(int a = 64; a <= 16320; a++) logtab[a] = (int16_t)logtan(cosq(16384 - a), cosq(a));
  urow(0)[0] = 1;
  for(int w = 1; w <= plen; w++) {
   uint32_t *row = urow(w), *prev = urow(w - 1);
@@ -58,17 +71,6 @@ static void init_pulses(void) {
    row[k] = sum > UINT32_MAX ? UINT32_MAX : (uint32_t)sum;
   }
  }
-}
-static int mulq(int a, int b) { return (16384 + a * b) >> 15; }
-static int cosq(int a) {
- int y = (4096 + a * a) >> 13;
- return 32768 - y + mulq(y, -7651 + mulq(y, 8277 + mulq(-626, y)));
-}
-static int logtan(int a, int b) {
- int x = bits((uint32_t)a), y = bits((uint32_t)b);
- a <<= 15 - x;
- b <<= 15 - y;
- return (x - y) * 2048 + mulq(a, 7932 + mulq(a, -2597)) - mulq(b, 7932 + mulq(b, -2597));
 }
 struct spec {
  struct coder *r;
@@ -80,7 +82,7 @@ static int angle_levels(int b, int top, int den, int off) {
  int q = min(64, min((b + den * off) / den, b - top - 32));
  return q < 4 ? 1 : (((exp2_8[q & 7] >> (14 - (q >> 3))) + 1) & ~1);
 }
-static int angle_delta(int n, int a) { return a == 0 ? -16384 : a == 16384 ? 16384 : mulq((n - 1) << 7, logtan(cosq(16384 - a), cosq(a))); }
+static int angle_delta(int n, int a) { return a == 0 ? -16384 : a == 16384 ? 16384 : mulq((n - 1) << 7, logtab[a]); }
 static int pulse_index(const uint8_t *cache, int b, int room) {
  int q = pulse_q[cache_map[cache - cache_bits50]][min(256, max(0, b))];
  while(q > 0 && cache[q] + 1 > room) q--;
@@ -168,51 +170,64 @@ static void rotate(float *x, int n, int b, int k, int spread, int offset) {
   rotate_one(x, n, c, s);
  }
 }
-static unsigned unit_pulse(float *x, int n, uint32_t code, float gain) {
- const bool neg = code >= (unsigned)n;
- unsigned pos = neg ? 2 * (unsigned)n - 1 - code : code;
- x[pos] = neg ? -gain : gain;
- return pos;
+struct leaf {
+ float *x, gain;
+ uint32_t code;
+ int n, k, blocks, spread, turn, shift;
+ float energy;
+};
+struct walk {
+ float *x;
+ const uint16_t *rows;
+ uint32_t v;
+ int k;
+ float energy;
+};
+[[gnu::always_inline]] static inline void pulse(struct walk *l, int j) {
+ typedef uint32_t code8 [[gnu::vector_size(32)]];
+ const uint32_t *row = u_data + l->rows[-j];
+ const int k = l->k, neg = l->v >= row[k + 1];
+ const uint32_t v = l->v - (neg ? row[k + 1] : 0);
+ int a = 0, i = 1;
+ do {
+  code8 r;
+  memcpy(&r, row + i, sizeof r);
+  a -= __builtin_reduce_add((r <= v) & ((code8){0, 1, 2, 3, 4, 5, 6, 7} < (unsigned)(k + 1 - i)));
+  i += 8;
+ } while(i <= k);
+ l->v = v - row[a];
+ const float y = (float)(neg ? a - k : k - a);
+ l->x[j] = y;
+ l->energy += y * y;
+ l->k = a;
 }
-static unsigned shape(float *x, int n, int k, uint32_t v) {
- unsigned energy = 0;
- const uint16_t *rows = u_offset + n;
- for(; n > 2 && k > 2; n--, x++, rows--) {
-  const uint32_t *row = u_data + *rows;
-  const uint32_t top = row[k + 1];
-  const bool neg = v >= top;
-  if(neg) v -= top;
-  int a = k - 3;
-  if(v >= row[a]) a = k - (v < row[k]) - (v < row[k - 1]) - (v < row[k - 2]);
-  else
-   while(v < row[a]) --a;
-  int y = k - a;
-  energy += (unsigned)(y * y);
-  v -= row[a];
-  *x = (float)(neg ? -y : y);
-  k = a;
+static struct walk start(const struct leaf *l) { return (struct walk){l->x, u_offset + l->n, l->code, l->k, 0}; }
+static float lastpair(const struct walk *l, int j) {
+ const int k = l->k, neg = l->v > 2 * (unsigned)k;
+ const uint32_t v = l->v - (neg ? 2 * (unsigned)k + 1 : 0);
+ const int a = (int)(v + 1) / 2, y = k - a;
+ l->x[j] = (float)(neg ? -y : y);
+ l->x[j + 1] = (float)(v & 1 ? a : -a);
+ return l->energy + (float)(y * y + a * a);
+}
+static void shape(struct leaf *left, struct leaf *right) {
+ struct walk a = start(left), b = start(right);
+ int i = 0, j;
+ for(; i < min(left->n, right->n) - 2; i++) {
+  pulse(&a, i);
+  pulse(&b, i);
  }
- if(n == 1) {
-  *x = (float)(v ? -k : k);
-  return energy + (unsigned)(k * k);
- }
- if(n == 2 && k) {
-  unsigned middle = 2 * (unsigned)k - 1;
-  if(v == middle || v == middle + 1) {
-   x[0] = 0;
-   x[1] = (float)(v == middle ? k : -k);
-   return energy + (unsigned)(k * k);
-  }
-  bool neg = v > middle + 1;
-  if(neg) v -= middle + 2;
-  int a = (int)((v + 1) >> 1), y = k - a;
-  x[0] = (float)(neg ? -y : y);
-  x[1] = (float)(v & 1 ? a : -a);
-  return energy + (unsigned)(a * a + y * y);
- }
- if(k <= 1) {
-  if(k) unit_pulse(x, n, v, 1.f);
-  return energy + (unsigned)k;
+ for(j = i; j < left->n - 2; j++) pulse(&a, j);
+ for(; i < right->n - 2; i++) pulse(&b, i);
+ left->energy = lastpair(&a, j);
+ right->energy = lastpair(&b, i);
+}
+static float few(float *x, int n, int k, uint32_t v) {
+ memset(x, 0, (size_t)n * sizeof *x);
+ if(k == 1) {
+  bool lower = v < (unsigned)n;
+  x[lower ? v : 2 * (unsigned)n - 1 - v] = lower ? 1.f : -1.f;
+  return 1;
  }
  unsigned square = (unsigned)n * (unsigned)n;
  int neg = v >= square;
@@ -222,15 +237,43 @@ static unsigned shape(float *x, int n, int k, uint32_t v) {
  if(neg) r -= 2 * m * (m - 1) + 1;
  if(!r) {
   x[d] = neg ? -2.f : 2.f;
-  return energy + 4;
+  return 4;
  }
  x[d] = neg ? -1.f : 1.f;
  unsigned z = r - 1;
  if(z < m - 1) x[d + 1 + z] = 1.f;
  else x[d + 2 * m - 2 - z] = -1.f;
- return energy + 2;
+ return 2;
 }
-static unsigned part(struct spec *s, float *x, const float *fold, int n, int b, int blocks, int lm, float g, unsigned fill) {
+static unsigned endleaf(const struct leaf *l) {
+ float *x = l->x;
+ const int n = l->n, blocks = l->blocks;
+ unsigned cm = blocks == 1;
+ if(blocks > 1)
+  for(int j = 0, w = n / blocks; j < blocks; j++) {
+   int any = 0;
+   for(int i = 0; i < w; i++) any |= x[j * w + i] != 0;
+   cm |= (unsigned)any << j;
+  }
+ float scale = l->gain / sqrtf(l->energy + 1e-15f);
+ for(int i = 0; i < n; i++) x[i] *= scale;
+ rotate(x, n, blocks, l->k, l->spread, l->turn);
+ return cm << l->shift;
+}
+struct leaves {
+ unsigned cm;
+ int count;
+ struct leaf leaf[32];
+};
+static unsigned endleaves(struct leaves *s) {
+ unsigned cm = s->cm;
+ float spare[2];
+ if(s->count & 1) s->leaf[s->count] = (struct leaf){.x = spare, .n = 2};
+ for(int j = 0; j < s->count; j += 2) shape(s->leaf + j, s->leaf + j + 1);
+ for(int j = 0; j < s->count; j++) cm |= endleaf(s->leaf + j);
+ return cm;
+}
+static void part(struct spec *s, struct leaves *out, float *x, const float *fold, int n, int b, int blocks, int lm, float g, unsigned fill, int shift) {
  const uint8_t *cache = cache_bits50 + cache_index50[(lm + 1) * m + s->band];
  if(lm != -1 && n > 2 && b > cache[cache[0]] + 12) {
   int inv = 0, d, a = angle(s, n / 2, &b, lm - 1, blocks, 0, 0, &d, &inv);
@@ -246,17 +289,16 @@ static unsigned part(struct spec *s, float *x, const float *fold, int n, int b, 
   float g0 = g * (float)(a == 0 ? 32767 : a == 16384 ? 0 : cosq(a)) / 32768.f;
   float g1 = g * (float)(a == 16384 ? 32767 : a == 0 ? 0 : cosq(16384 - a)) / 32768.f;
   const float *f1 = fold ? fold + half : nullptr;
-  unsigned c0, c1;
   if(m >= side) {
-   c0 = part(s, x, fold, half, m, blocks, lm - 1, g0, fill);
+   part(s, out, x, fold, half, m, blocks, lm - 1, g0, fill, shift);
    int rebate = m - (prev - s->room) - 24;
-   c1 = part(s, x + half, f1, half, side + (a && rebate > 0 ? rebate : 0), blocks, lm - 1, g1, fill >> blocks);
+   part(s, out, x + half, f1, half, side + (a && rebate > 0 ? rebate : 0), blocks, lm - 1, g1, fill >> blocks, shift + b0 / 2);
   } else {
-   c1 = part(s, x + half, f1, half, side, blocks, lm - 1, g1, fill >> blocks);
+   part(s, out, x + half, f1, half, side, blocks, lm - 1, g1, fill >> blocks, shift + b0 / 2);
    int rebate = side - (prev - s->room) - 24;
-   c0 = part(s, x, fold, half, m + (a != 16384 && rebate > 0 ? rebate : 0), blocks, lm - 1, g0, fill);
+   part(s, out, x, fold, half, m + (a != 16384 && rebate > 0 ? rebate : 0), blocks, lm - 1, g0, fill, shift);
   }
-  return c0 | (c1 << (b0 / 2));
+  return;
  }
  int q = pulse_index(cache, b, s->room);
  if(q) {
@@ -264,38 +306,30 @@ static unsigned part(struct spec *s, float *x, const float *fold, int n, int b, 
   uint32_t v = urow(n)[k] + urow(n)[k + 1];
   if(!v) {
    s->r->bad = 1;
-   return 0;
+   return;
   }
   uint32_t code = read_integer(s->r, v);
   s->room -= cache[q] + 1;
-  unsigned cm = 0;
-  if(k == 1) {
-   unsigned pos = unit_pulse(x, n, code, g);
-   cm = blocks == 1 ? 1 : 1u << (pos / (unsigned)(n / blocks));
-  } else {
-   unsigned energy = shape(x, n, k, code);
-   if(blocks > 1)
-    for(int j = 0, w = n / blocks; j < blocks; j++) {
-     int any = 0;
-     for(int i = 0; i < w; i++) any |= x[j * w + i] != 0;
-     cm |= (unsigned)any << j;
-    }
-   float scale = g / sqrtf((float)energy + 1e-15f);
-   for(int i = 0; i < n; i++) x[i] *= scale;
-  }
-  rotate(x, n, blocks, k, s->spread, (int)(cache - cache_bits50) + q);
-  return blocks == 1 ? 1 : cm;
+  struct leaf leaf = {x, g, code, n, k, blocks, s->spread, (int)(cache - cache_bits50) + q, shift, 0};
+  if(k <= 2 && n > 2) {
+   leaf.energy = few(x, n, k, code);
+   out->cm |= endleaf(&leaf);
+  } else out->leaf[out->count++] = leaf;
+  return;
  }
  unsigned full = (1u << blocks) - 1;
  fill &= full;
- if(!fill) return 0;
+ if(!fill) {
+  memset(x, 0, (size_t)n * sizeof *x);
+  return;
+ }
  for(int k = 0; k < n; k++) {
   uint32_t r = randstep(s->seed);
   if(fold) x[k] = fold[k] + ((r & 0x8000) ? 1.f / 256 : -1.f / 256);
   else x[k] = (float)((int32_t)r >> 20);
  }
  normalize(x, n, g);
- return fold ? fill : full;
+ out->cm |= (fold ? fill : full) << shift;
 }
 static void haar(float *x, int n, int stride) {
  for(int j = 0; j < n / 2; j++)
@@ -318,17 +352,16 @@ static void layout(float *x, const float *src, int n, int count, int had, int de
  }
  if(dst == a) memcpy(x, a, (size_t)n * (size_t)count * sizeof *x);
 }
-static unsigned band(struct spec *s, float *x, const float *fold, float *stored, int n, int b, int blocks, float g, unsigned fill) {
+static void enter(struct spec *s, struct leaves *out, float *x, const float *fold, int n, int b, int blocks, float g, unsigned fill, int shift) {
  static const uint8_t zip[] = {0, 1, 1, 1, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3};
- static const uint8_t unzip[] = {0, 3, 12, 15, 48, 51, 60, 63, 192, 195, 204, 207, 240, 243, 252, 255};
  if(n == 1) {
   int bit = s->room >= 8 ? (int)read_raw(s->r, 1) : 0;
   if(s->room >= 8) s->room -= 8;
   *x = bit ? -1.f : 1.f;
-  if(stored) *stored = *x;
-  return 1;
+  out->cm |= 1u << shift;
+  return;
  }
- int tf = s->tf, w = n / blocks, recombine = max(0, tf), had = blocks == 1, divide = 0;
+ int tf = s->tf, w = n / blocks, recombine = max(0, tf), had = blocks == 1;
  float low[plen];
  if(fold && (recombine || (!(w & 1) && tf < 0))) {
   memcpy(low, fold, (size_t)n * sizeof *fold);
@@ -340,19 +373,27 @@ static unsigned band(struct spec *s, float *x, const float *fold, float *stored,
  }
  blocks >>= recombine;
  w <<= recombine;
- while(tf < 0 && !(w & 1)) {
+ for(; tf < 0 && !(w & 1); tf++) {
   if(fold) haar(low, w, blocks);
   fill |= fill << blocks;
   blocks *= 2;
   w /= 2;
-  tf++;
-  divide++;
  }
  if(fold && blocks > 1) {
   layout(low, fold, w >> recombine, blocks << recombine, had, 1);
   fold = low;
  }
- unsigned cm = part(s, x, fold, n, b, blocks, s->lm, g, fill);
+ part(s, out, x, fold, n, b, blocks, s->lm, g, fill, shift);
+}
+static unsigned leave(int tf, float *x, float *stored, int n, int blocks, unsigned cm) {
+ static const uint8_t unzip[] = {0, 3, 12, 15, 48, 51, 60, 63, 192, 195, 204, 207, 240, 243, 252, 255};
+ const int recombine = max(0, tf), had = blocks == 1;
+ int w = n / blocks << recombine, divide = 0;
+ blocks >>= recombine;
+ for(; divide < -tf && !(w & 1); divide++) {
+  blocks *= 2;
+  w /= 2;
+ }
  if(blocks > 1) layout(x, x, w >> recombine, blocks << recombine, had, 0);
  for(int j = 0; j < divide; j++) {
   blocks /= 2;
@@ -371,10 +412,17 @@ static unsigned band(struct spec *s, float *x, const float *fold, float *stored,
  }
  return cm & ((1u << blocks) - 1);
 }
+static unsigned band(struct spec *s, float *x, const float *fold, float *stored, int n, int b, int blocks, unsigned fill) {
+ struct leaves out;
+ out.count = 0;
+ out.cm = 0;
+ enter(s, &out, x, fold, n, b, blocks, 1.f, fill, 0);
+ return leave(s->tf, x, stored, n, blocks, endleaves(&out));
+}
 static unsigned stereo(struct spec *s, float *x, float *y, const float *fold, float *stored, int n, int b, int blocks, int intensity, unsigned fill) {
  if(n == 1) {
-  unsigned cm = band(s, x, fold, stored, n, b, blocks, 1.f, fill);
-  return cm | band(s, y, nullptr, nullptr, n, b, blocks, 1.f, fill);
+  unsigned cm = band(s, x, fold, stored, n, b, blocks, fill);
+  return cm | band(s, y, nullptr, nullptr, n, b, blocks, fill);
  }
  int inv = 0, d, a = angle(s, n, &b, s->lm, blocks, 1, intensity, &d, &inv);
  int m = max(0, min(b, (b - d) / 2)), side = b - m, prev = s->room;
@@ -386,7 +434,7 @@ static unsigned stereo(struct spec *s, float *x, float *y, const float *fold, fl
   s->room -= skip;
   if(skip && read_raw(s->r, 1)) sign = -1;
   float *x2 = a > 8192 ? y : x, *y2 = a > 8192 ? x : y;
-  unsigned mask = band(s, x2, fold, stored, n, b - skip, blocks, 1.f, fill);
+  unsigned mask = band(s, x2, fold, stored, n, b - skip, blocks, fill);
   y2[0] = -sign * x2[1];
   y2[1] = sign * x2[0];
   for(int k = 0; k < 2; k++) {
@@ -397,21 +445,28 @@ static unsigned stereo(struct spec *s, float *x, float *y, const float *fold, fl
   }
   return mask;
  }
- unsigned cm;
+ struct leaves out;
+ out.count = 0;
+ out.cm = 0;
  if(a == 16384) fill = 0;
  if(m >= side) {
-  cm = band(s, x, fold, stored, n, m, blocks, 1.f, fill);
+  enter(s, &out, x, fold, n, m, blocks, 1.f, fill, 0);
   int rebate = m - (prev - s->room) - 24;
-  cm |= band(s, y, nullptr, nullptr, n, side + (a && rebate > 0 ? rebate : 0), blocks, g1, 0);
+  if(a) enter(s, &out, y, nullptr, n, side + max(0, rebate), blocks, g1, 0, 16);
+  else memset(y, 0, (size_t)n * sizeof *y);
  } else {
-  cm = band(s, y, nullptr, nullptr, n, side, blocks, g1, 0);
+  enter(s, &out, y, nullptr, n, side, blocks, g1, 0, 16);
   int rebate = side - (prev - s->room) - 24;
-  cm |= band(s, x, fold, stored, n, m + (a != 16384 && rebate > 0 ? rebate : 0), blocks, 1.f, fill);
+  enter(s, &out, x, fold, n, m + (a != 16384 && rebate > 0 ? rebate : 0), blocks, 1.f, fill, 0);
  }
+ unsigned mask = endleaves(&out), cm = leave(s->tf, x, stored, n, blocks, mask & 65535);
  float xy = 0, yy = 0;
- for(int k = 0; k < n; k++) {
-  xy += x[k] * y[k];
-  yy += y[k] * y[k];
+ if(a) {
+  cm |= leave(s->tf, y, nullptr, n, blocks, mask >> 16);
+  for(int k = 0; k < n; k++) {
+   xy += x[k] * y[k];
+   yy += y[k] * y[k];
+  }
  }
  float el = g0 * g0 + yy - 2 * g0 * xy, er = g0 * g0 + yy + 2 * g0 * xy;
  if(el < .0006f || er < .0006f) memcpy(y, x, (size_t)n * sizeof *x);
@@ -449,7 +504,7 @@ static void read_spectrum(struct prefix *p, const struct long_plan *pl, float x[
   if(v->fine[j] && tell(r) + ch * v->fine[j] <= budget)
    for(int c = 0; c < ch; c++) e[c][j] += ((float)read_raw(r, v->fine[j]) + .5f) / (float)(1 << v->fine[j]) - .5f;
  int dual = pl->dual, bal = v->balance, blocks = p->trans ? unit : 1, update = 1, low = 0;
- float norm[2][800] = {};
+ float norm[2][800];
  unsigned cm[2][m] = {};
  for(int j = 0; j < bands; j++) {
   int t = tellq(r), n = unit * c_width(j), base = unit * edge[j];
@@ -477,9 +532,9 @@ static void read_spectrum(struct prefix *p, const struct long_plan *pl, float x[
    for(int k = 0; k < base; k++) norm[0][k] = .5f * (norm[0][k] + norm[1][k]);
   }
   if(dual) {
-   cm[0][j] = band(&s, x[0] + base, f < 0 ? nullptr : norm[0] + f, norm[0] + base, n, b / 2, blocks, 1.f, left);
-   cm[1][j] = band(&s, x[1] + base, f < 0 ? nullptr : norm[1] + f, norm[1] + base, n, b / 2, blocks, 1.f, right);
-  } else if(ch == 1) cm[0][j] = cm[1][j] = band(&s, x[0] + base, f < 0 ? nullptr : norm[0] + f, norm[0] + base, n, b, blocks, 1.f, left);
+   cm[0][j] = band(&s, x[0] + base, f < 0 ? nullptr : norm[0] + f, norm[0] + base, n, b / 2, blocks, left);
+   cm[1][j] = band(&s, x[1] + base, f < 0 ? nullptr : norm[1] + f, norm[1] + base, n, b / 2, blocks, right);
+  } else if(ch == 1) cm[0][j] = cm[1][j] = band(&s, x[0] + base, f < 0 ? nullptr : norm[0] + f, norm[0] + base, n, b, blocks, left);
   else cm[0][j] = cm[1][j] = stereo(&s, x[0] + base, x[1] + base, f < 0 ? nullptr : norm[0] + f, norm[0] + base, n, b, blocks, j >= pl->intensity, left | right);
   bal += v->shape[j] + t;
   update = b > 8 * n;

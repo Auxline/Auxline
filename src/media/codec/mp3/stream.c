@@ -163,7 +163,7 @@ typedef struct mp3_stream_state {
 } mp3_stream_state;
 static void mp3_stream_close(void *opaque) {
  mp3_stream_state *state = opaque;
- pcm_clear(&state->pcm);
+ resampler_free(state->pcm.resampler);
 }
 static mediastatus mp3_stream_open(const demux_source *source, void *opaque, mediainfo *info) {
  mp3_stream_state *state = opaque;

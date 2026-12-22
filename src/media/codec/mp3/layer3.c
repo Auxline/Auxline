@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "layer3.h"
+#include "../../audio/vec.h"
 #include <stddef.h>
 #include <string.h>
 static constexpr int reservoirmax = 511;
 static constexpr int hdrsize = 4;
+static constexpr int synrow = 2 * (15 + 36 + 2);
+static constexpr float pcmscale = 1.f / 32768.f;
 #define head_mono(h) (((h[3]) & 0xC0) == 0xC0)
 #define head_mpeg1(h) ((h[1]) & 0x8)
 #define head_layer(h) (((h[1]) >> 1) & 3)
@@ -11,35 +14,16 @@ static constexpr int hdrsize = 4;
 #define head_layer1(h) ((h[1] & 6) == 6)
 #define mp3_min(a, b) ((a) > (b) ? (b) : (a))
 #define mp3_max(a, b) ((a) < (b) ? (b) : (a))
-#if defined(__aarch64__)
-#include <arm_neon.h>
-#define vstore vst1q_f32
-#define vld vld1q_f32
-#define vset vdupq_n_f32
-#define vadd vaddq_f32
-#define vsub vsubq_f32
-#define vmul vmulq_f32
-#define vmul_s vmulq_n_f32
-#define vrev(x) vextq_f32(vrev64q_f32(x), vrev64q_f32(x), 2)
-#define vstore2(p, v) vst1_f32(p, vget_low_f32(v))
-#define vstore_high(p, v) vst1_f32(p, vget_high_f32(v))
-#define vstore_lane(p, v, lane) vst1q_lane_f32(p, v, lane)
-typedef float32x4_t f4;
-#else
-#include <immintrin.h>
-#define vstore _mm_storeu_ps
-#define vld _mm_loadu_ps
-#define vset _mm_set1_ps
-#define vadd _mm_add_ps
-#define vsub _mm_sub_ps
-#define vmul _mm_mul_ps
-#define vmul_s(x, s) _mm_mul_ps(x, _mm_set1_ps(s))
-#define vrev(x) _mm_shuffle_ps(x, x, _MM_SHUFFLE(0, 1, 2, 3))
-#define vstore2(p, v) _mm_storel_pi((__m64 *)(void *)(p), v)
-#define vstore_high(p, v) _mm_storeh_pi((__m64 *)(void *)(p), v)
-#define vstore_lane(p, v, lane) _mm_store_ss(p, _mm_shuffle_ps(v, v, _MM_SHUFFLE(lane, lane, lane, lane)))
-typedef __m128 f4;
-#endif
+static f8 loadlr(const float *lo, const float *hi) {
+ f8 v;
+ memcpy(&v, lo, 4 * sizeof(float));
+ memcpy((float *)&v + 4, hi, 4 * sizeof(float));
+ return v;
+}
+static void storelr(float *lo, float *hi, f8 v) {
+ memcpy(lo, &v, 4 * sizeof(float));
+ memcpy(hi, (float *)&v + 4, 4 * sizeof(float));
+}
 typedef struct {
  const uint8_t *buf;
  int pos, limit;
@@ -55,7 +39,7 @@ typedef struct {
  bitstream bs;
  uint8_t maindata[reservoirmax + 2304];
  granule gr_info[4];
- float grbuf[2][576], scf[40], syn[18 + 15][2 * 32];
+ float grbuf[2][576], scf[40], syn[32][synrow];
  uint8_t ist_pos[2][39];
 } mp3_scratch;
 static void bs_init(bitstream *bs, const uint8_t *data, int bytes) {
@@ -391,24 +375,28 @@ static void l3_huffman(float *dst, bitstream *bs, const granule *gr_info, const 
  static const int16_t tabindex[2 * 16] = {0,    32,   64,   98,   0,    132,  180,  218,  292,  364,  426,  538,  648,  746,  0,    1126,
                                           1460, 1460, 1460, 1460, 1460, 1460, 1460, 1460, 1842, 1842, 1842, 1842, 1842, 1842, 1842, 1842};
  static const uint8_t lin_bits[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13};
-#define peek_bits(n) (bs_cache >> (32 - n))
+#define peek_bits(n) (uint32_t)(bs_cache >> (64 - (n)))
 #define flush_bits(n) \
  { \
   bs_cache <<= (n); \
-  bs_sh += (int)(n); \
+  bs_count -= (int)(n); \
  }
 #define check_bits \
- while(bs_sh >= 0) { \
-  bs_cache |= (uint32_t)*bs_next_ptr++ << bs_sh; \
-  bs_sh -= 8; \
+ { \
+  uint64_t next; \
+  memcpy(&next, bs_next_ptr, sizeof(next)); \
+  bs_cache |= __builtin_bswap64(next) >> bs_count; \
+  bs_next_ptr += (63 - bs_count) >> 3; \
+  bs_count |= 56; \
  }
  float one = 0.0f;
  int ireg = 0, big_val_cnt = gr_info->big_values;
  const uint8_t *sfb = gr_info->sfbtab;
  const uint8_t *bs_next_ptr = bs->buf + bs->pos / 8;
- uint32_t bs_cache = (((bs_next_ptr[0] * 256u + bs_next_ptr[1]) * 256u + bs_next_ptr[2]) * 256u + bs_next_ptr[3]) << (bs->pos & 7);
- int pairs_to_decode, np, bs_sh = (bs->pos & 7) - 8;
- bs_next_ptr += 4;
+ uint64_t bs_cache = 0;
+ int pairs_to_decode, np, bs_count = 0;
+ check_bits;
+ flush_bits(bs->pos & 7);
  while(big_val_cnt > 0) {
   int tab_num = gr_info->table_select[ireg];
   int sfb_cnt = gr_info->region_count[ireg++];
@@ -427,32 +415,40 @@ static void l3_huffman(float *dst, bitstream *bs, const granule *gr_info, const 
      leaf = codebook[peek_bits(w) - (uint32_t)(leaf >> 3)];
     }
     flush_bits(leaf >> 8);
-    for(j = 0; j < 2; j++, dst++, leaf >>= 4) {
-     int lsb = leaf & 0x0F;
-     if(linbits && lsb == 15) {
-      lsb += (int)peek_bits(linbits);
-      flush_bits(linbits);
-      check_bits;
-      *dst = one * l3_pow43(lsb) * ((int32_t)bs_cache < 0 ? -1 : 1);
-     } else {
-      *dst = pow43_table[16 + lsb - 16 * (int)(bs_cache >> 31)] * one;
+    if(!linbits) {
+     int x = leaf & 0x0F, y = leaf >> 4 & 0x0F;
+     dst[0] = pow43_table[16 + x - 16 * (int)(bs_cache >> 63)] * one;
+     dst[1] = pow43_table[16 + y - 16 * (int)(bs_cache << !!x >> 63)] * one;
+     flush_bits(!!x + !!y);
+     dst += 2;
+    } else {
+     for(j = 0; j < 2; j++, dst++, leaf >>= 4) {
+      int lsb = leaf & 0x0F;
+      if(lsb == 15) {
+       lsb += (int)peek_bits(linbits);
+       flush_bits(linbits);
+       *dst = one * l3_pow43(lsb) * ((int64_t)bs_cache < 0 ? -1 : 1);
+      } else {
+       *dst = pow43_table[16 + lsb - 16 * (int)(bs_cache >> 63)] * one;
+      }
+      flush_bits(lsb ? 1 : 0);
      }
-     flush_bits(lsb ? 1 : 0);
     }
-    check_bits;
+    if(linbits || pairs_to_decode & 1) check_bits;
    } while(--pairs_to_decode);
   } while((big_val_cnt -= np) > 0 && --sfb_cnt >= 0);
  }
  for(np = 1 - big_val_cnt;; dst += 4) {
   const uint8_t *codebook_count1 = (gr_info->count1_table) ? tab33 : tab32;
   int leaf = codebook_count1[peek_bits(4)];
-  if(!(leaf & 8)) leaf = codebook_count1[(uint32_t)(leaf >> 3) + (bs_cache << 4 >> (32 - (leaf & 3)))];
+  if(!(leaf & 8)) leaf = codebook_count1[(uint32_t)(leaf >> 3) + (bs_cache << 4 >> (64 - (leaf & 3)))];
   flush_bits(leaf & 7);
-  if(((bs_next_ptr - bs->buf) * 8 - 24 + bs_sh) > layer3gr_limit) break;
+  if((bs_next_ptr - bs->buf) * 8 - bs_count > layer3gr_limit) break;
 #define deq_count1(s) \
- if(leaf & (128 >> s)) { \
-  dst[s] = ((int32_t)bs_cache < 0) ? -one : one; \
-  flush_bits(1) \
+ { \
+  int nz = leaf >> (7 - s) & 1; \
+  dst[s] = pow43_table[16 + nz - 16 * (int)(bs_cache >> 63)] * one; \
+  flush_bits(nz) \
  }
   if(!--np) {
    np = *sfb++ / 2;
@@ -475,11 +471,10 @@ static void l3_huffman(float *dst, bitstream *bs, const granule *gr_info, const 
 static void l3_midside(float *left, int n) {
  int i = 0;
  float *right = left + 576;
- for(; i < n - 3; i += 4) {
-  f4 vl = vld(left + i);
-  f4 vr = vld(right + i);
-  vstore(left + i, vadd(vl, vr));
-  vstore(right + i, vsub(vl, vr));
+ for(; i < n - 7; i += 8) {
+  f8 l = load8(left + i), r = load8(right + i);
+  store8(left + i, l + r);
+  store8(right + i, l - r);
  }
  for(; i < n; i++) {
   float a = left[i];
@@ -547,9 +542,9 @@ static void l3_intensity(float *left, uint8_t *ist_pos, const granule *gr, const
  }
  l3_stereo(left, ist_pos, gr->sfbtab, hdr, max_band, gr[1].sf_compress & 1);
 }
-static void l3_reorder(float *grbuf, float *scratch, const uint8_t *sfb) {
+static void l3_reorder(float *grbuf, const uint8_t *sfb) {
  int i, len;
- float *src = grbuf, *dst = scratch;
+ float scratch[576], *src = grbuf, *dst = scratch;
  for(; 0 != (len = *sfb); sfb += 3, src += 2 * len) {
   for(i = 0; i < len; i++, src++) {
    *dst++ = src[0 * len];
@@ -560,23 +555,19 @@ static void l3_reorder(float *grbuf, float *scratch, const uint8_t *sfb) {
  memcpy(grbuf, scratch, (size_t)(dst - scratch) * sizeof(float));
 }
 static void l3_antialias(float *grbuf, int nbands) {
- static const float aa_coeffs[2][8] = {{0.85749293f, 0.88174200f, 0.94962865f, 0.98331459f, 0.99551782f, 0.99916056f, 0.99989920f, 0.99999316f},
-                                       {0.51449576f, 0.47173197f, 0.31337745f, 0.18191320f, 0.09457419f, 0.04096558f, 0.01419856f, 0.00369997f}};
+ static const f8 aa_cos = {0.85749293f, 0.88174200f, 0.94962865f, 0.98331459f, 0.99551782f, 0.99916056f, 0.99989920f, 0.99999316f};
+ static const f8 aa_sin = {0.51449576f, 0.47173197f, 0.31337745f, 0.18191320f, 0.09457419f, 0.04096558f, 0.01419856f, 0.00369997f};
  for(; nbands > 0; nbands--, grbuf += 18) {
-  for(int i = 0; i < 8; i += 4) {
-   f4 vu = vld(grbuf + 18 + i);
-   f4 vd = vld(grbuf + 14 - i);
-   f4 vc0 = vld(aa_coeffs[0] + i);
-   f4 vc1 = vld(aa_coeffs[1] + i);
-   vd = vrev(vd);
-   vstore(grbuf + 18 + i, vsub(vmul(vu, vc0), vmul(vd, vc1)));
-   vd = vadd(vmul(vu, vc1), vmul(vd, vc0));
-   vstore(grbuf + 14 - i, vrev(vd));
-  }
+  f8 up = load8(grbuf + 18), down = load8(grbuf + 10);
+  down = __builtin_shufflevector(down, down, 7, 6, 5, 4, 3, 2, 1, 0);
+  f8 uc = up * aa_cos, ds = down * aa_sin, us = up * aa_sin, dc = down * aa_cos;
+  store8(grbuf + 18, uc - ds);
+  down = us + dc;
+  store8(grbuf + 10, __builtin_shufflevector(down, down, 7, 6, 5, 4, 3, 2, 1, 0));
  }
 }
-static void l3_dct9(float *y) {
- float s0, s1, s2, s3, s4, s5, s6, s7, s8, t0, t2, t4;
+static void l3_dct9(f8 *y) {
+ f8 s0, s1, s2, s3, s4, s5, s6, s7, s8, t0, t2, t4;
  s0 = y[0];
  s2 = y[2];
  s4 = y[4];
@@ -615,18 +606,36 @@ static void l3_dct9(float *y) {
  y[8] = s4 + s7;
 }
 static void l3_imdct36(float *grbuf, float *overlap, const float *window, int nbands) {
- int i, j;
+ int i, j, k;
  static const float twid9[18] = {0.73727734f, 0.79335334f, 0.84339145f, 0.88701083f, 0.92387953f, 0.95371695f, 0.97629601f, 0.99144486f, 0.99904822f,
                                  0.67559021f, 0.60876143f, 0.53729961f, 0.46174861f, 0.38268343f, 0.30070580f, 0.21643961f, 0.13052619f, 0.04361938f};
- for(j = 0; j < nbands; j++, grbuf += 18, overlap += 9) {
-  float co[9], si[9];
-  co[0] = -grbuf[0];
-  si[0] = grbuf[17];
+ for(j = 0; j < nbands; j += 8) {
+  f8 x[18], co[9], si[9], ovl[9], sum;
+  float *g[8], *o[8];
+  for(k = 0; k < 8; k++) {
+   int band = j + (j + k < nbands ? k : k % (nbands - j));
+   g[k] = grbuf + 18 * band;
+   o[k] = overlap + 9 * band;
+  }
+  for(i = 0; i < 16; i += 4) {
+   for(k = 0; k < 4; k++) x[i + k] = loadlr(g[k] + i, g[k + 4] + i);
+   turn4(x + i);
+  }
+  for(i = 0; i < 8; i += 4) {
+   for(k = 0; k < 4; k++) ovl[i + k] = loadlr(o[k] + i, o[k + 4] + i);
+   turn4(ovl + i);
+  }
+  for(k = 0; k < 8; k++) {
+   x[16][k] = g[k][16];
+   si[0][k] = g[k][17];
+   ovl[8][k] = o[k][8];
+  }
+  co[0] = -x[0];
   for(i = 0; i < 4; i++) {
-   si[8 - 2 * i] = grbuf[4 * i + 1] - grbuf[4 * i + 2];
-   co[1 + 2 * i] = grbuf[4 * i + 1] + grbuf[4 * i + 2];
-   si[7 - 2 * i] = grbuf[4 * i + 4] - grbuf[4 * i + 3];
-   co[2 + 2 * i] = -(grbuf[4 * i + 3] + grbuf[4 * i + 4]);
+   si[8 - 2 * i] = x[4 * i + 1] - x[4 * i + 2];
+   co[1 + 2 * i] = x[4 * i + 1] + x[4 * i + 2];
+   si[7 - 2 * i] = x[4 * i + 4] - x[4 * i + 3];
+   co[2 + 2 * i] = -(x[4 * i + 3] + x[4 * i + 4]);
   }
   l3_dct9(co);
   l3_dct9(si);
@@ -634,27 +643,34 @@ static void l3_imdct36(float *grbuf, float *overlap, const float *window, int nb
   si[3] = -si[3];
   si[5] = -si[5];
   si[7] = -si[7];
-  i = 0;
-  for(; i < 8; i += 4) {
-   f4 vovl = vld(overlap + i);
-   f4 vc = vld(co + i);
-   f4 vs = vld(si + i);
-   f4 vr0 = vld(twid9 + i);
-   f4 vr1 = vld(twid9 + 9 + i);
-   f4 vw0 = vld(window + i);
-   f4 vw1 = vld(window + 9 + i);
-   f4 vsum = vadd(vmul(vc, vr1), vmul(vs, vr0));
-   vstore(overlap + i, vsub(vmul(vc, vr0), vmul(vs, vr1)));
-   vstore(grbuf + i, vsub(vmul(vovl, vw0), vmul(vsum, vw1)));
-   vsum = vadd(vmul(vovl, vw1), vmul(vsum, vw0));
-   vstore(grbuf + 14 - i, vrev(vsum));
+  for(i = 0; i < 8; i++) {
+   f8 cr = co[i] * twid9[9 + i], sr = si[i] * twid9[i];
+   sum = cr + sr;
+   f8 ow = ovl[i] * window[i], sw = sum * window[9 + i];
+   x[i] = ow - sw;
+   ow = ovl[i] * window[9 + i];
+   sw = sum * window[i];
+   x[17 - i] = ow + sw;
+   cr = co[i] * twid9[i];
+   sr = si[i] * twid9[9 + i];
+   ovl[i] = cr - sr;
   }
-  for(; i < 9; i++) {
-   float ovl = overlap[i];
-   float sum = co[i] * twid9[9 + i] + si[i] * twid9[0 + i];
-   overlap[i] = co[i] * twid9[0 + i] - si[i] * twid9[9 + i];
-   grbuf[i] = ovl * window[0 + i] - sum * window[9 + i];
-   grbuf[17 - i] = ovl * window[9 + i] + sum * window[0 + i];
+  sum = co[8] * twid9[17] + si[8] * twid9[8];
+  x[8] = ovl[8] * window[8] - sum * window[17];
+  x[9] = ovl[8] * window[17] + sum * window[8];
+  ovl[8] = co[8] * twid9[8] - si[8] * twid9[17];
+  for(i = 0; i < 16; i += 4) {
+   turn4(x + i);
+   for(k = 0; k < 4; k++) storelr(g[k] + i, g[k + 4] + i, x[i + k]);
+  }
+  for(i = 0; i < 8; i += 4) {
+   turn4(ovl + i);
+   for(k = 0; k < 4; k++) storelr(o[k] + i, o[k + 4] + i, ovl[i + k]);
+  }
+  for(k = 0; k < 8; k++) {
+   g[k][16] = x[16][k];
+   g[k][17] = x[17][k];
+   o[k][8] = ovl[8][k];
   }
  }
 }
@@ -689,11 +705,6 @@ static void l3_imdct_short(float *grbuf, float *overlap, int nbands) {
   l3_imdct12(tmp + 1, grbuf + 12, overlap + 6);
   l3_imdct12(tmp + 2, overlap, overlap + 6);
  }
-}
-static void l3_flip_sign(float *grbuf) {
- int b, i;
- for(b = 0, grbuf += 18; b < 32; b += 2, grbuf += 36)
-  for(i = 1; i < 18; i += 2) grbuf[i] = -grbuf[i];
 }
 static void l3_imdct(float *grbuf, float *overlap, unsigned block_kind, unsigned n_long_bands) {
  static const float mdct_window[2][18] = {{0.99904822f, 0.99144486f, 0.97629601f, 0.95371695f, 0.92387953f, 0.88701083f, 0.84339145f, 0.79335334f, 0.73727734f, 0.04361938f,
@@ -742,115 +753,115 @@ static void l3_decode_granule(mp3_layer3 *h, mp3_scratch *s, granule *gr_info, i
   int n_long_bands = (gr_info->mixed_block ? 2 : 0) << (int)((head_rate_idx(h->header) + (((h->header[1] >> 3) & 1) + ((h->header[1] >> 4) & 1)) * 3) == 2);
   if(gr_info->n_short_sfb) {
    aa_bands = n_long_bands - 1;
-   l3_reorder(s->grbuf[ch] + n_long_bands * 18, s->syn[0], gr_info->sfbtab + gr_info->n_long_sfb);
+   l3_reorder(s->grbuf[ch] + n_long_bands * 18, gr_info->sfbtab + gr_info->n_long_sfb);
   }
   l3_antialias(s->grbuf[ch], aa_bands);
   l3_imdct(s->grbuf[ch], h->mdct_overlap[ch], gr_info->block_kind, (unsigned)n_long_bands);
-  l3_flip_sign(s->grbuf[ch]);
  }
 }
-[[gnu::always_inline]] static inline void dct_store(float *p, f4 v, bool narrow) {
- if(narrow) vstore2(p, v);
- else vstore(p, v);
+static f8 mp3_pair(const float *left, const float *right, int band) {
+ static const f8 flip = {1, 1, -1, -1, 1, 1, -1, -1};
+ f8 v = loadlr(left + 18 * band, right + 18 * band);
+ v = __builtin_shufflevector(v, v, 0, 4, 1, 5, 2, 6, 3, 7);
+ return band & 1 ? v * flip : v;
 }
-[[gnu::always_inline]] static inline void dct_output(float *y, const f4 t[4][8], bool narrow) {
- for(int i = 0; i < 7; ++i, y += 72) {
-  const f4 s = vadd(t[3][i], t[3][i + 1]);
-  dct_store(y, t[0][i], narrow);
-  dct_store(y + 18, vadd(t[2][i], s), narrow);
-  dct_store(y + 36, vadd(t[1][i], t[1][i + 1]), narrow);
-  dct_store(y + 54, vadd(t[2][i + 1], s), narrow);
- }
- dct_store(y, t[0][7], narrow);
- dct_store(y + 18, vadd(t[2][7], t[3][7]), narrow);
- dct_store(y + 36, t[1][7], narrow);
- dct_store(y + 54, t[3][7], narrow);
-}
-static void mp3_dct2(float *grbuf, int n) {
+static void mp3_dct2(const float *left, const float *right, float *out) {
  static const float sec_table[24] = {10.19000816f, 0.50060302f, 0.50241929f, 3.40760851f, 0.50547093f, 0.52249861f, 2.05778098f, 0.51544732f,
                                      0.56694406f,  1.48416460f, 0.53104258f, 0.64682180f, 1.16943991f, 0.55310392f, 0.78815460f, 0.97256821f,
                                      0.58293498f,  1.06067765f, 0.83934963f, 0.62250412f, 1.72244716f, 0.74453628f, 0.67480832f, 5.10114861f};
- int i, k = 0;
- for(; k < n; k += 4) {
-  f4 t[4][8], *x;
-  float *y = grbuf + k;
+ int i, k;
+ for(k = 0; k < 18; k += 4) {
+  f8 t[4][8], *x;
+  float *y = out + 2 * k;
   for(x = t[0], i = 0; i < 8; i++, x++) {
-   f4 x0 = vld(&y[i * 18]);
-   f4 x1 = vld(&y[(15 - i) * 18]);
-   f4 x2 = vld(&y[(16 + i) * 18]);
-   f4 x3 = vld(&y[(31 - i) * 18]);
-   f4 t0 = vadd(x0, x3);
-   f4 t1 = vadd(x1, x2);
-   f4 t2 = vmul_s(vsub(x1, x2), sec_table[3 * i + 0]);
-   f4 t3 = vmul_s(vsub(x0, x3), sec_table[3 * i + 1]);
-   x[0] = vadd(t0, t1);
-   x[8] = vmul_s(vsub(t0, t1), sec_table[3 * i + 2]);
-   x[16] = vadd(t3, t2);
-   x[24] = vmul_s(vsub(t3, t2), sec_table[3 * i + 2]);
+   f8 x0 = mp3_pair(left + k, right + k, i);
+   f8 x1 = mp3_pair(left + k, right + k, 15 - i);
+   f8 x2 = mp3_pair(left + k, right + k, 16 + i);
+   f8 x3 = mp3_pair(left + k, right + k, 31 - i);
+   f8 t0 = x0 + x3;
+   f8 t1 = x1 + x2;
+   f8 t2 = (x1 - x2) * sec_table[3 * i + 0];
+   f8 t3 = (x0 - x3) * sec_table[3 * i + 1];
+   x[0] = t0 + t1;
+   x[8] = (t0 - t1) * sec_table[3 * i + 2];
+   x[16] = t3 + t2;
+   x[24] = (t3 - t2) * sec_table[3 * i + 2];
   }
   for(x = t[0], i = 0; i < 4; i++, x += 8) {
-   f4 x0 = x[0], x1 = x[1], x2 = x[2], x3 = x[3], x4 = x[4], x5 = x[5], x6 = x[6], x7 = x[7], xt;
-   xt = vsub(x0, x7);
-   x0 = vadd(x0, x7);
-   x7 = vsub(x1, x6);
-   x1 = vadd(x1, x6);
-   x6 = vsub(x2, x5);
-   x2 = vadd(x2, x5);
-   x5 = vsub(x3, x4);
-   x3 = vadd(x3, x4);
-   x4 = vsub(x0, x3);
-   x0 = vadd(x0, x3);
-   x3 = vsub(x1, x2);
-   x1 = vadd(x1, x2);
-   x[0] = vadd(x0, x1);
-   x[4] = vmul_s(vsub(x0, x1), 0.70710677f);
-   x5 = vadd(x5, x6);
-   x6 = vmul_s(vadd(x6, x7), 0.70710677f);
-   x7 = vadd(x7, xt);
-   x3 = vmul_s(vadd(x3, x4), 0.70710677f);
-   x5 = vsub(x5, vmul_s(x7, 0.198912367f));
-   x7 = vadd(x7, vmul_s(x5, 0.382683432f));
-   x5 = vsub(x5, vmul_s(x7, 0.198912367f));
-   x0 = vsub(xt, x6);
-   xt = vadd(xt, x6);
-   x[1] = vmul_s(vadd(xt, x7), 0.50979561f);
-   x[2] = vmul_s(vadd(x4, x3), 0.54119611f);
-   x[3] = vmul_s(vsub(x0, x5), 0.60134488f);
-   x[5] = vmul_s(vadd(x0, x5), 0.89997619f);
-   x[6] = vmul_s(vsub(x4, x3), 1.30656302f);
-   x[7] = vmul_s(vsub(xt, x7), 2.56291556f);
+   f8 x0 = x[0], x1 = x[1], x2 = x[2], x3 = x[3], x4 = x[4], x5 = x[5], x6 = x[6], x7 = x[7], xt, m;
+   xt = x0 - x7;
+   x0 = x0 + x7;
+   x7 = x1 - x6;
+   x1 = x1 + x6;
+   x6 = x2 - x5;
+   x2 = x2 + x5;
+   x5 = x3 - x4;
+   x3 = x3 + x4;
+   x4 = x0 - x3;
+   x0 = x0 + x3;
+   x3 = x1 - x2;
+   x1 = x1 + x2;
+   x[0] = x0 + x1;
+   x[4] = (x0 - x1) * 0.70710677f;
+   x5 = x5 + x6;
+   x6 = (x6 + x7) * 0.70710677f;
+   x7 = x7 + xt;
+   x3 = (x3 + x4) * 0.70710677f;
+   m = x7 * 0.198912367f;
+   x5 -= m;
+   m = x5 * 0.382683432f;
+   x7 += m;
+   m = x7 * 0.198912367f;
+   x5 -= m;
+   x0 = xt - x6;
+   xt = xt + x6;
+   x[1] = (xt + x7) * 0.50979561f;
+   x[2] = (x4 + x3) * 0.54119611f;
+   x[3] = (x0 - x5) * 0.60134488f;
+   x[5] = (x0 + x5) * 0.89997619f;
+   x[6] = (x4 - x3) * 1.30656302f;
+   x[7] = (xt - x7) * 2.56291556f;
   }
-  if(k > n - 3) dct_output(y, t, true);
-  else dct_output(y, t, false);
+  for(i = 0; i < 7; i++, y += 4 * synrow) {
+   f8 s = t[3][i] + t[3][i + 1];
+   store8(y, t[0][i]);
+   store8(y + synrow, t[2][i] + s);
+   store8(y + 2 * synrow, t[1][i] + t[1][i + 1]);
+   store8(y + 3 * synrow, t[2][1 + i] + s);
+  }
+  store8(y, t[0][7]);
+  store8(y + synrow, t[2][7] + t[3][7]);
+  store8(y + 2 * synrow, t[1][7]);
+  store8(y + 3 * synrow, t[3][7]);
  }
 }
-static float mp3_scale_pcm(float sample) { return sample * (1.f / 32768.f); }
-static void mp3_synth_pair(float *pcm, int nch, const float *z) {
- float a;
- a = (z[14 * 64] - z[0]) * 29;
- a += (z[1 * 64] + z[13 * 64]) * 213;
- a += (z[12 * 64] - z[2 * 64]) * 459;
- a += (z[3 * 64] + z[11 * 64]) * 2037;
- a += (z[10 * 64] - z[4 * 64]) * 5153;
- a += (z[5 * 64] + z[9 * 64]) * 6574;
- a += (z[8 * 64] - z[6 * 64]) * 37489;
- a += z[7 * 64] * 75038;
- pcm[0] = mp3_scale_pcm(a);
- z += 2;
- a = z[14 * 64] * 104;
- a += z[12 * 64] * 1567;
- a += z[10 * 64] * 9727;
- a += z[8 * 64] * 64019;
- a += z[6 * 64] * -9975;
- a += z[4 * 64] * -45;
- a += z[2 * 64] * 146;
- a += z[0 * 64] * -5;
- pcm[16 * nch] = mp3_scale_pcm(a);
+static f8 pairsat(const float *pairs, int i) { return load8(pairs + 2 * i); }
+static void mp3_put(float *pcm, int nch, f8 v) {
+ for(int i = 0; i < 4; i++, pcm += 32 * nch) {
+  if(nch == 2) memcpy(pcm, (float *)&v + 2 * i, 2 * sizeof(float));
+  else pcm[0] = v[2 * i];
+ }
 }
-static void mp3_synth(float *xl, float *dstl, int nch, float *lins) {
- int i;
- float *xr = xl + 576 * (nch - 1);
- float *dstr = dstl + (nch - 1);
+static void synthmid(float *pcm, int nch, const float *low, const float *mid) {
+ f8 a = (pairsat(mid, 14) - pairsat(mid, 0)) * 29, b = pairsat(low, 14) * 104;
+ a += (pairsat(mid, 1) + pairsat(mid, 13)) * 213;
+ a += (pairsat(mid, 12) - pairsat(mid, 2)) * 459;
+ a += (pairsat(mid, 3) + pairsat(mid, 11)) * 2037;
+ a += (pairsat(mid, 10) - pairsat(mid, 4)) * 5153;
+ a += (pairsat(mid, 5) + pairsat(mid, 9)) * 6574;
+ a += (pairsat(mid, 8) - pairsat(mid, 6)) * 37489;
+ a += pairsat(mid, 7) * 75038;
+ b += pairsat(low, 12) * 1567;
+ b += pairsat(low, 10) * 9727;
+ b += pairsat(low, 8) * 64019;
+ b += pairsat(low, 6) * -9975;
+ b += pairsat(low, 4) * -45;
+ b += pairsat(low, 2) * 146;
+ b += pairsat(low, 0) * -5;
+ mp3_put(pcm, nch, a * pcmscale);
+ mp3_put(pcm + 16 * nch, nch, b * pcmscale);
+}
+static void mp3_synth(float syn[32][synrow], int slots, int nch, float *pcm) {
  static const float synth_window[] = {
  -1,   26,   -31,   208,  218,   401,   -519,   2063,  2000, 4788, -5517, 7134, 5959,  35640, -39336, 74992, -1,   24,   -35,   202,  222,   347,   -581,   2080,
  1952, 4425, -5879, 7640, 5288,  33791, -41176, 74856, -1,   21,   -38,   196,  225,   294,   -645,   2087,  1893, 4063, -6237, 8092, 4561,  31947, -43006, 74630,
@@ -862,79 +873,33 @@ static void mp3_synth(float *xl, float *dstl, int nch, float *lins) {
  970,  1388, -8755, 9935, -3300, 17799, -56778, 69679, -3,   8,    -79,   132,  200,   -57,   -1283,  1817,  794,  1095, -8998, 9966, -4533, 16155, -58333, 68692,
  -4,   7,    -85,   125,  189,   -83,   -1356,  1759,  605,  814,  -9219, 9959, -5818, 14548, -59838, 67629, -4,   7,    -91,   117,  177,   -106,  -1428,  1698,
  402,  545,  -9416, 9916, -7154, 12980, -61289, 66494, -5,   6,    -97,   111,  163,   -127,  -1498,  1634,  185,  288,  -9585, 9838, -8540, 11455, -62684, 65290};
- float *zlin = lins + 15 * 64;
- const float *w = synth_window;
- zlin[4 * 15] = xl[18 * 16];
- zlin[4 * 15 + 1] = xr[18 * 16];
- zlin[4 * 15 + 2] = xl[0];
- zlin[4 * 15 + 3] = xr[0];
- zlin[4 * 31] = xl[1 + 18 * 16];
- zlin[4 * 31 + 1] = xr[1 + 18 * 16];
- zlin[4 * 31 + 2] = xl[1];
- zlin[4 * 31 + 3] = xr[1];
- if(nch == 2) {
-  mp3_synth_pair(dstr, nch, lins + 4 * 15 + 1);
-  mp3_synth_pair(dstr + 32 * nch, nch, lins + 4 * 15 + 64 + 1);
- }
- mp3_synth_pair(dstl, nch, lins + 4 * 15);
- mp3_synth_pair(dstl + 32 * nch, nch, lins + 4 * 15 + 64);
- for(i = 14; i >= 0; i--) {
-#define vload(k) \
- f4 w0 = vset(*w++); \
- f4 w1 = vset(*w++); \
- f4 vz = vld(&zlin[4 * i - 64 * k]); \
- f4 vy = vld(&zlin[4 * i - 64 * (15 - k)]);
-#define v1(k) \
- { \
-  vload(k) b = vadd(b, vadd(vmul(vz, w1), vmul(vy, w0))); \
-  a = vadd(a, vsub(vmul(vz, w0), vmul(vy, w1))); \
- }
-#define v2(k) \
- { \
-  vload(k) b = vadd(b, vadd(vmul(vz, w1), vmul(vy, w0))); \
-  a = vadd(a, vsub(vmul(vy, w1), vmul(vz, w0))); \
- }
-  f4 a, b;
-  zlin[4 * i] = xl[18 * (31 - i)];
-  zlin[4 * i + 1] = xr[18 * (31 - i)];
-  zlin[4 * i + 2] = xl[1 + 18 * (31 - i)];
-  zlin[4 * i + 3] = xr[1 + 18 * (31 - i)];
-  zlin[4 * i + 64] = xl[1 + 18 * (1 + i)];
-  zlin[4 * i + 64 + 1] = xr[1 + 18 * (1 + i)];
-  zlin[4 * i - 64 + 2] = xl[18 * (1 + i)];
-  zlin[4 * i - 64 + 3] = xr[18 * (1 + i)];
-  {
-   vload(0) b = vadd(vmul(vz, w1), vmul(vy, w0));
-   a = vsub(vmul(vz, w0), vmul(vy, w1));
-  }
-  v2(1) v1(2) v2(3) v1(4) v2(5) v1(6) v2(7) {
-   const f4 scale_table = vset(1.0f / 32768.0f);
-   a = vmul(a, scale_table);
-   b = vmul(b, scale_table);
-   if(nch == 2) {
-    vstore2(dstl + (15 - i) * 2, a);
-    vstore2(dstl + (17 + i) * 2, b);
-    vstore_high(dstl + (47 - i) * 2, a);
-    vstore_high(dstl + (49 + i) * 2, b);
-   } else {
-    vstore_lane(dstl + 15 - i, a, 0);
-    vstore_lane(dstl + 17 + i, b, 0);
-    vstore_lane(dstl + 47 - i, a, 2);
-    vstore_lane(dstl + 49 + i, b, 2);
+ for(int j = 0; j < slots; j += 4) {
+  const int slot = mp3_min(j, slots - 4);
+  float *mid = pcm + nch * (32 * slot + 16);
+  const float *w = synth_window;
+  synthmid(mid - 16 * nch, nch, syn[0] + 2 * slot, syn[16] + 2 * slot);
+  for(int i = 15; i > 0; i--) {
+   const float *low = syn[i] + 2 * slot, *high = syn[32 - i] + 2 * slot;
+   f8 a = -(f8){}, b = a;
+   for(int k = 0; k < 8; k += 2, w += 4) {
+    f8 z = pairsat(high, 15 - k), y = pairsat(low, k);
+    f8 zw = z * w[1], yw = y * w[0];
+    b += zw + yw;
+    zw = z * w[0];
+    yw = y * w[1];
+    a += zw - yw;
+    z = pairsat(low, 14 - k);
+    y = pairsat(high, k + 1);
+    zw = z * w[3];
+    yw = y * w[2];
+    b += zw + yw;
+    zw = z * w[2];
+    yw = y * w[3];
+    a += yw - zw;
    }
+   mp3_put(mid - nch * i, nch, a * pcmscale);
+   mp3_put(mid + nch * i, nch, b * pcmscale);
   }
- }
-}
-static void mp3_synth_granule(float *qmf_state, float *grbuf, int nbands, int nch, float *pcm, float *lins) {
- int i;
- for(i = 0; i < nch; i++) mp3_dct2(grbuf + 576 * i, nbands);
- memcpy(lins, qmf_state, sizeof(float) * 15 * 64);
- memset(lins + 15 * 64, 0, sizeof(float) * 64 * (size_t)nbands);
- for(i = 0; i < nbands; i += 2) mp3_synth(grbuf + i, pcm + 32 * nch * i, nch, lins + i * 64);
- if(nch == 1) {
-  for(i = 0; i < 15 * 64; i += 2) qmf_state[i] = lins[nbands * 64 + i];
- } else {
-  memcpy(qmf_state, lins + nbands * 64, sizeof(float) * 15 * 64);
  }
 }
 static int head_null_tag(const uint8_t *hdr, int bytes_left) { return (!hdr[0] && !hdr[1] && !hdr[2] && !hdr[3]) || (bytes_left == 128 && !memcmp(hdr, "TAG", 3)); }
@@ -996,7 +961,7 @@ const uint8_t *l3_find_header(const uint8_t *input, int size, l3_header *header)
 bool headers_match(const uint8_t first[4], const uint8_t second[4]) { return head_same(first, second); }
 void l3_init(mp3_layer3 *dec) { dec->header[0] = 0; }
 int l3_decode(mp3_layer3 *dec, const uint8_t *mp3, int mp3_bytes, float *pcm, l3_frame_info *info) {
- int i = 0, igr, frame_size = 0, success = 1;
+ int i = 0, frame_size = 0, success = 1;
  const uint8_t *hdr;
  bitstream bs_frame[1];
  mp3_scratch scratch;
@@ -1035,11 +1000,15 @@ int l3_decode(mp3_layer3 *dec, const uint8_t *mp3, int mp3_bytes, float *pcm, l3
  }
  success = l3_load_reservoir(dec, bs_frame, &scratch, main_data_begin);
  if(success) {
-  for(igr = 0; igr < (head_mpeg1(hdr) ? 2 : 1); igr++, pcm += 576 * info->channels) {
+  const int nch = info->channels, slots = head_mpeg1(hdr) ? 36 : 18;
+  for(int band = 0; band < 32; band++) memcpy(scratch.syn[band], dec->qmf_state[band], sizeof(dec->qmf_state[band]));
+  for(int slot = 0; slot < slots; slot += 18) {
    memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
-   l3_decode_granule(dec, &scratch, scratch.gr_info + igr * info->channels, info->channels);
-   mp3_synth_granule(dec->qmf_state, scratch.grbuf[0], 18, info->channels, pcm, scratch.syn[0]);
+   l3_decode_granule(dec, &scratch, scratch.gr_info + slot / 18 * nch, nch);
+   mp3_dct2(scratch.grbuf[0], scratch.grbuf[nch - 1], scratch.syn[0] + 2 * (15 + slot));
   }
+  mp3_synth(scratch.syn, slots, nch, pcm);
+  for(int band = 0; band < 32; band++) memcpy(dec->qmf_state[band], scratch.syn[band] + 2 * slots, sizeof(dec->qmf_state[band]));
  }
  l3_save_reservoir(dec, &scratch);
  return success * (int)head_samples(dec->header);

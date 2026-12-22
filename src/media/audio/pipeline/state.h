@@ -22,7 +22,6 @@ typedef struct audio_fx {
  int32_t volume_percent;
 } audio_fx;
 typedef struct encode_buffers {
- float input[mixed_samples];
  uint8_t encoded[opus_enc_max];
  audio_fx fade_to;
 } encode_buffers;
@@ -55,8 +54,6 @@ struct media_pipeline {
  float last_input[pcm_channels];
  int32_t opus_bitrate;
  uint32_t fade_length;
- float *decoded;
- size_t decoded_cap;
  float *pending;
  size_t pending_cap;
  encode_buffers *enc_buffers;

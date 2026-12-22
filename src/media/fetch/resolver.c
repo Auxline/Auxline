@@ -35,6 +35,7 @@ struct media_resolver {
  resolver_task **tail;
  size_t queued;
  size_t active;
+ size_t idle;
  uint64_t accepted;
  uint64_t rejected;
  uint64_t processed;
@@ -128,7 +129,9 @@ static int resolver_worker(void *context) {
  media_resolver *resolver = slot->resolver;
  for(;;) {
   mtx_lock(&resolver->mutex);
+  ++resolver->idle;
   while(!resolver->head && !atomic_load_explicit(&resolver->stopping, memory_order_acquire)) (void)cnd_wait(&resolver->ready, &resolver->mutex);
+  --resolver->idle;
   if(atomic_load_explicit(&resolver->stopping, memory_order_acquire)) {
    mtx_unlock(&resolver->mutex);
    break;
@@ -150,6 +153,13 @@ static int resolver_worker(void *context) {
  }
  return 0;
 }
+static bool addworker(media_resolver *resolver) {
+ resolver_slot *slot = &resolver->workers[resolver->workers_started];
+ slot->resolver = resolver;
+ if(thrd_create(&slot->thread, resolver_worker, slot) != thrd_success) return false;
+ ++resolver->workers_started;
+ return true;
+}
 media_result resolver_create(media_catalog *catalog, struct ws_server *server, media_resolver **out) {
  *out = nullptr;
  media_resolver *resolver = calloc(1, sizeof(*resolver));
@@ -161,14 +171,9 @@ media_result resolver_create(media_catalog *catalog, struct ws_server *server, m
  resolver->tail = &resolver->head;
  mtx_init(&resolver->mutex, mtx_plain);
  cnd_init(&resolver->ready);
- for(size_t index = 0; index < _Countof(resolver->workers); ++index) {
-  resolver_slot *slot = &resolver->workers[index];
-  slot->resolver = resolver;
-  if(thrd_create(&slot->thread, resolver_worker, slot) != thrd_success) {
-   resolver_release(resolver);
-   return result_oom;
-  }
-  ++resolver->workers_started;
+ if(!addworker(resolver)) {
+  resolver_free(resolver);
+  return result_oom;
  }
  *out = resolver;
  return result_ok;
@@ -205,6 +210,7 @@ media_result resolver_resolve(media_resolver *resolver, strview identifier, canc
   ++resolver->queued;
   ++resolver->accepted;
   task = nullptr;
+  if(resolver->idle < resolver->queued && resolver->workers_started < _Countof(resolver->workers)) addworker(resolver);
   cnd_signal(&resolver->ready);
  }
  mtx_unlock(&resolver->mutex);

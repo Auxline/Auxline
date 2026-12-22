@@ -5,10 +5,10 @@
 struct voicewake {
  atomic_uint references;
  atomic_uint_fast64_t state;
- void (*ready)(voicewake *);
+ void (*ready)(voicewake *, bool);
  void *context;
 };
-voicewake *wake_create(void (*ready)(voicewake *), void *context) {
+voicewake *wake_create(void (*ready)(voicewake *, bool), void *context) {
  voicewake *signal = calloc(1, sizeof(*signal));
  if(!signal) return nullptr;
  atomic_init(&signal->state, 0);
@@ -26,7 +26,7 @@ void wake_unbind(voicewake *signal) { signal->context = nullptr; }
 uint64_t wake_gen(const voicewake *signal) { return atomic_load_explicit(&signal->state, memory_order_acquire) >> 1U; }
 bool wake_arm(voicewake *signal, uint64_t generation) { return (atomic_fetch_or_explicit(&signal->state, 1, memory_order_acq_rel) >> 1U) == generation; }
 void wake_disarm(voicewake *signal) { atomic_fetch_and_explicit(&signal->state, ~UINT64_C(1), memory_order_relaxed); }
-void wake_notify(voicewake *signal) {
+void wake_notify(voicewake *signal, bool now) {
  const uint64_t state = atomic_fetch_add_explicit(&signal->state, 2, memory_order_release);
- if(state & 1U) signal->ready(signal);
+ if(now || state & 1U) signal->ready(signal, now);
 }

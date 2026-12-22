@@ -12,7 +12,7 @@ typedef struct l3_frame_info {
 } l3_frame_info;
 typedef struct mp3_layer3 {
  float mdct_overlap[2][9 * 32];
- float qmf_state[15 * 2 * 32];
+ float qmf_state[32][15 * 2];
  int reserv;
  int freebytes;
  unsigned char header[4];

@@ -58,14 +58,12 @@ static void compact(float *frames, size_t *read, size_t count) {
  *read = 0;
 }
 static bool input_room(stretcher *timescale, size_t count) {
- if(input_space(timescale) >= count) return true;
- if(8192UL - timescale->input_frames < count) return false;
- compact(timescale->input, &timescale->input_read, timescale->input_frames);
- return true;
+ if(timescale->input_read >= ts_step_out || input_space(timescale) < count) compact(timescale->input, &timescale->input_read, timescale->input_frames);
+ return input_space(timescale) >= count;
 }
 static float *output_add(stretcher *timescale, size_t count) {
- if(ts_out_cap - timescale->output_read - timescale->output_frames < count) compact(timescale->output, &timescale->output_read, timescale->output_frames);
- float *output = timescale->output + (timescale->output_read + timescale->output_frames) * 2U;
+ compact(timescale->output, &timescale->output_read, timescale->output_frames);
+ float *output = timescale->output + timescale->output_frames * 2U;
  timescale->output_frames += count;
  return output;
 }
@@ -77,10 +75,10 @@ static void input_consume(stretcher *timescale, size_t count) {
  timescale->continuation = timescale->continuation > count ? timescale->continuation - count : 0;
 }
 static size_t best_offset(const stretcher *timescale) {
- float tail_mono[ts_overlap];
+ double tail_mono[ts_overlap];
  static_assert(ts_match_span % 2U == 0 && ts_overlap % 2U == 0);
  double candidate_mono[2][ts_match_span / 2U];
- for(size_t frame = 0; frame < ts_overlap; ++frame) tail_mono[frame] = timescale->tail[frame * 2U] + timescale->tail[frame * 2U + 1U];
+ for(size_t frame = 0; frame < ts_overlap; ++frame) tail_mono[frame] = (double)(timescale->tail[frame * 2U] + timescale->tail[frame * 2U + 1U]);
  const float *input = timescale->input + timescale->input_read * 2U;
  for(size_t pair = 0; pair < ts_match_span / 2U; ++pair) {
   const float *samples = input + pair * 4U;
@@ -99,7 +97,7 @@ static size_t best_offset(const stretcher *timescale) {
   for(size_t vector = 0; vector < ts_match_group / 4U; ++vector) energy[vector] = (matchlanes){1e-9, 1e-9, 1e-9, 1e-9};
   for(size_t frame = 0; frame < ts_overlap; frame += 2) {
    const size_t start = (offset + frame) / 2U;
-   const double even_tail = (double)tail_mono[frame], odd_tail = (double)tail_mono[frame + 1U];
+   const double even_tail = tail_mono[frame], odd_tail = tail_mono[frame + 1U];
    for(size_t vector = 0; vector < ts_match_group / 4U; ++vector) {
     const size_t lane = start + vector * 4U;
     matchlanes even, odd;

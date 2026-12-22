@@ -2,34 +2,25 @@
 #pragma once
 #include "demux.h"
 #include "../audio/resampler.h"
-#include <stdlib.h>
 static inline void pcm_info_set(mediainfo *info, unsigned channels, int64_t duration) {
  info->codec = codec_pcm_f32;
  info->channels = channels;
  info->duration_ms = duration;
 }
+static thread_local float pktpcm[framesamples * 2];
 typedef struct pcm_cursor {
  resamp *resampler;
- float *packet;
  uint64_t input_samples, output_samples, position;
  unsigned channels;
+ bool render;
 } pcm_cursor;
-static inline void pcm_clear(pcm_cursor *p) {
- resampler_free(p->resampler);
- free(p->packet);
-}
 static inline mediastatus pcm_start(pcm_cursor *p, unsigned channels, unsigned rate, uint64_t input) {
  p->channels = channels > 2 ? 2 : channels;
  p->input_samples = input;
  p->output_samples = (input * pcm_rate + rate - 1u) / rate;
  if(p->output_samples > INT64_MAX) return invalid_media;
- const mediastatus status = resampler_create(rate, &p->resampler);
- if(status != media_ok) return status;
- if(rate != pcm_rate || channels > 2) {
-  p->packet = malloc((size_t)framesamples * p->channels * sizeof(*p->packet));
-  if(!p->packet) return media_oom;
- }
- return media_ok;
+ p->render = rate != pcm_rate || channels > 2;
+ return resampler_create(rate, &p->resampler);
 }
 static inline mediastatus pcm_slice(pcm_cursor *p, resampler_window *range, unsigned *count) {
  if(p->output_samples && p->position >= p->output_samples) return media_eof;
@@ -38,9 +29,9 @@ static inline mediastatus pcm_slice(pcm_cursor *p, resampler_window *range, unsi
  return get_window(p->resampler, p->output_samples ? p->input_samples : UINT64_MAX, p->position, *count, range);
 }
 static inline void pcm_finish(pcm_cursor *p, packet_view *packet, const float *data, resampler_window range, unsigned count) {
- if(p->packet) {
-  resampler_render(p->resampler, data, range, p->input_samples, p->channels, p->position, count, p->packet);
-  data = p->packet;
+ if(p->render) {
+  resampler_render(p->resampler, data, range, p->input_samples, p->channels, p->position, count, pktpcm);
+  data = pktpcm;
  }
  *packet = (packet_view){.data = data, .ts_samples = (int64_t)p->position, .frames = count};
  p->position += count;

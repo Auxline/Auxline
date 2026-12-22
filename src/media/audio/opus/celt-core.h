@@ -3,6 +3,7 @@
 #include "celt.h"
 #include "dct.h"
 #include "mdct.h"
+#include "../vec.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -11,17 +12,17 @@ enum { m = no_bands };
 static const int edge[m + 1] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 34, 40, 48, 60, 78, 100};
 static const uint8_t band_logn[m] = {0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 16, 16, 16, 21, 21, 24, 29, 34, 36};
 static const int norm_energy[m] = {103, 100, 92, 85, 81, 77, 72, 70, 78, 75, 73, 71, 78, 74, 69, 72, 70, 74, 76, 71, 60};
-static const uint8_t curve[][m] = {{0},
-                                   {90, 80, 75, 69, 63, 56, 49, 40, 34, 29, 20, 18, 10, 0, 0, 0, 0, 0, 0, 0, 0},
-                                   {110, 100, 90, 84, 78, 71, 65, 58, 51, 45, 39, 32, 26, 20, 12, 0, 0, 0, 0, 0, 0},
-                                   {118, 110, 103, 93, 86, 80, 75, 70, 65, 59, 53, 47, 40, 31, 23, 15, 4, 0, 0, 0, 0},
-                                   {126, 119, 112, 104, 95, 89, 83, 78, 72, 66, 60, 54, 47, 39, 32, 25, 17, 12, 1, 0, 0},
-                                   {134, 127, 120, 114, 103, 97, 91, 85, 78, 72, 66, 60, 54, 47, 41, 35, 29, 23, 16, 10, 1},
-                                   {144, 137, 130, 124, 113, 107, 101, 95, 88, 82, 76, 70, 64, 57, 51, 45, 39, 33, 26, 15, 1},
-                                   {152, 145, 138, 132, 123, 117, 111, 105, 98, 92, 86, 80, 74, 67, 61, 55, 49, 43, 36, 20, 1},
-                                   {162, 155, 148, 142, 133, 127, 121, 115, 108, 102, 96, 90, 84, 77, 71, 65, 59, 53, 46, 30, 1},
-                                   {172, 165, 158, 152, 143, 137, 131, 125, 118, 112, 106, 100, 94, 87, 81, 75, 69, 63, 56, 45, 20},
-                                   {200, 200, 200, 200, 200, 200, 200, 200, 198, 193, 188, 183, 178, 173, 168, 163, 158, 153, 148, 129, 104}};
+static const uint8_t curve[][24] = {{0},
+                                    {90, 80, 75, 69, 63, 56, 49, 40, 34, 29, 20, 18, 10, 0, 0, 0, 0, 0, 0, 0, 0},
+                                    {110, 100, 90, 84, 78, 71, 65, 58, 51, 45, 39, 32, 26, 20, 12, 0, 0, 0, 0, 0, 0},
+                                    {118, 110, 103, 93, 86, 80, 75, 70, 65, 59, 53, 47, 40, 31, 23, 15, 4, 0, 0, 0, 0},
+                                    {126, 119, 112, 104, 95, 89, 83, 78, 72, 66, 60, 54, 47, 39, 32, 25, 17, 12, 1, 0, 0},
+                                    {134, 127, 120, 114, 103, 97, 91, 85, 78, 72, 66, 60, 54, 47, 41, 35, 29, 23, 16, 10, 1},
+                                    {144, 137, 130, 124, 113, 107, 101, 95, 88, 82, 76, 70, 64, 57, 51, 45, 39, 33, 26, 15, 1},
+                                    {152, 145, 138, 132, 123, 117, 111, 105, 98, 92, 86, 80, 74, 67, 61, 55, 49, 43, 36, 20, 1},
+                                    {162, 155, 148, 142, 133, 127, 121, 115, 108, 102, 96, 90, 84, 77, 71, 65, 59, 53, 46, 30, 1},
+                                    {172, 165, 158, 152, 143, 137, 131, 125, 118, 112, 106, 100, 94, 87, 81, 75, 69, 63, 56, 45, 20},
+                                    {200, 200, 200, 200, 200, 200, 200, 200, 198, 193, 188, 183, 178, 173, 168, 163, 158, 153, 148, 129, 104}};
 static float mix_weights[no_samples];
 static int min(int a, int b) { return a < b ? a : b; }
 static int max(int a, int b) { return a > b ? a : b; }
@@ -381,18 +382,35 @@ struct long_plan {
  struct plan band;
  int intensity, dual, anti;
 };
-static int offered_bits(int value, int threshold, int cap, int floor, bool *on) {
- if(!*on && value < threshold) return value >= floor ? floor : 0;
- *on = true;
- return min(value, cap);
+typedef int index8 [[gnu::vector_size(32)]];
+typedef uint8_t byte8 [[gnu::vector_size(8)]];
+static const index8 lanes = {0, 1, 2, 3, 4, 5, 6, 7};
+static index8 choose(index8 yes, index8 a, index8 b) { return (a & yes) | (b & ~yes); }
+union perband {
+ index8 row[3];
+ int at[24];
+};
+struct limits { union perband size, shift, cap, over, boost; };
+static void curvebits(const struct limits *l, int i, union perband *v) {
+ for(int k = 0; k < 3; k++) {
+  index8 t = l->cap.row[k];
+  if(i < 11) {
+   byte8 c;
+   __builtin_memcpy_inline(&c, curve[i] + 8 * k, sizeof c);
+   t = l->size.row[k] * __builtin_convertvector(c, index8) >> 2;
+  }
+  const index8 full = t + l->shift.row[k];
+  v->row[k] = full & (t > 0) & (full > 0);
+  if(i) v->row[k] += l->boost.row[k];
+ }
 }
-[[gnu::always_inline]] static inline int interpolated_bits(int bands, int mix, const int *base, const int *diff, const int *thr, const int *cap, int floor, int *levels) {
- bool on = false;
- int sum = 0;
- for(int j = bands - 1; j >= 0; --j) {
-  int bits = offered_bits(base[j] + mix * diff[j] / 64, thr[j], cap[j], floor, &on);
-  if(levels) levels[j] = bits;
-  sum += bits;
+static int clip(const struct limits *l, const union perband *v, int floor, union perband *out) {
+ int top = 0, sum = 0;
+ for(int k = 2; k >= 0 && !top; k--) top = __builtin_reduce_max((lanes + 8 * k + 1) & (v->row[k] > l->over.row[k]));
+ for(int k = 0; k < 3; k++) {
+  const index8 x = v->row[k], cap = l->cap.row[k];
+  out->row[k] = choose(lanes + 8 * k < top, choose(x < cap, x, cap), floor & (x >= floor));
+  sum += __builtin_reduce_add(out->row[k]);
  }
  return sum;
 }
@@ -413,43 +431,43 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
  total -= is;
  int ds = is && total >= 8 ? 8 : 0;
  total -= ds;
- int cap[m], thr[m], base[m], diff[m], alloc[m], table[12][m], start = 0;
+ struct limits l = {};
+ union perband base, next, v, alloc;
+ int start = 0;
  for(int j = 0; j < bands; j++) {
-  int w = c_width(j), n = w * unit, shift = (ch * n * (s->trim - 5 - lm) * (bands - 1 - j) * 8) >> 6;
-  if(n == 1) shift -= floor;
-  cap[j] = ch * n * (long_cap[2 * lm + ch - 1][j] + 64) / 4;
-  thr[j] = max(floor, 3 * n / 2);
-  for(int i = 0; i < 12; i++) {
-   int t = i == 11 ? cap[j] : ch * n * curve[i][j] / 4;
-   table[i][j] = t ? max(0, t + shift) : 0;
-  }
+  int n = c_width(j) * unit;
+  l.size.at[j] = ch * n;
+  l.shift.at[j] = ((l.size.at[j] * (s->trim - 5 - lm) * (bands - 1 - j) * 8) >> 6) - (n == 1 ? floor : 0);
+  l.cap.at[j] = l.size.at[j] * (long_cap[2 * lm + ch - 1][j] + 64) / 4;
+  l.over.at[j] = max(floor, 3 * n / 2) - 1;
+  l.boost.at[j] = s->boost[j];
   if(s->boost[j]) start = j;
  }
  int low = 0, high = 11;
  while(low + 1 < high) {
-  int i = (low + high) / 2, sum = 0;
-  bool on = false;
-  for(int j = bands - 1; j >= 0; --j) sum += offered_bits(table[i][j] + s->boost[j], thr[j], cap[j], floor, &on);
-  if(sum > total) high = i;
+  int i = (low + high) / 2;
+  curvebits(&l, i, &v);
+  if(clip(&l, &v, floor, &alloc) > total) high = i;
   else low = i;
  }
- for(int j = 0; j < bands; j++) {
-  base[j] = table[low][j] + (low ? s->boost[j] : 0);
-  diff[j] = max(0, table[high][j] + s->boost[j] - base[j]);
+ curvebits(&l, low, &base);
+ curvebits(&l, high, &next);
+ int a = 0, sum = 0;
+ for(int step = 64; step;) {
+  step /= 2;
+  for(int k = 0; k < 3; k++) {
+   const index8 rise = next.row[k] - base.row[k];
+   v.row[k] = base.row[k] + ((a + step) * (rise & (rise > 0)) >> 6);
+  }
+  sum = clip(&l, &v, floor, &alloc);
+  if(sum <= total) a += step;
  }
- int a = 0, b = 64;
- for(int it = 0; it < 6; ++it) {
-  int t = (a + b) / 2;
-  if(interpolated_bits(bands, t, base, diff, thr, cap, floor, nullptr) > total) b = t;
-  else a = t;
- }
- int sum = interpolated_bits(bands, a, base, diff, thr, cap, floor, alloc);
  int used = bands;
  for(; used > start + 1; used--) {
   int span = edge[used];
   int j = used - 1, left = total - sum, bulk = left / span, rem = left % span;
-  int bits = alloc[j] + bulk * c_width(j) + max(0, rem - edge[j]);
-  if(bits >= max(thr[j], floor + 8)) {
+  int bits = alloc.at[j] + bulk * c_width(j) + max(0, rem - edge[j]);
+  if(bits > max(l.over.at[j], floor + 7)) {
    if(writing) {
     bit(r, 1, 1);
     break;
@@ -458,10 +476,10 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
    sum += 8;
    bits -= 8;
   }
-  sum -= alloc[j] + is;
+  sum -= alloc.at[j] + is;
   if(is) is = lf[j];
-  alloc[j] = bits >= floor ? floor : 0;
-  sum += alloc[j] + is;
+  alloc.at[j] = bits >= floor ? floor : 0;
+  sum += alloc.at[j] + is;
  }
  if(used == start + 1) total += skip;
  if(is) {
@@ -485,7 +503,7 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
  for(int j = 0; j < used; j++) {
   int w = c_width(j), n = unit * w, t = min(rem, w);
   rem -= t;
-  int offered = alloc[j] + bulk * w + t + c, shape = min(offered, cap[j]);
+  int offered = alloc.at[j] + bulk * w + t + c, shape = min(offered, l.cap.at[j]);
   int den = ch * n + (ch == 2 && n > 2 && !result.dual && j < result.intensity), log = den * (band_logn[j] + 8 * lm), bias = log / 2 - 21 * den;
   if(n == 2) bias += 2 * den;
   int f = 0, prio = 1;
@@ -493,13 +511,13 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
   else {
    if(shape + bias < 16 * den) bias += log / 4;
    else if(shape + bias < 24 * den) bias += log / 8;
-   f = min(8, min(shape / floor, max(0, shape + bias + 4 * den) / (8 * den)));
+   f = min(8, min(shape >> (2 + ch), max(0, shape + bias + 4 * den) / (8 * den)));
    prio = f * 8 * den >= shape + bias;
   }
   int excess = offered - shape;
   shape -= floor * f;
   if(excess) {
-   int extra = min(excess / floor, 8 - f);
+   int extra = min(excess >> (2 + ch), 8 - f);
    f += extra;
    prio = floor * extra >= excess - c;
    excess -= floor * extra;
@@ -510,35 +528,34 @@ static struct long_plan allocation(struct prefix *s, bool prefer_dual) {
   c = excess;
  }
  for(int j = used; j < bands; j++) {
-  p->fine[j] = alloc[j] / floor;
-  p->prio[j] = alloc[j] < floor;
+  p->fine[j] = alloc.at[j] / floor;
+  p->prio[j] = alloc.at[j] < floor;
  }
  p->coded = used;
  p->balance = c;
  return result;
 }
 #include "lm3/spectrum.h"
-static void filter(const float *x, struct no_celt_filter f, float out[8]) {
+static f8 filter(const float *x, struct no_celt_filter f) {
  static const float a[3][3] = {{.306640625f, .217041015625f, .129638671875f}, {.4638671875f, .26806640625f, 0.f}, {.7998046875f, .10009765625f, 0.f}};
- if(!f.gain) {
-  memset(out, 0, 8 * sizeof *out);
-  return;
- }
+ if(!f.gain) return (f8){};
  const float *h = a[f.tap];
- x -= max(f.pitch, 15);
- for(int k = 0; k < 8; k++) out[k] = ((float)f.gain * .09375f) * (h[0] * x[k] + h[1] * (x[k - 1] + x[k + 1]) + h[2] * (x[k - 2] + x[k + 2]));
+ f8 v[5];
+ x -= max(f.pitch, 15) + 2;
+ for(int k = 0; k < 5; k++) v[k] = load8(x + k);
+ return ((float)f.gain * .09375f) * (h[0] * v[2] + h[1] * (v[1] + v[3]) + h[2] * (v[0] + v[4]));
 }
 static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n, float *pcm, int bands, int ch, int lm) {
  struct prefix p;
  if(read_prefix(payload, n, &p, bands, ch, lm)) return false;
  struct long_plan plan = allocation(&p, false);
- float x[2][960] = {};
+ float x[2][960];
  struct no_spectrum spectrum = st->spectrum;
  read_spectrum(&p, &plan, x, &spectrum);
  if(p.r.bad || tell(&p.r) > p.r.size * 8) return false;
  st->spectrum = spectrum;
  struct no_celt_filter next = {p.pitch, p.gain, p.tap};
- int blocks = 1 << lm, frames = 120 * blocks;
+ int blocks = 1 << lm, frames = 120 * blocks, filled = edge[bands] * blocks;
  const bool filtered = st->previous.gain || st->filter.gain || next.gain;
  const size_t keep = _Countof(st->history[0]) - (size_t)frames;
  float transformed[960];
@@ -548,6 +565,7 @@ static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n,
     const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + (float)norm_energy[j] / 16.f)) / 32768.f;
     for(int i = edge[j] * blocks; i < edge[j + 1] * blocks; i++) x[c][i] *= gain;
    }
+   memset(x[c] + filled, 0, (size_t)(frames - filled) * sizeof *x[c]);
    if(p.trans)
     for(int k = 0; k < blocks; k++) {
      float block[120];
@@ -566,19 +584,13 @@ static bool decode_celt_frame(struct no_celt *st, const uint8_t *payload, int n,
   else no_imdct_overlap(transformed, y, st->tail[c], frames);
   if(filtered) {
    for(int i = 0; i < frames; i += 8) {
-    float mix[8];
+    f8 mix;
     if(i < 2 * no_samples) {
      const bool first = i < no_samples;
-     const float *weights = mix_weights + (first ? i : i - no_samples);
-     float from[8], to[8];
-     filter(y + i, first ? st->previous : st->filter, from);
-     filter(y + i, first ? st->filter : next, to);
-     for(int k = 0; k < 8; k++) {
-      const float f = weights[k];
-      mix[k] = (1.f - f) * from[k] + f * to[k];
-     }
-    } else filter(y + i, next, mix);
-    for(int k = 0; k < 8; k++) y[i + k] += mix[k];
+     const f8 f = load8(mix_weights + (first ? i : i - no_samples));
+     mix = (1.f - f) * filter(y + i, first ? st->previous : st->filter) + f * filter(y + i, first ? st->filter : next);
+    } else mix = filter(y + i, next);
+    store8(y + i, load8(y + i) + mix);
    }
    memcpy(history, buf + frames, sizeof st->history[c]);
   }

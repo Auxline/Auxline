@@ -31,4 +31,5 @@ typedef struct aacdemux {
 } aacdemux;
 mediastatus aac_open_segments(aacdemux *state);
 mediastatus aac_open_fragments(aacdemux *state, const mp4_fragments *fragments);
-mediastatus aac_segment_sample(aacdemux *state, uint64_t frame, const uint8_t **data, size_t *size);
+mediastatus aac_segment_sample(aacdemux *state, uint64_t frame, const uint8_t **data, mp4_sample *entry);
+mediastatus aac_grow_input(aacdemux *state, size_t needed);

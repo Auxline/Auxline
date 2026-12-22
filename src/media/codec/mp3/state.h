@@ -27,7 +27,6 @@ typedef struct mp3decoder {
  size_t cache_offset;
  size_t cache_capacity;
  uint64_t cache_start;
- float pcm[mp3_frame_max * 2u];
  bool ended;
 } mp3decoder;
 mediastatus mp3_open(const demux_source *source, void *opaque, mediainfo *info);
