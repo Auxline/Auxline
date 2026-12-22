@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.3)
-project(Auxline VERSION 1.1.0 LANGUAGES C)
+project(Auxline VERSION 1.1.1 LANGUAGES C)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wmissing-prototypes -Wformat=2 -Wundef -Wcast-qual -Wdouble-promotion -Wvla -Watomic-implicit-seq-cst -Wshadow-header -Wtautological-type-limit-compare -Wimplicit-int-enum-cast -Werror -std=c2y -fdefer-ts -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
