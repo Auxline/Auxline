@@ -91,8 +91,10 @@ int voiceplay(voiceconn *v, int64_t now) {
  else if(v->streak > 0) v->streak = 0;
  const int tell = !sent || left <= 2 || v->streak < 16 ? 2 : 1;
  if(!sent) {
-  ++v->lost;
-  atomic_fetch_add_explicit(&totallost, 1, memory_order_relaxed);
+  if(!v->awaiting) {
+   ++v->lost;
+   atomic_fetch_add_explicit(&totallost, 1, memory_order_relaxed);
+  }
   return tell;
  }
  if(f->watch) stuttersent(v, now, f->end_ms);

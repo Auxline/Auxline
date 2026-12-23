@@ -187,7 +187,7 @@ void deckapply(Deck *d, plr *next) {
  plrfree(old);
 }
 static void countminute(Deck *d, const voicestat *s, int64_t now) {
- d->steady &= !d->now->paused && d->pipe && s->ready;
+ d->steady &= !d->now->paused && d->pipe && s->ready && !s->waitdave;
  if(now - d->minuteat < 60000) return;
  atomic_store_explicit(&d->minute, d->steady ? (s->sent - d->minutesent) << 32 | (s->lost - d->minutelost) : 0, memory_order_relaxed);
  d->minuteat = now;
