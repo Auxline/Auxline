@@ -3,6 +3,8 @@
 #include "fxnames.h"
 #include "text.h"
 #include "config.h"
+#include <arpa/inet.h>
+#include <endian.h>
 #include <errno.h>
 #include <stdio.h>
 enum { most = 65536 };
@@ -40,6 +42,19 @@ static bool flag(strview value, bool *out, const char **error) {
  *out = textis(value, "true");
  return *out || textis(value, "false") || fail(error, "expected true or false in auxline.conf");
 }
+static bool setblock(config *c, strview value, const char **error) {
+ if(!value.size) return true;
+ char ip[INET6_ADDRSTRLEN];
+ struct in6_addr a;
+ uint64_t bits;
+ const strview first = textsplit(&value, '/');
+ snprintf(ip, sizeof(ip), "%.*s", (int)first.size, first.data);
+ if(inet_pton(AF_INET6, ip, &a) != 1 || !asciiuint(value.data, value.size, 10, 63, &bits)) return fail(error, "ipv6 must be a block bigger than /64");
+ memcpy(&c->net, &a, 8);
+ c->net = be64toh(c->net);
+ c->nets = UINT64_MAX >> bits;
+ return true;
+}
 static bool set(config *c, strview key, strview value, const char **error) {
  static const char *const levels[] = {"debug", "info", "warn", "error"};
  const char **slot = textis(key, "host")          ? &c->host
@@ -62,6 +77,7 @@ static bool set(config *c, strview key, strview value, const char **error) {
  if(textis(key, "http")) return flag(value, &c->http, error);
  if(textis(key, "oauth")) return flag(value, &c->oauth, error);
  if(textis(key, "lyrics")) return flag(value, &c->lyrics, error);
+ if(textis(key, "ipv6")) return setblock(c, value, error);
  if(textis(key, "filters")) return setfilters(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");
  for(size_t i = 0; i < _Countof(levels); ++i)

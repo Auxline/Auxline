@@ -57,6 +57,7 @@ mediastatus grab(const fetchreq *q, httpreply **body, long *httpstatus, const ch
  *httpstatus = 0;
  weburl url;
  if(!urlparse(q->url, &url)) return blame(why, badmedia, "invalid provider url");
+ url.net = q->net;
  bool accept = false;
  for(size_t i = 0; i < q->headercount; ++i) accept |= startsci(q->headers[i], "Accept:");
  const strview agent = q->agent.size ? q->agent : textfrom(useragent);

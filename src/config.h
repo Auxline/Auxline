@@ -4,6 +4,7 @@
 typedef struct config {
  const char *host, *password, *sources, *clients, *token;
  unsigned port, searchlimit, listlimit, opusbitrate, filterramp, seekramp, pauseramp, filters;
+ uint64_t net, nets;
  bool http, oauth, lyrics;
  loglevel level;
 } config;

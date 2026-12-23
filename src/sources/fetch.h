@@ -8,6 +8,8 @@ typedef struct fetchreq {
  strview url, agent, body;
  const strview *headers;
  size_t headercount;
+ uint64_t net;
+ bool v6;
  uint32_t timeout_ms;
  cancelcheck stop;
  void *stoparg;

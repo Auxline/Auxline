@@ -95,6 +95,7 @@ without an `auxline.conf` auxline runs with the defaults from [`auxline.example.
 - `http = true`: plays radios, discord attachments and random links, off by default cause randoms can send anything
 - `clients`: youtube clients to try in order
 - `oauth = true` with an empty `token`: asks you to sign in on startup and saves the token
+- `ipv6`: your block, youtube search and apple music hop to another /64 when blocked
 
 ### sources
 

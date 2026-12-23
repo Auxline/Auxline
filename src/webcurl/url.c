@@ -46,6 +46,7 @@ static bool place(weburl *u, strview s) {
 }
 bool urlparse(strview s, weburl *u) {
  if(!clean(s)) return false;
+ u->net = 0;
  u->tls = takeci(&s, "https://");
  return (u->tls || takeci(&s, "http://")) && place(u, s);
 }

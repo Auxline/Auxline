@@ -277,7 +277,7 @@ static webconn *take(const weburl *u) {
  webconn *c = nullptr;
  mtx_lock(&lock);
  for(size_t i = 0; i < _Countof(idle) && idle[i]; ++i) {
-  if(idle[i]->port != u->port || idle[i]->tls != u->tls || strcmp(idle[i]->host, u->host) || mono_ms() - idle[i]->parked > 170000) continue;
+  if(idle[i]->net != u->net || idle[i]->port != u->port || idle[i]->tls != u->tls || strcmp(idle[i]->host, u->host) || mono_ms() - idle[i]->parked > 170000) continue;
   c = idle[i];
   memmove(idle + i, idle + i + 1, (_Countof(idle) - 1 - i) * sizeof(*idle));
   idle[_Countof(idle) - 1] = nullptr;
@@ -311,6 +311,7 @@ webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dia
    while(!over(check, dialby) && poll(&(struct pollfd){.fd = d->bell, .events = POLLIN}, 1, 50) <= 0) {}
    webconn *c = *conn = dialtake(d);
    if(!c) return over(check, dialby) ? wctimeout : wcbroken;
+   c->net = q->url->net;
    c->port = q->url->port;
    c->tls = q->url->tls;
    memcpy(c->host, q->url->host, sizeof(c->host));

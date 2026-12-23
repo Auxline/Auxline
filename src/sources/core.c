@@ -4,7 +4,12 @@
 #include "media.h"
 #include "sources.h"
 #include "youtube/youtube.h"
+#include <openssl/rand.h>
+#include <stdatomic.h>
 size_t searchmax, listmax;
+static uint64_t nets;
+static atomic_uint_least64_t net;
+static atomic_bool down[sourceslen];
 bool lose(src *s, mediastatus status, const char *why) {
  s->status = blame(s->why, status, why);
  return false;
@@ -34,10 +39,32 @@ static const char *badcode(long code) {
  default: return "source request failed";
  }
 }
+static bool blocked(long code) { return !code || code == 403 || code == 429; }
 yyjson_doc *pulljson(src *s, fetchreq q, long *code) {
  long status;
  if(!code) code = &status;
+ q.v6 = q.v6 && nets;
+ atomic_bool *off = q.v6 ? &down[s->entry - allsources] : nullptr;
+ if(q.v6) q.timeout_ms = 5000;
+ if(q.v6 && !atomic_load_explicit(off, memory_order_relaxed)) q.net = atomic_load_explicit(&net, memory_order_relaxed);
  httpreply *reply = pull(s, q, code);
+ if(q.net && blocked(*code)) {
+  const uint64_t next = (q.net & ~nets) | ((q.net + 257) & nets);
+  if(atomic_compare_exchange_strong_explicit(&net, &q.net, next, memory_order_relaxed, memory_order_relaxed)) {
+   q.net = next;
+   logline(logdebug, s->entry->name.data, "blocked · next ipv6");
+  }
+  replyfree(reply);
+  reply = pull(s, q, code);
+ }
+ if(q.v6 && blocked(*code) && !gaveup(s->cancel)) {
+  const bool leaving = q.net;
+  if(atomic_exchange_explicit(off, leaving, memory_order_relaxed) != leaving)
+   logline(logdebug, s->entry->name.data, leaving ? "ipv6 failed · using ipv4" : "ipv4 failed · back to ipv6");
+  q.net = leaving ? 0 : atomic_load_explicit(&net, memory_order_relaxed);
+  replyfree(reply);
+  reply = pull(s, q, code);
+ }
  if(!reply) return nullptr;
  yyjson_doc *doc = jsontake(reply);
  if(doc && *code == 200) return doc;
@@ -167,6 +194,11 @@ mediastatus findmedia(const srcentry *entry, strview id, uint32_t attempt, strvi
 bool sourcesinit(const config *cfg) {
  searchmax = cfg->searchlimit;
  listmax = cfg->listlimit;
+ uint64_t start;
+ RAND_bytes((uint8_t *)&start, sizeof(start));
+ nets = cfg->nets;
+ just4 = nets;
+ atomic_init(&net, (cfg->net & ~nets) | (start & nets));
  return ytconfigure(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
 }
 const srcentry allsources[sourceslen] = {

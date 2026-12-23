@@ -17,7 +17,7 @@ static yyjson_doc *ask(src *s, const char *url) {
   snprintf(header, sizeof(header), "Authorization: Bearer %s", text);
   const strview headers[] = {textfrom(header), textfrom("Origin: https://music.apple.com")};
   long code = 0;
-  yyjson_doc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = headers, .headercount = 2}, &code);
+  yyjson_doc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = headers, .headercount = 2, .v6 = true}, &code);
   if(doc || renew || (code != 401 && code != 403)) return doc;
  }
 }

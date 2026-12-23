@@ -4,6 +4,7 @@
 #include "text.h"
 typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcinvalid, wcnomem, wcbroken, wctimeout } webrc;
 typedef struct weburl {
+ uint64_t net;
  uint16_t port;
  bool tls;
  char host[254], target[8193];
@@ -17,6 +18,7 @@ typedef struct webstream {
  int fd;
  struct ssl_st *ssl;
 } webstream;
+extern bool just4;
 bool tlsinit(void);
 [[nodiscard]] webstream *streamnew(int fd);
 [[nodiscard]] webstream *streamdial(const weburl *url, int64_t until);
@@ -41,6 +43,7 @@ typedef struct webconn {
  bool server, keep, line, ext;
  webhead head;
  int64_t parked;
+ uint64_t net;
  uint16_t port;
  bool tls;
  char host[254];

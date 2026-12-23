@@ -15,7 +15,7 @@ yyjson_doc *ytask(src *s, ytclient client, const char *endpoint, const char *key
   quote(&b, video);
  }
  add(&b, "}");
- yyjson_doc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .body = jsonview(&b), .headers = headers, .headercount = 2}, nullptr);
+ yyjson_doc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .body = jsonview(&b), .headers = headers, .headercount = 2, .v6 = *endpoint == 's'}, nullptr);
  free(b.data);
  return doc;
 }
