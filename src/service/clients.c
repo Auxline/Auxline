@@ -85,7 +85,7 @@ uint16_t serviceopen(Service *s, uint64_t id, const wsreq *req) {
  const strview user = httpfind(req->head, "User-Id"), client = httpfind(req->head, "Client-Name");
  sessprune(s, now);
  sess *c = sessfind(s, httpfind(req->head, "Session-Id"));
- const bool resumed = c && !c->connection && textis(user, c->user);
+ const bool resumed = c && textis(user, c->user);
  if(!resumed) c = join(s, user);
  if(!c) return 1011;
  c->connection = id;
