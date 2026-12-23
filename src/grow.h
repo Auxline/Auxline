@@ -2,19 +2,12 @@
 #pragma once
 #include <stdckdint.h>
 #include <stdlib.h>
-static inline size_t grow_count(size_t capacity, size_t needed, size_t initial, size_t limit) {
- size_t count = capacity ? capacity : initial < limit ? initial : limit;
- while(count < needed) {
-  if(count > limit / 2U) return limit;
-  count *= 2;
- }
- return count;
-}
-[[nodiscard]] static inline void *grow_array(void *data, size_t *capacity, size_t needed, size_t initial, size_t limit, size_t width) {
- const size_t count = grow_count(*capacity, needed, initial, limit);
- size_t size;
- if(count < needed || ckd_mul(&size, count, width)) return nullptr;
+[[nodiscard]] static inline void *growarray(void *data, size_t *cap, size_t needed, size_t first, size_t width) {
+ size_t count = *cap ? *cap : first, size;
+ while(count < needed)
+  if(ckd_mul(&count, count, 2)) return nullptr;
+ if(ckd_mul(&size, count, width)) return nullptr;
  void *next = realloc(data, size);
- if(next) *capacity = count;
+ if(next) *cap = count;
  return next;
 }

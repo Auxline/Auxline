@@ -2,8 +2,6 @@
 !.git
 !CMakeLists.txt
 !LICENSE
-!.github
-.github/*
 !.github/launch
 !src
 !auxline.example.conf

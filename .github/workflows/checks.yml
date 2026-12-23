@@ -1,10 +1,8 @@
 name: checks
 on:
- pull_request: {branches: [main, dev]}
- push: {branches: [main, dev]}
-concurrency:
- group: checks-${{ github.event.pull_request.number || github.ref }}
- cancel-in-progress: true
+ pull_request: {branches: [dev]}
+ push: {branches: [dev]}
+concurrency: {group: 'checks-${{ github.event.pull_request.number || github.ref }}', cancel-in-progress: true}
 jobs:
  format:
   runs-on: ubuntu-latest

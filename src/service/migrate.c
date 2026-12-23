@@ -1,238 +1,212 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "migrate.h"
-#include "decks.h"
-#include "deck-state.h"
-#include "route.h"
-#include "state.h"
-#include "../media/http/connection.h"
-#include "protocol/writer.h"
-#include <stdatomic.h>
+#include "../protocol/filters.h"
+#include "clock.h"
+#include "service.h"
+#include "webcurl.h"
 #include <stdio.h>
-#include <threads.h>
-enum phase { staging, pausing, detaching, starting };
-enum method { get, patch };
-struct migration {
- thrd_t worker;
- atomic_bool done, stopping;
- enum phase phase;
- bool ok;
- ws_reply *reply;
- webcurl_url url;
- jsonreply body;
- char route[80], node[sizeof("https://") + url_host_max + 9U], target[session_id_cap];
- char password[1025];
- char session[session_id_cap], guild[21];
- uint64_t source_rev, voice, seek, until;
- int64_t position;
-};
-static webcurl_bytes bytes(strview s) { return (webcurl_bytes){(const uint8_t *)s.data, s.size}; }
-static bool status(ws_reply *reply, unsigned code, const char *body) {
- reply_send(reply, code, "application/json", body, strlen(body));
- return true;
+typedef struct migration {
+ job job;
+ Service *service;
+ wsreply *reply;
+ enum phase { staging, pausing, detaching, starting } phase;
+ bool busy, ok;
+ webconn *conn;
+ weburl url;
+ json body;
+ char session[33], guild[21], target[64], node[256], password[1040];
+ uint64_t rev, voicegen, seekgen;
+ int64_t until, position;
+} migration;
+static bool stopping(const void *s) { return atomic_load_explicit(&((const Service *)s)->stopping, memory_order_relaxed); }
+static unsigned remote(migration *m, bool patch, httpreply **out, int64_t until) {
+ const strview password = textfrom(m->password);
+ const webreq req = {.url = &m->url,
+                     .method = patch ? "PATCH" : "GET",
+                     .fields = "Content-Type: application/json\r\n",
+                     .lines = &password,
+                     .count = 1,
+                     .body = patch ? jsonview(&m->body) : (strview){}};
+ const webcheck check = {.stop = stopping, .ctx = m->service};
+ if(webask(&m->conn, &req, &check, until, until) != wcheaders) return 0;
+ return webbody(m->conn, &check, out) == wcdone ? m->conn->head.status : 0;
 }
-static webcurl_result check_stop(const void *data) { return atomic_load_explicit(&((const migration *)data)->stopping, memory_order_relaxed) ? wc_timeout : wc_ok; }
-static unsigned remote(migration *job, enum method method, jsonreply *body, int64_t until) {
- char host[url_host_max + 10U];
- size_t size;
- if(webcurl_url_authority(&job->url, host, sizeof(host), &size) != wc_ok) return 0;
- const webcurl_field fields[] = {{bytes(text_from("Host")), bytes((strview){host, size})},
-                                 {bytes(text_from("Authorization")), bytes(text_from(job->password))},
-                                 {bytes(text_from("Content-Type")), bytes(text_from("application/json"))},
-                                 {bytes(text_from("Connection")), bytes(text_from("close"))}};
- const webcurl_request request = {.method = bytes(text_from(method == patch ? "PATCH" : "GET")),
-                                  .target = bytes(text_from(job->url.target)),
-                                  .fields = fields,
-                                  .field_count = _Countof(fields),
-                                  .body = method == patch ? bytes((strview){job->body.data, job->body.size}) : (webcurl_bytes){}};
- const media_web_check check = {.callback = check_stop, .context = job};
- web_transfer *http = nullptr;
- webcurl_bytes chunk;
- webcurl_result rc = xferopen(&job->url, &request, false, &check, until, &http);
- while(rc == wc_ok) rc = xferstep(http, &check, until, &chunk);
- unsigned code = rc == wc_headers ? xferhead(http)->status : 0;
- if(body && code == 200) {
-  while((rc = xferstep(http, &check, until, &chunk)) == wc_body && append(body, (const char *)chunk.data, chunk.len)) {}
-  if(rc != wc_done) code = 0;
- }
- xferfree(http);
- return code;
-}
-static bool ready(const jsonreply *body, int64_t position) {
- yyjson_doc *doc = yyjson_read(body->data, body->size, 0);
+static bool playing(const httpreply *reply, int64_t from) {
+ yyjson_doc *doc = yyjson_read((const char *)reply->data, reply->size, 0);
  yyjson_val *root = yyjson_doc_get_root(doc), *state = yyjson_obj_get(root, "state");
- yyjson_val *at = yyjson_obj_get(state, "position");
- const bool playing = yyjson_is_obj(yyjson_obj_get(root, "track")) && yyjson_get_bool(yyjson_obj_get(state, "ready")) && yyjson_is_int(at) && yyjson_get_sint(at) > position;
+ const bool ok = yyjson_is_obj(yyjson_obj_get(root, "track")) && yyjson_get_bool(yyjson_obj_get(state, "ready")) && yyjson_get_sint(yyjson_obj_get(state, "position")) > from;
  yyjson_doc_free(doc);
- return playing;
+ return ok;
 }
-static int migrate_worker(void *data) {
- migration *job = data;
- const int64_t until = webcurl_now_ms() + 8000;
- if(job->phase == staging) {
-  job->ok = remote(job, get, nullptr, until) == 404 && remote(job, patch, nullptr, until) == 200;
- } else if(remote(job, patch, nullptr, until) == 200) {
-  while(webcurl_now_ms() < until && check_stop(job) == wc_ok) {
-   jsonreply response = {};
-   const unsigned code = remote(job, get, &response, until);
-   job->ok = code == 200 && ready(&response, job->position);
-   json_reply_free(&response);
-   if(job->ok || code != 200) break;
-   thrd_sleep(&(struct timespec){.tv_nsec = 250000000}, nullptr);
-  }
+static void work(job *j) {
+ migration *m = (migration *)j;
+ const int64_t until = mono_ms() + 8000;
+ const bool stage = m->phase == staging;
+ httpreply *reply = nullptr;
+ unsigned code = stage ? remote(m, false, &reply, until) : 404;
+ replyfree(reply);
+ reply = nullptr;
+ code = code == 404 ? remote(m, true, &reply, until) : 0;
+ replyfree(reply);
+ m->ok = stage && code == 200;
+ while(!stage && code == 200 && !m->ok && mono_ms() < until) {
+  thrd_sleep(&(struct timespec){.tv_nsec = 250'000'000}, nullptr);
+  reply = nullptr;
+  code = remote(m, false, &reply, until);
+  m->ok = code == 200 && playing(reply, m->position);
+  replyfree(reply);
  }
- atomic_store_explicit(&job->done, true, memory_order_release);
- return 0;
+ webpark(&m->conn);
 }
-static bool launch(migration *job, enum phase phase) {
- job->phase = phase;
- job->ok = false;
- atomic_store_explicit(&job->done, false, memory_order_relaxed);
- return thrd_create(&job->worker, migrate_worker, job) == thrd_success;
+static void done(job *j) { ((migration *)j)->busy = false; }
+static void launch(migration *m, enum phase phase) {
+ m->phase = phase;
+ m->busy = true;
+ jobadd(m->service, &m->job);
 }
-static void dispose(migration **active) {
- migration *job = *active;
- json_reply_free(&job->body);
- reply_release(job->reply);
- free(job);
- *active = nullptr;
+void migrateend(Service *s, unsigned status, const char *text) {
+ migration *m = s->migration;
+ if(!m) return;
+ s->migration = nullptr;
+ replysend(m->reply, status, "application/json", textfrom(text));
+ httpfree(m->conn);
+ free(m->body.data);
+ free(m);
 }
-void migrate_stop(migration **active) {
- migration *job = *active;
- if(!job) return;
- if(job->phase == staging || job->phase == starting) {
-  atomic_store_explicit(&job->stopping, true, memory_order_relaxed);
-  thrd_join(job->worker, nullptr);
+static void addsettings(json *b, const plr *p) {
+ add(b, "{\"track\":{\"encoded\":");
+ quote(b, p->track->encoded);
+ if(p->track->dub.size) {
+  add(b, ",\"audioTrackId\":");
+  quote(b, p->track->dub);
  }
- dispose(active);
-}
-static bool settings(jsonreply *b, const plr *p) {
- return lit(b, "{\"track\":{\"encoded\":") && string(b, p->track->encoded) && (!p->track->rendition.size || (lit(b, ",\"audioTrackId\":") && string(b, p->track->rendition))) &&
-        (!p->user_data_json.size || (lit(b, ",\"userData\":") && append(b, p->user_data_json.data, p->user_data_json.size))) && lit(b, "},\"paused\":true,\"volume\":") &&
-        signed_number(b, p->volume) && (!p->bitrate || (lit(b, ",\"bitrate\":") && signed_number(b, p->bitrate))) &&
-        (p->filter_ramp < 0 || (lit(b, ",\"filterRamp\":") && signed_number(b, p->filter_ramp))) &&
-        (p->seek_ramp < 0 || (lit(b, ",\"seekRamp\":") && signed_number(b, p->seek_ramp))) &&
-        (p->pause_ramp < 0 || (lit(b, ",\"pauseRamp\":") && signed_number(b, p->pause_ramp))) && lit(b, ",\"audioLevels\":") && boolean(b, p->audio_levels) &&
-        (!p->end_time_ms || (lit(b, ",\"endTime\":") && signed_number(b, p->end_time_ms))) &&
-        (!p->next_encoded.size || (lit(b, ",\"nextTrack\":{\"encoded\":") && string(b, p->next_encoded) && byte(b, '}'))) && lit(b, ",\"filters\":") && append_filters(b, p) &&
-        byte(b, '}');
-}
-static bool startup(jsonreply *b, const plr *p) {
- const voicestate *voice = &p->voice->view;
- return lit(b, "{\"paused\":false,\"position\":") && signed_number(b, p->position_ms) && lit(b, ",\"voice\":{\"token\":") && string(b, voice->token) && lit(b, ",\"endpoint\":") &&
-        string(b, voice->endpoint) && lit(b, ",\"sessionId\":") && string(b, voice->session_id) && lit(b, ",\"channelId\":") && string(b, voice->channel_id) && lit(b, "}}");
-}
-static void complete_migration(migration **active, unsigned code, const char *body) {
- status((*active)->reply, code, body);
- dispose(active);
-}
-void migrate_tick(migration **active, Service *service, uint64_t now) {
- migration *job = *active;
- if(!job) return;
- if(job->phase == staging || job->phase == starting) {
-  if(!atomic_load_explicit(&job->done, memory_order_acquire)) return;
-  thrd_join(job->worker, nullptr);
-  if(!job->ok) {
-   complete_migration(active, 502,
-                      job->phase == staging ? "{\"error\":\"destination rejected preparation, source unchanged\"}"
-                                            : "{\"error\":\"destination did not confirm playback, source left paused\"}");
-   return;
-  }
+ if(p->userdata.size) {
+  add(b, ",\"userData\":");
+  raw(b, p->userdata);
  }
- const strview session = text_from(job->session), guild = text_from(job->guild);
- const plr *p = registry_peek(service->registry, session, guild, now);
- const bool cut = job->phase == detaching || job->phase == starting;
- if(!p || !p->track || p->src_rev != job->source_rev || p->seek_generation != job->seek || (cut ? p->voice != nullptr : !p->voice || p->voice_gen != job->voice)) {
-  complete_migration(active, 409, "{\"error\":\"source player changed during migration\"}");
+ add(b, "},\"paused\":true,\"volume\":%d,\"audioLevels\":%s", p->volume, yes(p->audiolevels));
+ if(p->bitrate) add(b, ",\"bitrate\":%d", p->bitrate);
+ if(p->filterfade >= 0) add(b, ",\"filterRamp\":%d", p->filterfade);
+ if(p->seekfade >= 0) add(b, ",\"seekRamp\":%d", p->seekfade);
+ if(p->pausefade >= 0) add(b, ",\"pauseRamp\":%d", p->pausefade);
+ if(p->end_ms) add(b, ",\"endTime\":%" PRId64, p->end_ms);
+ if(p->next.size) {
+  add(b, ",\"nextTrack\":{\"encoded\":");
+  quote(b, p->next);
+  add(b, "}");
+ }
+ add(b, ",\"filters\":");
+ addfilters(b, &p->filters);
+ add(b, "}");
+}
+static void addstart(json *b, const plr *p) {
+ add(b, "{\"paused\":false,\"position\":%" PRId64 ",\"voice\":{\"token\":", p->position_ms);
+ quote(b, p->voice->token);
+ add(b, ",\"endpoint\":");
+ quote(b, p->voice->endpoint);
+ add(b, ",\"sessionId\":");
+ quote(b, p->voice->session);
+ add(b, ",\"channelId\":");
+ quote(b, p->voice->channel);
+ add(b, "}}");
+}
+static bool change(Service *s, player *p, bool hangup) {
+ plr *next = plrclone(p->now);
+ if(!next) return false;
+ if(hangup) {
+  plrvoice(next, nullptr);
+  next->voicegen = ++s->voicegens;
+ } else {
+  next->paused = true;
+  ++next->pausegen;
+ }
+ return commitplayer(s, p->owner, p, next);
+}
+void migratetick(Service *s, int64_t now) {
+ migration *m = s->migration;
+ if(!m || m->busy) return;
+ if(!m->ok && (m->phase == staging || m->phase == starting)) {
+  migrateend(
+  s, 502, m->phase == staging ? "{\"error\":\"destination rejected preparation, source unchanged\"}" : "{\"error\":\"destination did not confirm playback, source left paused\"}");
   return;
  }
- if(job->phase == staging) {
-  if(svc_update(service, session, guild, p, &(plrpatch){.set_paused = true, .paused = true}, now, nullptr).status) {
-   complete_migration(active, 409, "{\"error\":\"could not pause source player\"}");
-   return;
-  }
-  job->phase = pausing;
-  job->until = now + 3000;
- } else if(job->phase == pausing) {
-  if(p->playing && now < job->until) return;
-  json_reply_free(&job->body);
-  job->position = p->position_ms;
-  if(p->playing || !startup(&job->body, p) || svc_update(service, session, guild, p, &(plrpatch){.set_voice = true}, now, nullptr).status) {
-   complete_migration(active, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
-   return;
-  }
-  job->phase = detaching;
-  job->until = now + 3000;
- } else if(job->phase == detaching) {
-  const struct svcdeck *entry = deck_find(service, session, guild);
-  if(entry && entry->deck && !deck_voice_closed(entry->deck)) {
-   if(now >= job->until) complete_migration(active, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
-  } else if(!launch(job, starting)) complete_migration(active, 502, "{\"error\":\"could not start destination, source left paused\"}");
- } else {
-  if(!svc_delete(service, session, guild, now)) {
-   complete_migration(active, 409, "{\"error\":\"destination resumed. could not remove paused source\"}");
-   return;
-  }
-  jsonreply event = {};
-  if(lit(&event, "{\"op\":\"event\",\"type\":\"PlayerMigratedEvent\",\"guildId\":") && string(&event, guild) && lit(&event, ",\"node\":") && string(&event, text_from(job->node)) &&
-     lit(&event, ",\"sessionId\":") && string(&event, text_from(job->target)) && byte(&event, '}'))
-   send_to_session(service, session, event.data, event.size);
-  json_reply_free(&event);
-  complete_migration(active, 204, "");
+ const sess *c = sessfind(s, textfrom(m->session));
+ player *p = playerfind(s, c, textfrom(m->guild));
+ const plr *live = p ? p->now : nullptr;
+ const bool cut = m->phase == detaching || m->phase == starting;
+ if(!live || !live->track || live->srcrev != m->rev || live->seekgen != m->seekgen || (cut ? live->voice != nullptr : !live->voice || live->voicegen != m->voicegen)) {
+  migrateend(s, 409, "{\"error\":\"source player changed during migration\"}");
+  return;
  }
+ switch(m->phase) {
+ case staging:
+  m->phase = pausing;
+  m->until = now + 3000;
+  if(!change(s, p, false)) migrateend(s, 500, "{}");
+  return;
+ case pausing:
+  if(live->playing && now < m->until) return;
+  free(m->body.data);
+  m->body = (json){};
+  m->position = live->position_ms;
+  m->phase = detaching;
+  m->until = now + 3000;
+  addstart(&m->body, live);
+  if(live->playing || !change(s, p, true)) migrateend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
+  return;
+ case detaching:
+  if(deckhangup(p->deck)) launch(m, starting);
+  else if(now >= m->until) migrateend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
+  return;
+ case starting: break;
+ }
+ json b = {};
+ add(&b, "{\"op\":\"event\",\"type\":\"PlayerMigratedEvent\",\"guildId\":\"%s\",\"node\":", m->guild);
+ quote(&b, textfrom(m->node));
+ add(&b, ",\"sessionId\":\"%s\"}", m->target);
+ deliver(s, p->owner, &b);
+ playerdrop(p, true);
+ migrateend(s, 204, "");
 }
-bool migrate_route(migration **active, Service *service, const routerequest *req, ws_reply *reply, uint64_t now) {
- const strview path = req->path;
- if(!text_is(req->method, "POST")) {
-  if(*active && path.size > 3 && (text_starts(path, "/v1/") || (lavalink && text_starts(path, "/v4/"))) &&
-     text_is((strview){path.data + 3U, path.size - 3U}, (*active)->route + 3U) && (text_is(req->method, "PATCH") || text_is(req->method, "DELETE")) &&
-     authorize(service, req->authorization))
-   return status(reply, 409, "{\"error\":\"player migration in progress\"}");
-  return false;
+bool migrating(const Service *s, const sess *c, strview guild) {
+ const migration *m = s->migration;
+ return m && !strcmp(m->session, c->id) && textis(guild, m->guild);
+}
+void migratego(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply) {
+ const player *p = playerfind(s, c, guild);
+ const plr *live = p ? p->now : nullptr;
+ if(s->migration) {
+  replyerror(reply, 409, "migration in progress", req->path);
+  return;
  }
- const size_t suffix = sizeof("/migrate") - 1U;
- if(path.size <= 3U + suffix || !text_is((strview){path.data + path.size - suffix, suffix}, "/migrate") ||
-    (!text_starts(path, "/v1/") && (!lavalink || !text_starts(path, "/v4/"))))
-  return false;
- strview session, guild;
- if(!route_player((strview){path.data + 3U, path.size - 3U - suffix}, &session, &guild)) return false;
- if(!authorize(service, req->authorization)) return status(reply, 401, "{\"error\":\"Unauthorized\"}");
- if(*active) return status(reply, 409, "{\"error\":\"migration in progress\"}");
- if(atomic_load_explicit(&service->events_pending, memory_order_acquire)) deck_tick(service, now);
- const plr *p = registry_peek(service->registry, session, guild, now);
- if(!p) return status(reply, 404, "{\"error\":\"unknown player\"}");
- if(!p->track || !p->voice || p->paused || !p->playing || !p->track->view.seekable) return status(reply, 409, "{\"error\":\"player must be playing a seekable track\"}");
- migration *job = calloc(1, sizeof(*job));
- if(!job) return status(reply, 500, "{}");
- yyjson_doc *doc = yyjson_read(req->body, req->body_size, 0);
- yyjson_val *root = yyjson_doc_get_root(doc), *node = yyjson_obj_get(root, "node"), *target = yyjson_obj_get(root, "sessionId"), *password = yyjson_obj_get(root, "password");
- const char *node_text = yyjson_get_str(node), *target_text = yyjson_get_str(target), *pass_text = yyjson_get_str(password);
- const size_t node_size = yyjson_get_len(node), target_size = yyjson_get_len(target), pass_size = yyjson_get_len(password);
- bool valid = node_text && node_size < sizeof(job->node) && webcurl_url_parse(bytes((strview){node_text, node_size}), &job->url) && !strcmp(job->url.target, "/") &&
-              session_id_valid(target_text, target_size) && pass_text && pass_size < sizeof(job->password);
- if(valid) {
-  memcpy(job->node, node_text, node_size);
-  memcpy(job->target, target_text, target_size);
-  memcpy(job->password, pass_text, pass_size);
+ if(!live || !live->track || !live->voice || live->paused || !live->playing || !live->track->view.seekable) {
+  replyerror(reply, live ? 409 : 404, live ? "player must be playing a seekable track" : "player not found", req->path);
+  return;
  }
+ yyjson_doc *doc = yyjson_read(req->body.data, req->body.size, 0);
+ yyjson_val *root = yyjson_doc_get_root(doc);
+ const char *node = yyjson_get_str(yyjson_obj_get(root, "node")), *target = yyjson_get_str(yyjson_obj_get(root, "sessionId")),
+            *password = yyjson_get_str(yyjson_obj_get(root, "password"));
+ migration *m = node && target && password ? calloc(1, sizeof(*m)) : nullptr;
+ if(!m || !urlparse(textfrom(node), &m->url)) {
+  yyjson_doc_free(doc);
+  free(m);
+  replyerror(reply, 400, "expected a node, sessionId and password", req->path);
+  return;
+ }
+ snprintf(m->node, sizeof(m->node), "%s", node);
+ snprintf(m->target, sizeof(m->target), "%s", target);
+ snprintf(m->password, sizeof(m->password), "Authorization: %s", password);
  yyjson_doc_free(doc);
- if(!valid) {
-  free(job);
-  return status(reply, 400, "{\"error\":\"expected a node, sessionId and password\"}");
- }
- memcpy(job->route, path.data, path.size - suffix);
- memcpy(job->session, session.data, session.size);
- memcpy(job->guild, guild.data, guild.size);
- job->source_rev = p->src_rev;
- job->voice = p->voice_gen;
- job->seek = p->seek_generation;
- snprintf(job->url.target, sizeof(job->url.target), "%.3s/sessions/%s/players/%s", job->route, job->target, job->guild);
- if(!settings(&job->body, p) || !reply_retain(reply)) {
-  json_reply_free(&job->body);
-  free(job);
-  return status(reply, 500, "{}");
- }
- job->reply = reply;
- *active = job;
- if(!launch(job, staging)) complete_migration(active, 503, "{\"error\":\"could not prepare migration\"}");
- return true;
+ snprintf(m->url.target, sizeof(m->url.target), "%.3s/sessions/%s/players/%s", req->path.data, m->target, live->guild);
+ memcpy(m->session, c->id, sizeof(c->id));
+ memcpy(m->guild, live->guild, sizeof(m->guild));
+ m->job = (job){.work = work, .done = done};
+ m->service = s;
+ m->reply = reply;
+ m->rev = live->srcrev;
+ m->voicegen = live->voicegen;
+ m->seekgen = live->seekgen;
+ addsettings(&m->body, live);
+ s->migration = m;
+ launch(m, staging);
 }

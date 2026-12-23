@@ -1,808 +1,595 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "lc.h"
+#include "../../audio/vec.h"
+#include "bytes.h"
 #include "tables.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <threads.h>
-static constexpr double aac_pi = 3.14159265358979323846;
-static constexpr uint32_t aac_eight_short = 2;
-static constexpr uint8_t aac_zero_hcb = 0;
-static constexpr uint8_t aac_noise_hcb = 13;
-static constexpr uint8_t aac_intensity_hcb2 = 14;
-static constexpr size_t aac_max_swb = 64;
-static constexpr size_t aac_max_pulses = 4;
-static constexpr size_t tns_filters_max = 3;
-static constexpr size_t tns_order_max = 20;
-const uint32_t aac_sample_rates[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
-typedef enum elementtype : uint8_t {
- element_sce = 0,
- element_cpe = 1,
- element_lfe = 3,
- element_dse = 4,
- element_pce = 5,
- element_fil = 6,
- element_end = 7,
-} elementtype;
-typedef struct channellayout {
- uint8_t element_count;
- elementtype elements[4];
- uint8_t output_index[aac_ch_max];
-} channellayout;
-static const channellayout layouts[aac_ch_max + 1] = {
+enum { single, pair, bass = 3, extra, config, filler, last };
+enum { noise = 13, eight = 2, pows = 8192 + 4 * 15 };
+const uint32_t aacrates[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
+static const struct layout {
+ uint8_t count, parts[4], order[aacchmax];
+} layouts[aacchmax + 1] = {
 {},
-{1, {element_sce}, {0}},
-{1, {element_cpe}, {0, 1}},
-{2, {element_sce, element_cpe}, {1, 0, 2}},
-{3, {element_sce, element_cpe, element_sce}, {2, 0, 1, 3}},
-{3, {element_sce, element_cpe, element_cpe}, {1, 0, 2, 3, 4}},
-{4, {element_sce, element_cpe, element_cpe, element_lfe}, {1, 0, 2, 3, 4, 5}},
+{1, {single}, {0}},
+{1, {pair}, {0, 1}},
+{2, {single, pair}, {1, 0, 2}},
+{3, {single, pair, single}, {2, 0, 1, 3}},
+{3, {single, pair, pair}, {1, 0, 2, 3, 4}},
+{4, {single, pair, pair, bass}, {1, 0, 2, 3, 4, 5}},
 };
-typedef struct huffprefix {
+typedef struct prefix {
  int16_t next;
- uint8_t bits;
-} huffprefix;
-typedef struct tbl {
- huffprefix huffman[12][256];
- float pow43[((1U << (12U + 1U)) + aac_max_pulses * ((1U << 4U) - 1U))];
- float sine_long[1024];
- float sine_short[128];
- float kbd_long[1024];
- float kbd_short[128];
- float pre_long[512][2];
- float post_long[512][2];
- float pre_short[64][2];
- float post_short[64][2];
- float twiddle_long[256][2];
- float twiddle_short[32][2];
- uint16_t bitrev_long[512];
- uint16_t bitrev_short[64];
-} tbl;
-static tbl tables;
-static once_flag tables_once = ONCE_FLAG_INIT;
-typedef struct bit_read {
+ uint8_t bits, total;
+} prefix;
+typedef struct fft {
+ float window[2][1024], pre[2][512], post[2][512], twiddle[2][512];
+ uint16_t order[512];
+} fft;
+static struct {
+ prefix huffman[12][256];
+ float pow43[2 * pows - 1], gain[256];
+ int8_t unpacked[11][289][4];
+ fft fft[2];
+} tables;
+typedef struct bitpos {
  const uint8_t *data;
- size_t size_bits;
- size_t position;
- bool overrun;
-} bit_read;
-typedef struct icsinfo {
- uint32_t window_sequence;
- uint32_t window_shape;
- uint32_t max_sfb;
- uint32_t num_windows;
- uint32_t window_groups;
- uint32_t win_group_len[8];
- uint32_t num_swb;
- const uint16_t *swb;
- uint32_t tns_max_bands;
-} icsinfo;
-typedef struct tnsdata {
- uint32_t n_filt[8];
- uint32_t length[8][tns_filters_max];
- uint32_t order[8][tns_filters_max];
- uint32_t direction[8][tns_filters_max];
- float coef[8][tns_filters_max][tns_order_max];
-} tnsdata;
+ size_t size, at;
+ bool bad;
+} bitpos;
+typedef struct shape {
+ uint32_t sequence, window, bands, windows, groups, length[8], all, limit;
+ const uint16_t *edge;
+} shape;
+typedef struct tns {
+ uint32_t length, order, back;
+ float coef[12];
+} tns;
+typedef struct spikes { uint32_t count, next, at[4], amp[4]; } spikes;
 typedef struct chan {
- icsinfo info;
- uint8_t codebook[8][aac_max_swb];
- int32_t scale[8][aac_max_swb];
- int32_t quant[1024];
+ shape shape;
+ uint8_t book[8][64];
+ int32_t scale[8][64];
  float coef[1024];
- bool tns_present;
- tnsdata tns;
- float overlap[1024];
- uint32_t previous_shape;
+ uint32_t filters[8];
+ tns tns[8][3];
 } chan;
+typedef struct past {
+ float overlap[1024];
+ uint32_t window;
+} past;
+static thread_local chan work[aacchmax];
 struct aacdecoder {
- aac_lc_config config;
- const channellayout *layout;
- uint32_t random_state;
- float frame[2048];
- float fft[512][2];
- chan channels[];
+ uint32_t rate, channels, seed;
+ past past[];
 };
-static uint32_t read_bits(bit_read *reader, uint32_t count) {
- uint32_t value = 0;
- if(!count) return 0;
- if(reader->position + count > reader->size_bits) {
-  reader->overrun = true;
-  reader->position = reader->size_bits;
-  return 0;
- }
- for(uint32_t index = 0; index < count; ++index) {
-  const size_t bit = reader->position + index;
-  value = (value << 1U) | (((uint32_t)reader->data[bit >> 3U] >> (7U - (bit & 7U))) & 1U);
- }
- reader->position += count;
- return value;
+[[gnu::always_inline]] static inline uint64_t peek(const bitpos *b) {
+ const size_t byte = b->at >> 3, size = b->size >> 3;
+ if(byte + 8 <= size) return readbe(b->data + byte, 8) << (b->at & 7);
+ uint8_t tail[8] = {};
+ if(byte < size) memcpy(tail, b->data + byte, size - byte);
+ return readbe(tail, 8) << (b->at & 7);
 }
-static int32_t read_tree(bit_read *reader, const int16_t *tree, const huffprefix *prefixes) {
- int32_t node = 0;
- unsigned depth = 0;
- if(!reader->overrun && reader->size_bits - reader->position >= 8) {
-  const uint8_t *bytes = reader->data + (reader->position >> 3U);
-  const unsigned offset = (unsigned)(reader->position & 7U);
-  uint8_t prefix = bytes[0];
-  if(offset) prefix = (uint8_t)(((unsigned)prefix << offset) | ((unsigned)bytes[1] >> (8U - offset)));
-  const huffprefix entry = prefixes[prefix];
-  reader->position += entry.bits;
-  if(entry.next < 0) return -(int32_t)entry.next - 1;
-  node = entry.next;
-  depth = entry.bits;
- }
- for(; depth < 32; ++depth) {
-  const int16_t next = tree[node * 2 + (int32_t)read_bits(reader, 1)];
-  if(reader->overrun) return -1;
-  if(next < 0) return -(int32_t)next - 1;
-  node = next;
- }
- return -1;
+static bool skip(bitpos *b, size_t n) {
+ b->at += n;
+ if(b->at <= b->size) return true;
+ b->at = b->size;
+ b->bad = true;
+ return false;
 }
-static void fft_tables(uint32_t size, float twiddle[][2], uint16_t *bitrev) {
- uint32_t bits = 0;
- while((1U << bits) < size) ++bits;
- for(uint32_t index = 0; index < size; ++index) {
-  uint32_t reversed = 0;
-  for(uint32_t bit = 0; bit < bits; ++bit) reversed |= ((index >> bit) & 1U) << (bits - 1U - bit);
-  bitrev[index] = (uint16_t)reversed;
- }
- for(uint32_t index = 0; index < size / 2U; ++index) {
-  const double angle = -2.0 * aac_pi * (double)index / (double)size;
-  twiddle[index][0] = (float)cos(angle);
-  twiddle[index][1] = (float)sin(angle);
- }
+static uint32_t take(bitpos *b, uint32_t n) {
+ const uint32_t value = (uint32_t)(peek(b) >> (64 - n));
+ return skip(b, n) ? value : 0;
 }
-static double bessel_i0(double x) {
- double sum = 1.0;
- double term = 1.0;
- for(int k = 1; k < 64; ++k) {
+static int32_t delta(bitpos *b) {
+ const uint64_t bits = peek(b);
+ const prefix p = tables.huffman[0][bits >> 56];
+ int32_t node = p.next;
+ uint32_t n = p.bits;
+ while(node >= 0) node = aacsftree[node * 2 + (int32_t)((bits << n++) >> 63)];
+ return skip(b, n) ? -node - 61 : 0;
+}
+static double bessel(double x) {
+ double sum = 1, term = 1;
+ for(int k = 1; k < 64 && term >= sum * 1e-17; ++k) {
   term *= (x / (2.0 * k)) * (x / (2.0 * k));
   sum += term;
-  if(term < sum * 1e-17) break;
  }
  return sum;
 }
-static void kbd_window(float *window, uint32_t half, double alpha) {
- double kaiser[1025];
- double total = 0.0;
- for(uint32_t index = 0; index <= half; ++index) {
-  const double ratio = ((double)index - (double)half / 2.0) / ((double)half / 2.0);
-  kaiser[index] = bessel_i0(aac_pi * alpha * sqrt(fmax(0.0, 1.0 - ratio * ratio)));
-  total += kaiser[index];
+static void windows(fft *f, uint32_t size, double alpha) {
+ const uint32_t half = size / 2;
+ double kaiser[1025], total = 0, sum = 0;
+ for(uint32_t i = 0; i <= size; ++i) {
+  const double ratio = ((double)i - (double)size / 2) / ((double)size / 2);
+  total += kaiser[i] = bessel(M_PI * alpha * sqrt(fmax(0, 1 - ratio * ratio)));
  }
- double running = 0.0;
- for(uint32_t index = 0; index < half; ++index) {
-  running += kaiser[index];
-  window[index] = (float)sqrt(running / total);
+ for(uint32_t i = 0; i < size; ++i) {
+  f->window[0][i] = (float)sin(M_PI / (2.0 * size) * ((double)i + 0.5));
+  f->window[1][i] = (float)sqrt((sum += kaiser[i]) / total);
  }
+ for(uint32_t i = 0; i < half; ++i) {
+  const double a = -M_PI * ((double)i + 0.25) / size, b = -M_PI * (double)i / size;
+  f->pre[0][i] = (float)cos(a);
+  f->pre[1][i] = (float)sin(a);
+  f->post[0][i] = (float)cos(b);
+  f->post[1][i] = (float)sin(b);
+  f->order[i] = (uint16_t)(__builtin_bitreverse32(i) >> (__builtin_clz(half) + 1));
+ }
+ for(uint32_t step = 1; step < half; step <<= 1)
+  for(uint32_t i = 0; i < step; ++i) {
+   const double angle = -2 * M_PI * (double)(i * (half / step / 2)) / half;
+   f->twiddle[0][step - 1 + i] = (float)cos(angle);
+   f->twiddle[1][step - 1 + i] = (float)sin(angle);
+  }
 }
-static void build_huff_prefixes(huffprefix *prefixes, const int16_t *tree) {
- for(unsigned prefix = 0; prefix < 256; ++prefix) {
+static void prefixes(prefix *out, const int16_t *tree) {
+ for(unsigned i = 0; i < 256; ++i) {
   int16_t node = 0;
   uint8_t bits = 0;
-  do {
-   node = tree[node * 2 + (int32_t)((prefix >> (7U - bits)) & 1U)];
-   ++bits;
-  } while(node >= 0 && bits < 8);
-  prefixes[prefix] = (huffprefix){node, bits};
+  while(node >= 0 && bits < 8) node = tree[node * 2 + (int32_t)(i >> (7 - bits++) & 1)];
+  out[i] = (prefix){node, bits, bits};
  }
 }
-static void build_windows(uint32_t size, double alpha, float *sine, float *kbd, float pre[][2], float post[][2], float twiddle[][2], uint16_t *bitrev) {
- for(uint32_t index = 0; index < size; ++index) sine[index] = (float)sin(aac_pi / (2.0 * size) * ((double)index + 0.5));
- kbd_window(kbd, size, alpha);
- for(uint32_t index = 0; index < size / 2; ++index) {
-  const double a = -aac_pi * ((double)index + 0.25) / size, b = -aac_pi * (double)index / size;
-  pre[index][0] = (float)cos(a);
-  pre[index][1] = (float)sin(a);
-  post[index][0] = (float)cos(b);
-  post[index][1] = (float)sin(b);
- }
- fft_tables(size / 2, twiddle, bitrev);
-}
-static void build_tables(void) {
- build_huff_prefixes(tables.huffman[0], aac_sf_tree);
- for(size_t index = 0; index < _Countof(aac_spectral_trees); ++index) build_huff_prefixes(tables.huffman[index + 1U], aac_spectral_trees[index]);
- for(size_t index = 0; index < _Countof(tables.pow43); ++index) tables.pow43[index] = (float)pow((double)index, 4.0 / 3.0);
- build_windows(1024, 4.0, tables.sine_long, tables.kbd_long, tables.pre_long, tables.post_long, tables.twiddle_long, tables.bitrev_long);
- build_windows(128, 6.0, tables.sine_short, tables.kbd_short, tables.pre_short, tables.post_short, tables.twiddle_short, tables.bitrev_short);
-}
-static void fft_pass(float data[][2], uint32_t size, uint32_t half, const float twiddle[][2]) {
- const uint32_t span = half * 2U;
- const uint32_t step = size / span;
- for(uint32_t start = 0; start < size; start += span) {
-  for(uint32_t index = 0; index < half; ++index) {
-   const float wr = twiddle[index * step][0];
-   const float wi = twiddle[index * step][1];
-   float *top = data[start + index];
-   float *bottom = data[start + index + half];
-   const float tr = bottom[0] * wr - bottom[1] * wi;
-   const float ti = bottom[0] * wi + bottom[1] * wr;
-   bottom[0] = top[0] - tr;
-   bottom[1] = top[1] - ti;
-   top[0] += tr;
-   top[1] += ti;
+static void prepare(void) {
+ static const uint8_t bases[] = {3, 3, 3, 3, 9, 9, 8, 8, 13, 13, 17};
+ prefixes(tables.huffman[0], aacsftree);
+ for(int32_t i = 0; i < 256; ++i) tables.gain[i] = exp2f(0.25f * (float)(i - 100));
+ for(size_t book = 0; book < _Countof(bases); ++book) {
+  const bool plain = book == 2 || book == 3 || book >= 6;
+  const int32_t base = bases[book], offset = plain ? 0 : base / 2, count = book < 4 ? 4 : 2;
+  prefixes(tables.huffman[book + 1], aactrees[book]);
+  for(int32_t symbol = 0; symbol < 289; ++symbol)
+   for(int32_t i = count, rest = symbol; i--; rest /= base) tables.unpacked[book][symbol][i] = (int8_t)(rest % base - offset);
+  for(size_t i = 0; i < 256 && plain; ++i) {
+   prefix *p = &tables.huffman[book + 1][i];
+   for(int32_t k = 0; k < count && p->next < 0; ++k) p->total += tables.unpacked[book][-p->next - 1][k] != 0;
   }
  }
+ for(int i = 0; i < pows; ++i) {
+  tables.pow43[pows - 1 - i] = -(float)pow(i, 4.0 / 3);
+  tables.pow43[pows - 1 + i] = (float)pow(i, 4.0 / 3);
+ }
+ windows(&tables.fft[0], 1024, 4);
+ windows(&tables.fft[1], 128, 6);
 }
-static void fft(float data[][2], uint32_t size, const float twiddle[][2], const uint16_t *bitrev) {
- for(uint32_t index = 0; index < size; ++index) {
-  const uint32_t other = bitrev[index];
-  if(other > index) {
-   const float re = data[index][0];
-   const float im = data[index][1];
-   data[index][0] = data[other][0];
-   data[index][1] = data[other][1];
-   data[other][0] = re;
-   data[other][1] = im;
+static f8 splat(float v) { return (f8){v, v, v, v, v, v, v, v}; }
+static f8 mirror(f8 v) { return __builtin_shufflevector(v, v, 7, 6, 5, 4, 3, 2, 1, 0); }
+static void cross(f8 *re, f8 *im, uint32_t a, uint32_t b, f8 wr, f8 wi) {
+ const f8 tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+ re[b] = re[a] - tr;
+ im[b] = im[a] - ti;
+ re[a] += tr;
+ im[a] += ti;
+}
+static void scatter(f8 rows[8], float *to, const uint16_t *order) {
+ turn4(rows);
+ turn4(rows + 4);
+ for(uint32_t i = 0; i < 4; ++i) {
+  store8(to + order[i], __builtin_shufflevector(rows[i], rows[i + 4], 0, 1, 2, 3, 8, 9, 10, 11));
+  store8(to + order[i + 4], __builtin_shufflevector(rows[i], rows[i + 4], 4, 5, 6, 7, 12, 13, 14, 15));
+ }
+}
+static void overlapadd(float *out, uint32_t at, f8 forward, f8 backward, const float *rise, const float *fall, float *overlap) {
+ const f8 lanes[2] = {__builtin_shufflevector(forward, backward, 0, 15, 1, 14, 2, 13, 3, 12), __builtin_shufflevector(forward, backward, 4, 11, 5, 10, 6, 9, 7, 8)};
+ for(uint32_t half = 0; half < 2; ++half, at += 8) {
+  if(!overlap) store8(out + at, lanes[half]);
+  else if(at < 1024) store8(out + at, lanes[half] * load8(rise + at) + load8(overlap + at));
+  else store8(overlap + at - 1024, lanes[half] * mirror(load8(fall + 2040 - at)));
+ }
+}
+static void imdct(const float *in, float *out, uint32_t n, const float *rise, const float *fall, float *overlap) {
+ static const uint8_t reversed[8] = {0, 4, 2, 6, 1, 5, 3, 7};
+ const fft *f = &tables.fft[n != 1024];
+ const float *wr = f->twiddle[0], *wi = f->twiddle[1];
+ const uint32_t quarter = n / 2, eighth = quarter / 8;
+ alignas(32) float re[512], im[512];
+ for(uint32_t base = 0; base < eighth; base += 8) {
+  f8 a[8], b[8];
+  for(uint32_t row = 0; row < 8; ++row) {
+   const uint32_t i = reversed[row] * eighth + base;
+   const f8 x = __builtin_shufflevector(load8(in + 2 * i), load8(in + 2 * i + 8), 0, 2, 4, 6, 8, 10, 12, 14);
+   const f8 y = __builtin_shufflevector(load8(in + n - 16 - 2 * i), load8(in + n - 8 - 2 * i), 15, 13, 11, 9, 7, 5, 3, 1), c = load8(f->pre[0] + i), s = load8(f->pre[1] + i);
+   a[row] = x * c - y * s;
+   b[row] = x * s + y * c;
   }
+  for(uint32_t step = 1; step < 8; step *= 2)
+   for(uint32_t row = 0; row < 8; ++row)
+    if(!(row & step)) cross(a, b, row, row + step, splat(wr[step - 1 + (row & (step - 1))]), splat(wi[step - 1 + (row & (step - 1))]));
+  scatter(a, re, f->order + base);
+  scatter(b, im, f->order + base);
  }
- fft_pass(data, size, 1, twiddle);
- fft_pass(data, size, 2, twiddle);
- fft_pass(data, size, 4, twiddle);
- for(uint32_t half = 8; half < size; half <<= 1) fft_pass(data, size, half, twiddle);
-}
-static void imdct(aacdecoder *decoder, const float *input, float *output, uint32_t half_length) {
- const bool is_long = half_length == 1024;
- const uint32_t quarter = half_length / 2U;
- const float (*pre)[2] = is_long ? tables.pre_long : tables.pre_short;
- const float (*post)[2] = is_long ? tables.post_long : tables.post_short;
- float (*work)[2] = decoder->fft;
- for(uint32_t index = 0; index < quarter; ++index) {
-  const float re = input[2U * index];
-  const float im = input[half_length - 1U - 2U * index];
-  work[index][0] = re * pre[index][0] - im * pre[index][1];
-  work[index][1] = re * pre[index][1] + im * pre[index][0];
+ uint32_t half = 8;
+ for(; half * 2 < quarter; half *= 4)
+  for(uint32_t start = 0; start < quarter; start += half * 4)
+   for(uint32_t i = 0; i < half; i += 8) {
+    f8 a[4], b[4];
+    float *r = re + start + i, *m = im + start + i;
+    for(uint32_t lane = 0; lane < 4; ++lane) {
+     a[lane] = load8(r + lane * half);
+     b[lane] = load8(m + lane * half);
+    }
+    const f8 c = load8(wr + half - 1 + i), s = load8(wi + half - 1 + i);
+    cross(a, b, 0, 1, c, s);
+    cross(a, b, 2, 3, c, s);
+    cross(a, b, 0, 2, load8(wr + 2 * half - 1 + i), load8(wi + 2 * half - 1 + i));
+    cross(a, b, 1, 3, load8(wr + 3 * half - 1 + i), load8(wi + 3 * half - 1 + i));
+    for(uint32_t lane = 0; lane < 4; ++lane) {
+     store8(r + lane * half, a[lane]);
+     store8(m + lane * half, b[lane]);
+    }
+   }
+ for(uint32_t i = 0; i < quarter - half; i += 8) {
+  f8 a[2] = {load8(re + i), load8(re + i + half)}, b[2] = {load8(im + i), load8(im + i + half)};
+  cross(a, b, 0, 1, load8(wr + half - 1 + i), load8(wi + half - 1 + i));
+  store8(re + i, a[0]);
+  store8(im + i, b[0]);
+  store8(re + i + half, a[1]);
+  store8(im + i + half, b[1]);
  }
- fft(work, quarter, is_long ? tables.twiddle_long : tables.twiddle_short, is_long ? tables.bitrev_long : tables.bitrev_short);
- const float scale = 1.0f / (float)half_length;
- float dct[1024];
- for(uint32_t index = 0; index < quarter; ++index) {
-  const float re = work[index][0] * post[index][0] - work[index][1] * post[index][1];
-  const float im = work[index][0] * post[index][1] + work[index][1] * post[index][0];
-  dct[2U * index] = re * scale;
-  dct[half_length - 1U - 2U * index] = -im * scale;
+ for(uint32_t front = 0; front < quarter / 2; front += 8) {
+  const uint32_t back = quarter - 8 - front;
+  const f8 scale = splat(1 / (32768 * (float)n));
+  f8 even[2], odd[2];
+  for(uint32_t side = 0; side < 2; ++side) {
+   const uint32_t i = side ? back : front;
+   const f8 r = load8(re + i), m = load8(im + i), c = load8(f->post[0] + i), s = load8(f->post[1] + i);
+   even[side] = (r * c - m * s) * scale;
+   odd[side] = -(r * s + m * c) * scale;
+  }
+  overlapadd(out, 2 * (quarter / 2 - 8 - front), even[1], odd[0], rise, fall, overlap);
+  overlapadd(out, quarter + 2 * front, -odd[0], -even[1], rise, fall, overlap);
+  overlapadd(out, quarter + 2 * back, -odd[1], -even[0], rise, fall, overlap);
+  overlapadd(out, 3 * quarter + 2 * front, -even[0], -odd[1], rise, fall, overlap);
  }
- memcpy(output, dct + quarter, quarter * sizeof(*output));
- for(uint32_t index = 0; index < half_length; ++index) output[quarter + index] = -dct[half_length - 1U - index];
- for(uint32_t index = 0; index < quarter; ++index) output[3U * quarter + index] = -dct[index];
 }
-static const float *rising(uint32_t shape, bool is_long) {
- if(is_long) return shape != 0 ? tables.kbd_long : tables.sine_long;
- return shape != 0 ? tables.kbd_short : tables.sine_short;
-}
-static void filterbank(aacdecoder *decoder, chan *channel) {
- const icsinfo *info = &channel->info;
- float *frame = decoder->frame;
- const float *long_previous = rising(channel->previous_shape, true);
- const float *long_current = rising(info->window_shape, true);
- const float *short_previous = rising(channel->previous_shape, false);
- const float *short_current = rising(info->window_shape, false);
- if(info->window_sequence == aac_eight_short) {
-  float buffer[256];
-  memset(frame, 0, sizeof(decoder->frame));
-  for(uint32_t window = 0; window < 8; ++window) {
-   imdct(decoder, channel->coef + window * 128U, buffer, 128);
-   const float *left = window == 0 ? short_previous : short_current;
-   float *target = frame + 448U + window * 128U;
-   for(uint32_t index = 0; index < 128; ++index) {
-    target[index] += buffer[index] * left[index];
-    target[128U + index] += buffer[128U + index] * short_current[127U - index];
+static void filterbank(const chan *ch, past *p, float *out) {
+ const uint32_t sequence = ch->shape.sequence;
+ const float *before = tables.fft[0].window[p->window], *now = tables.fft[0].window[ch->shape.window];
+ const float *brief = tables.fft[1].window[p->window], *next = tables.fft[1].window[ch->shape.window];
+ float frame[2048];
+ p->window = ch->shape.window;
+ if(!sequence) {
+  imdct(ch->coef, out, 1024, before, now, p->overlap);
+  return;
+ }
+ if(sequence == eight) {
+  float part[256];
+  memset(frame, 0, sizeof(frame));
+  for(uint32_t w = 0; w < 8; ++w) {
+   const float *left = w ? next : brief;
+   float *to = frame + 448 + w * 128;
+   imdct(ch->coef + w * 128, part, 128, nullptr, nullptr, nullptr);
+   for(uint32_t i = 0; i < 128; ++i) {
+    to[i] += part[i] * left[i];
+    to[128 + i] += part[128 + i] * next[127 - i];
    }
   }
  } else {
-  imdct(decoder, channel->coef, frame, 1024);
-  if(info->window_sequence == 3) {
-   for(uint32_t index = 0; index < 448; ++index) frame[index] = 0.0f;
-   for(uint32_t index = 0; index < 128; ++index) frame[448U + index] *= short_previous[index];
+  imdct(ch->coef, frame, 1024, nullptr, nullptr, nullptr);
+  if(sequence == 3) {
+   memset(frame, 0, 448 * sizeof(float));
+   for(uint32_t i = 0; i < 128; ++i) frame[448 + i] *= brief[i];
+   for(uint32_t i = 0; i < 1024; ++i) frame[1024 + i] *= now[1023 - i];
   } else {
-   for(uint32_t index = 0; index < 1024; ++index) frame[index] *= long_previous[index];
+   for(uint32_t i = 0; i < 1024; ++i) frame[i] *= before[i];
+   for(uint32_t i = 0; i < 128; ++i) frame[1472 + i] *= next[127 - i];
+   memset(frame + 1600, 0, 448 * sizeof(float));
   }
-  if(info->window_sequence == 1) {
-   for(uint32_t index = 0; index < 128; ++index) frame[1472U + index] *= short_current[127U - index];
-   for(uint32_t index = 1600; index < 2048; ++index) frame[index] = 0.0f;
+ }
+ for(uint32_t i = 0; i < 1024; ++i) {
+  out[i] = frame[i] + p->overlap[i];
+  p->overlap[i] = frame[1024 + i];
+ }
+}
+static bool readshape(bitpos *b, uint32_t rate, shape *s) {
+ take(b, 1);
+ *s = (shape){.sequence = take(b, 2), .windows = 1, .groups = 1, .length = {1}};
+ s->window = take(b, 1);
+ if(s->sequence != eight) {
+  s->bands = take(b, 6);
+  s->all = swbslong[rate];
+  s->edge = swblong[rate];
+  s->limit = tnslong[rate];
+  return !take(b, 1) && !b->bad && s->bands <= s->all;
+ }
+ s->bands = take(b, 4);
+ for(uint32_t left = 7, joined = take(b, 7); left--;) {
+  s->groups += !(joined >> left & 1);
+  ++s->length[s->groups - 1];
+ }
+ s->windows = 8;
+ s->all = swbsshort[rate];
+ s->edge = swbshort[rate];
+ s->limit = tnsshort[rate];
+ return !b->bad && s->bands <= s->all;
+}
+static bool readbooks(bitpos *b, chan *ch) {
+ const uint32_t width = ch->shape.sequence == eight ? 3 : 5, more = (1U << width) - 1;
+ for(uint32_t g = 0; g < ch->shape.groups; ++g)
+  for(uint32_t band = 0; band < ch->shape.bands;) {
+   const uint32_t book = take(b, 4);
+   uint32_t n = 0, part;
+   do n += part = take(b, width);
+   while(part == more && n < 64);
+   if(b->bad || book == 12 || band + n > ch->shape.bands) return false;
+   memset(ch->book[g] + band, (int)book, n);
+   band += n;
+  }
+ return true;
+}
+static bool readscales(bitpos *b, chan *ch, int32_t gain) {
+ int32_t hiss = gain - 90, balance = 0;
+ bool first = true;
+ for(uint32_t g = 0; g < ch->shape.groups; ++g)
+  for(uint32_t band = 0; band < ch->shape.bands; ++band) {
+   const uint8_t book = ch->book[g][band];
+   int32_t *scale = &ch->scale[g][band];
+   if(!book) *scale = 0;
+   else if(book > noise) *scale = balance += delta(b);
+   else if(book < noise) *scale = gain += delta(b);
+   else *scale = hiss += first ? (int32_t)take(b, 9) - 256 : delta(b);
+   first &= book != noise;
+   if(b->bad || gain < 0 || gain > 255) return false;
+  }
+ return true;
+}
+static bool readtns(bitpos *b, chan *ch) {
+ const bool brief = ch->shape.sequence == eight;
+ memset(ch->filters, 0, sizeof(ch->filters));
+ if(!take(b, 1)) return true;
+ for(uint32_t w = 0; w < ch->shape.windows; ++w) {
+  ch->filters[w] = take(b, brief ? 1 : 2);
+  if(!ch->filters[w]) continue;
+  const uint32_t resolution = take(b, 1) + 3;
+  for(tns *t = ch->tns[w]; t < ch->tns[w] + ch->filters[w]; ++t) {
+   t->length = take(b, brief ? 4 : 6);
+   t->order = take(b, brief ? 3 : 5);
+   if(t->order > _Countof(t->coef)) return false;
+   if(!t->order) continue;
+   t->back = take(b, 1);
+   const uint32_t bits = resolution - take(b, 1);
+   double lpc[_Countof(t->coef)], old[_Countof(t->coef)];
+   for(uint32_t i = 0; i < t->order; ++i) {
+    const uint32_t raw = take(b, bits);
+    const int32_t value = raw >> (bits - 1) ? (int32_t)raw - (1 << bits) : (int32_t)raw;
+    const double k = sin((double)value / (((double)(1 << (resolution - 1)) - (value < 0 ? -0.5 : 0.5)) / (M_PI / 2)));
+    memcpy(old, lpc, i * sizeof(*lpc));
+    for(uint32_t j = 0; j < i; ++j) lpc[j] = old[j] + k * old[i - 1 - j];
+    lpc[i] = k;
+   }
+   for(uint32_t i = 0; i < t->order; ++i) t->coef[i] = (float)lpc[i];
+  }
+ }
+ return !b->bad;
+}
+[[gnu::always_inline]] static inline bool readband(bitpos *b, float *to, uint32_t first, uint32_t width, float gain, uint8_t book, spikes *s, uint32_t count, bool plain) {
+ const int16_t *tree = aactrees[book - 1];
+ const prefix *starts = tables.huffman[book];
+ const int8_t (*unpacked)[4] = tables.unpacked[book - 1];
+ const bool runs = tree[0] < 0 && !s->count;
+ uint64_t bits = peek(b);
+ uint32_t used = 0;
+ for(uint32_t i = 0; i < width; i += count) {
+  if(used > 32) {
+   b->at += used;
+   bits = peek(b);
+   used = 0;
+  }
+  const uint32_t run = runs ? (uint32_t)__builtin_clzll(bits | 1ULL << 39) : 0;
+  if(run > 3) {
+   const uint32_t skipped = run < (width - i) / count ? run : (width - i) / count;
+   i += (skipped - 1) * count;
+   bits <<= skipped;
+   used += skipped;
+   continue;
+  }
+  const prefix p = starts[bits >> 56];
+  int32_t node = p.next, values[4];
+  uint32_t sign = p.bits, total = p.total;
+  if(node >= 0) {
+   while(node >= 0) node = tree[node * 2 + (int32_t)((bits << sign++) >> 63)];
+   total = sign;
+   for(uint32_t k = 0; k < count && plain; ++k) total += unpacked[-node - 1][k] != 0;
+  }
+  for(uint32_t k = 0; k < count; ++k) {
+   values[k] = unpacked[-node - 1][k];
+   if(!plain) continue;
+   const uint32_t some = values[k] != 0;
+   const int32_t flip = -(int32_t)((uint32_t)((bits << sign) >> 63) & some);
+   values[k] = (values[k] ^ flip) - flip;
+   sign += some;
+  }
+  bits <<= total;
+  used += total;
+  if(book == 11 && (abs(values[0]) == 16 || abs(values[1]) == 16)) {
+   b->at += used;
+   for(uint32_t k = 0; k < count; ++k) {
+    if(abs(values[k]) != 16) continue;
+    const uint64_t escape = peek(b);
+    const uint32_t ones = (uint32_t)__builtin_clzll(~escape | 1);
+    if(ones > 8) return false;
+    const int32_t value = (int32_t)((16U << ones) + (uint32_t)((escape << (ones + 1)) >> (60 - ones)));
+    values[k] = values[k] < 0 ? -value : value;
+    b->at += 2 * ones + 5;
+   }
+   bits = peek(b);
+   used = 0;
+  }
+  for(uint32_t k = 0; k < count; ++k) {
+   for(; s->next < s->count && s->at[s->next] <= first + i + k; ++s->next)
+    if(s->at[s->next] == first + i + k) values[k] += values[k] > 0 ? (int32_t)s->amp[s->next] : -(int32_t)s->amp[s->next];
+   to[i + k] = tables.pow43[pows - 1 + values[k]] * gain;
+  }
+ }
+ b->at += used;
+ return b->at <= b->size;
+}
+static bool readcoefs(bitpos *b, chan *ch, spikes *s) {
+ memset(ch->coef, 0, sizeof(ch->coef));
+ for(uint32_t g = 0, start = 0; g < ch->shape.groups; start += ch->shape.length[g++])
+  for(uint32_t band = 0; band < ch->shape.bands; ++band) {
+   const uint8_t book = ch->book[g][band];
+   if(!book || book >= noise) continue;
+   const uint32_t first = ch->shape.edge[band], width = ch->shape.edge[band + 1] - first;
+   const float gain = tables.gain[ch->scale[g][band]];
+   for(uint32_t w = start; w < start + ch->shape.length[g]; ++w) {
+    float *to = ch->coef + w * 128 + first;
+    bool ok;
+    if(book <= 2) ok = readband(b, to, first, width, gain, book, s, 4, false);
+    else if(book <= 4) ok = readband(b, to, first, width, gain, book, s, 4, true);
+    else if(book <= 6) ok = readband(b, to, first, width, gain, book, s, 2, false);
+    else if(book <= 10) ok = readband(b, to, first, width, gain, book, s, 2, true);
+    else ok = readband(b, to, first, width, gain, 11, s, 2, true);
+    if(!ok) return false;
+   }
+  }
+ return true;
+}
+static void addnoise(aacdecoder *d, chan *ch) {
+ for(uint32_t g = 0, start = 0; g < ch->shape.groups; start += ch->shape.length[g++])
+  for(uint32_t band = 0; band < ch->shape.bands; ++band)
+   for(uint32_t w = start; ch->book[g][band] == noise && w < start + ch->shape.length[g]; ++w) {
+    const uint32_t first = ch->shape.edge[band], end = ch->shape.edge[band + 1];
+    float *coef = ch->coef + w * 128, energy = 0;
+    for(uint32_t i = first; i < end; ++i) {
+     d->seed = d->seed * 1'664'525 + 1'013'904'223;
+     coef[i] = (float)(int32_t)d->seed;
+     energy += coef[i] * coef[i];
+    }
+    const float gain = exp2f(0.25f * (float)ch->scale[g][band]) / sqrtf(energy);
+    for(uint32_t i = first; i < end; ++i) coef[i] *= gain;
+   }
+}
+static bool readchannel(aacdecoder *d, bitpos *b, chan *ch, bool shaped) {
+ const int32_t gain = (int32_t)take(b, 8);
+ spikes s = {};
+ if((!shaped && !readshape(b, d->rate, &ch->shape)) || !readbooks(b, ch) || !readscales(b, ch, gain)) return false;
+ if(take(b, 1)) {
+  s.count = take(b, 2) + 1;
+  const uint32_t band = take(b, 6);
+  if(ch->shape.sequence == eight || band >= ch->shape.all) return false;
+  for(uint32_t i = 0, at = ch->shape.edge[band]; i < s.count; ++i) {
+   s.at[i] = at += take(b, 5);
+   s.amp[i] = take(b, 4);
+  }
+ }
+ return readtns(b, ch) && !take(b, 1) && !b->bad && readcoefs(b, ch, &s);
+}
+static void unmix(chan *left, chan *right, uint32_t mode, const uint64_t mid[8]) {
+ const shape *s = &right->shape;
+ for(uint32_t g = 0, start = 0; g < s->groups; start += s->length[g++])
+  for(uint32_t band = 0; band < s->bands; ++band) {
+   const uint8_t a = left->book[g][band], b = right->book[g][band];
+   const bool used = mid[g] << band >> 63, balance = b > noise, copy = balance || (used && a == noise && b == noise);
+   if(!copy && (!used || a >= noise || b >= noise)) continue;
+   float scale = copy ? exp2f(0.25f * (float)(balance ? -right->scale[g][band] : right->scale[g][band] - left->scale[g][band])) : 0;
+   if(balance && (b == 14) != (mode == 1 && used)) scale = -scale;
+   for(uint32_t w = start; w < start + s->length[g]; ++w)
+    for(uint32_t i = w * 128 + s->edge[band]; i < w * 128 + s->edge[band + 1]; i += 4) {
+     f4 x, y;
+     memcpy(&x, left->coef + i, sizeof(x));
+     memcpy(&y, right->coef + i, sizeof(y));
+     const f4 sum = x + y, out = copy ? x * scale : x - y;
+     if(!copy) memcpy(left->coef + i, &sum, sizeof(sum));
+     memcpy(right->coef + i, &out, sizeof(out));
+    }
+  }
+}
+static bool readpair(aacdecoder *d, bitpos *b, chan *left, chan *right) {
+ const bool shared = take(b, 1);
+ uint32_t mode = 0;
+ uint64_t mid[8] = {};
+ if(shared) {
+  if(!readshape(b, d->rate, &left->shape)) return false;
+  right->shape = left->shape;
+  mode = take(b, 2);
+  if(mode == 3) return false;
+  for(uint32_t g = 0; mode && g < left->shape.groups; ++g) {
+   mid[g] = mode == 2 ? UINT64_MAX : peek(b);
+   if(mode == 1) skip(b, left->shape.bands);
+  }
+ }
+ if(!readchannel(d, b, left, shared) || !readchannel(d, b, right, shared)) return false;
+ addnoise(d, left);
+ addnoise(d, right);
+ if(shared) unmix(left, right, mode, mid);
+ return true;
+}
+static void filter(chan *ch) {
+ const shape *s = &ch->shape;
+ const uint32_t limit = s->limit < s->bands ? s->limit : s->bands;
+ for(uint32_t w = 0; w < s->windows; ++w) {
+  uint32_t top = s->all;
+  for(const tns *t = ch->tns[w]; t < ch->tns[w] + ch->filters[w]; ++t) {
+   const uint32_t low = top > t->length ? top - t->length : 0, from = s->edge[low < limit ? low : limit], to = s->edge[top < limit ? top : limit];
+   const int32_t step = t->back ? -1 : 1;
+   float *at = ch->coef + w * 128 + (t->back ? to - 1 : from);
+   top = low;
+   for(int32_t i = 0; i < (int32_t)(to - from); ++i, at += step)
+    for(int32_t k = 1; k <= (i < (int32_t)t->order ? i : (int32_t)t->order); ++k) *at -= t->coef[k - 1] * at[-k * step];
+  }
+ }
+}
+aacdecoder *aacnew(uint32_t rateindex, uint32_t channels) {
+ static once_flag once = ONCE_FLAG_INIT;
+ call_once(&once, prepare);
+ aacdecoder *d = calloc(1, sizeof(*d) + channels * sizeof(*d->past));
+ if(d) *d = (aacdecoder){.rate = rateindex, .channels = channels, .seed = 0x1f2e3d4c};
+ return d;
+}
+static bool skipconfig(bitpos *b) {
+ take(b, 10);
+ const uint32_t front = take(b, 4), side = take(b, 4), back = take(b, 4), low = take(b, 2), data = take(b, 3), coupled = take(b, 4);
+ for(uint32_t i = 0; i < 3; ++i)
+  if(take(b, 1)) take(b, i == 2 ? 3 : 4);
+ skip(b, (front + side + back + coupled) * 5 + (low + data) * 4);
+ b->at = (b->at + 7) & ~(size_t)7;
+ return skip(b, take(b, 8) * 8);
+}
+bool aacdecode(aacdecoder *d, const uint8_t *data, size_t size, float *pcm) {
+ const struct layout *layout = &layouts[d->channels];
+ bitpos b = {.data = data, .size = size * 8};
+ uint32_t part = 0, slot = 0;
+ for(uint32_t id; (id = take(&b, 3)) != last;) {
+  bool ok = !b.bad;
+  if(id == single || id == bass || id == pair) {
+   if(part == layout->count || layout->parts[part++] != id) return false;
+   take(&b, 4);
+   ok = id == pair ? readpair(d, &b, &work[slot], &work[slot + 1]) : readchannel(d, &b, &work[slot], false);
+   if(ok && id != pair) addnoise(d, &work[slot]);
+   slot += id == pair ? 2 : 1;
+  } else if(id == extra) {
+   take(&b, 4);
+   const bool align = take(&b, 1);
+   uint32_t count = take(&b, 8);
+   if(count == 255) count += take(&b, 8);
+   if(align) b.at = (b.at + 7) & ~(size_t)7;
+   ok = skip(&b, count * 8);
+  } else if(id == config) {
+   ok = skipconfig(&b);
+  } else if(id == filler) {
+   uint32_t count = take(&b, 4);
+   if(count == 15) count += take(&b, 8) - 1;
+   ok = !count || (peek(&b) >> 61 != 6 && skip(&b, count * 8));
   } else {
-   for(uint32_t index = 0; index < 1024; ++index) frame[1024U + index] *= long_current[1023U - index];
+   return false;
   }
+  if(!ok || b.bad) return false;
  }
- for(uint32_t index = 0; index < 1024; ++index) {
-  frame[index] += channel->overlap[index];
-  channel->overlap[index] = frame[1024U + index];
+ if(part != layout->count) return false;
+ float frame[2][1024];
+ for(uint32_t ch = 0; ch < d->channels; ++ch) {
+  filter(&work[ch]);
+  filterbank(&work[ch], &d->past[ch], frame[ch & 1]);
+  for(uint32_t i = 0; d->channels != 2 && i < aacframe; ++i) pcm[i * d->channels + layout->order[ch]] = frame[ch & 1][i];
  }
- channel->previous_shape = info->window_shape;
-}
-static mediastatus read_ics_info(bit_read *reader, const aac_lc_config *config, icsinfo *info) {
- read_bits(reader, 1);
- info->window_sequence = read_bits(reader, 2);
- info->window_shape = read_bits(reader, 1);
- const uint32_t index = config->rate_index;
- if(info->window_sequence == aac_eight_short) {
-  info->max_sfb = read_bits(reader, 4);
-  const uint32_t grouping = read_bits(reader, 7);
-  info->num_windows = 8;
-  info->window_groups = 1;
-  info->win_group_len[0] = 1;
-  for(uint32_t bit = 0; bit < 7; ++bit) {
-   if((grouping >> (6U - bit)) & 1U) {
-    info->win_group_len[info->window_groups - 1U]++;
-   } else {
-    info->win_group_len[info->window_groups] = 1;
-    info->window_groups++;
-   }
-  }
-  info->num_swb = swb_count_short[index];
-  info->swb = swb_offset_short[index];
-  info->tns_max_bands = tns_bands_short[index];
- } else {
-  info->max_sfb = read_bits(reader, 6);
-  info->num_windows = 1;
-  info->window_groups = 1;
-  info->win_group_len[0] = 1;
-  info->num_swb = swb_count_long[index];
-  info->swb = swb_offset_long[index];
-  info->tns_max_bands = tns_bands_long[index];
-  if(read_bits(reader, 1)) return no_source;
+ for(uint32_t i = 0; d->channels == 2 && i < aacframe; ++i) {
+  pcm[2 * i] = frame[0][i];
+  pcm[2 * i + 1] = frame[1][i];
  }
- if(reader->overrun || info->max_sfb > info->num_swb) return decode_failure;
- return media_ok;
-}
-static mediastatus read_section_data(bit_read *reader, chan *channel) {
- const icsinfo *info = &channel->info;
- const bool is_short = info->window_sequence == aac_eight_short;
- const uint32_t length_bits = is_short ? 3 : 5;
- const uint32_t escape = (1U << length_bits) - 1U;
- for(uint32_t group = 0; group < info->window_groups; ++group) {
-  uint32_t band = 0;
-  while(band < info->max_sfb) {
-   const uint32_t codebook = read_bits(reader, 4);
-   uint32_t length = 0;
-   uint32_t increment;
-   if(codebook == 12) return decode_failure;
-   do {
-    increment = read_bits(reader, length_bits);
-    length += increment;
-    if(reader->overrun || length > info->max_sfb) return decode_failure;
-   } while(increment == escape);
-   if(band + length > info->max_sfb) return decode_failure;
-   for(uint32_t index = 0; index < length; ++index) channel->codebook[group][band + index] = (uint8_t)codebook;
-   band += length;
-  }
-  for(; band < aac_max_swb; ++band) channel->codebook[group][band] = aac_zero_hcb;
- }
- return media_ok;
-}
-static mediastatus read_scale_factors(bit_read *reader, chan *channel, uint32_t global_gain) {
- const icsinfo *info = &channel->info;
- int32_t scale = (int32_t)global_gain;
- int32_t noise = (int32_t)global_gain - 90;
- int32_t intensity = 0;
- bool noise_first = true;
- for(uint32_t group = 0; group < info->window_groups; ++group) {
-  for(uint32_t band = 0; band < info->max_sfb; ++band) {
-   const uint8_t codebook = channel->codebook[group][band];
-   if(codebook == aac_zero_hcb) {
-    channel->scale[group][band] = 0;
-   } else if(codebook == 15 || codebook == aac_intensity_hcb2) {
-    const int32_t delta = read_tree(reader, aac_sf_tree, tables.huffman[0]);
-    if(delta < 0) return decode_failure;
-    intensity += delta - 60;
-    channel->scale[group][band] = intensity;
-   } else if(codebook == aac_noise_hcb) {
-    if(noise_first) {
-     noise += (int32_t)read_bits(reader, 9) - 256;
-     noise_first = false;
-    } else {
-     const int32_t delta = read_tree(reader, aac_sf_tree, tables.huffman[0]);
-     if(delta < 0) return decode_failure;
-     noise += delta - 60;
-    }
-    channel->scale[group][band] = noise;
-   } else {
-    const int32_t delta = read_tree(reader, aac_sf_tree, tables.huffman[0]);
-    if(delta < 0) return decode_failure;
-    scale += delta - 60;
-    if(scale < 0 || scale > 255) return decode_failure;
-    channel->scale[group][band] = scale;
-   }
-   if(reader->overrun) return decode_failure;
-  }
- }
- return media_ok;
-}
-static mediastatus read_tns(bit_read *reader, chan *channel) {
- const icsinfo *info = &channel->info;
- const bool is_short = info->window_sequence == aac_eight_short;
- const uint32_t max_order = is_short ? 7 : 12;
- tnsdata *tns = &channel->tns;
- for(uint32_t window = 0; window < info->num_windows; ++window) {
-  tns->n_filt[window] = read_bits(reader, is_short ? 1 : 2);
-  if(!tns->n_filt[window]) continue;
-  const uint32_t resolution = read_bits(reader, 1) + 3U;
-  for(uint32_t filter = 0; filter < tns->n_filt[window]; ++filter) {
-   tns->length[window][filter] = read_bits(reader, is_short ? 4 : 6);
-   const uint32_t order = read_bits(reader, is_short ? 3 : 5);
-   if(order > max_order) return decode_failure;
-   tns->order[window][filter] = order;
-   if(!order) continue;
-   tns->direction[window][filter] = read_bits(reader, 1);
-   const uint32_t compress = read_bits(reader, 1);
-   const uint32_t bits = resolution - compress;
-   const double positive = ((double)(1U << (resolution - 1U)) - 0.5) / (aac_pi / 2.0);
-   const double negative = ((double)(1U << (resolution - 1U)) + 0.5) / (aac_pi / 2.0);
-   double parcor[tns_order_max];
-   for(uint32_t index = 0; index < order; ++index) {
-    const uint32_t raw = read_bits(reader, bits);
-    const int32_t value = (raw & (1U << (bits - 1U))) != 0 ? (int32_t)raw - (int32_t)(1U << bits) : (int32_t)raw;
-    parcor[index] = sin((double)value / (value >= 0 ? positive : negative));
-   }
-   double lpc[tns_order_max];
-   double previous[tns_order_max];
-   for(uint32_t step = 0; step < order; ++step) {
-    memcpy(previous, lpc, step * sizeof(*lpc));
-    for(uint32_t index = 0; index < step; ++index) lpc[index] = previous[index] + parcor[step] * previous[step - 1U - index];
-    lpc[step] = parcor[step];
-   }
-   for(uint32_t index = 0; index < order; ++index) tns->coef[window][filter][index] = (float)lpc[index];
-  }
- }
- return reader->overrun ? decode_failure : media_ok;
-}
-static mediastatus read_spectral(bit_read *reader, chan *channel) {
- const icsinfo *info = &channel->info;
- int32_t interleaved[1024];
- memset(interleaved, 0, sizeof(interleaved));
- uint32_t window_start = 0;
- for(uint32_t group = 0; group < info->window_groups; ++group) {
-  const uint32_t group_length = info->win_group_len[group];
-  int32_t *base = interleaved + window_start * (info->num_windows == 8 ? 128 : 0);
-  for(uint32_t band = 0; band < info->max_sfb; ++band) {
-   const uint8_t codebook = channel->codebook[group][band];
-   const uint32_t start = group_length * info->swb[band];
-   const uint32_t end = group_length * info->swb[band + 1U];
-   if(codebook == aac_zero_hcb || codebook >= aac_noise_hcb) continue;
-   const int16_t *tree = aac_spectral_trees[codebook - 1U];
-   const bool quad = codebook <= 4;
-   const bool is_unsigned = codebook == 3 || codebook == 4 || codebook >= 7;
-   for(uint32_t position = start; position < end; position += quad ? 4 : 2) {
-    const int32_t symbol = read_tree(reader, tree, tables.huffman[codebook]);
-    int32_t values[4];
-    uint32_t count;
-    if(symbol < 0) return decode_failure;
-    if(quad) {
-     const int32_t offset = is_unsigned ? 0 : 1;
-     values[0] = symbol / 27 - offset;
-     values[1] = symbol / 9 % 3 - offset;
-     values[2] = symbol / 3 % 3 - offset;
-     values[3] = symbol % 3 - offset;
-     count = 4;
-    } else {
-     const int32_t modulus = codebook <= 6 ? 9 : (codebook <= 8 ? 8 : (codebook <= 10 ? 13 : 17));
-     const int32_t offset = is_unsigned ? 0 : 4;
-     values[0] = symbol / modulus - offset;
-     values[1] = symbol % modulus - offset;
-     count = 2;
-    }
-    if(is_unsigned) {
-     for(uint32_t index = 0; index < count; ++index) {
-      if(values[index] && read_bits(reader, 1)) values[index] = -values[index];
-     }
-    }
-    if(codebook == 11) {
-     for(uint32_t index = 0; index < count; ++index) {
-      const int32_t magnitude = abs(values[index]);
-      if(magnitude != 16) continue;
-      uint32_t width = 4;
-      while(read_bits(reader, 1)) {
-       if(++width > 12 || reader->overrun) return decode_failure;
-      }
-      const int32_t escaped = (int32_t)((1U << width) + read_bits(reader, width));
-      values[index] = values[index] < 0 ? -escaped : escaped;
-     }
-    }
-    if(reader->overrun) return decode_failure;
-    for(uint32_t index = 0; index < count; ++index) base[position + index] = values[index];
-   }
-  }
-  window_start += group_length;
- }
- if(info->num_windows == 1) {
-  memcpy(channel->quant, interleaved, sizeof(channel->quant));
-  return media_ok;
- }
- memset(channel->quant, 0, sizeof(channel->quant));
- window_start = 0;
- for(uint32_t group = 0; group < info->window_groups; ++group) {
-  const uint32_t group_length = info->win_group_len[group];
-  const int32_t *base = interleaved + window_start * 128U;
-  for(uint32_t band = 0; band < info->max_sfb; ++band) {
-   const uint32_t width = info->swb[band + 1U] - info->swb[band];
-   for(uint32_t window = 0; window < group_length; ++window) {
-    const int32_t *source = base + group_length * info->swb[band] + window * width;
-    int32_t *target = channel->quant + (window_start + window) * 128U + info->swb[band];
-    memcpy(target, source, width * sizeof(*target));
-   }
-  }
-  window_start += group_length;
- }
- return media_ok;
-}
-static mediastatus read_ics(aacdecoder *decoder, bit_read *reader, chan *channel, bool common_window) {
- const uint32_t global_gain = read_bits(reader, 8);
- mediastatus result;
- if(!common_window) {
-  result = read_ics_info(reader, &decoder->config, &channel->info);
-  if(result != media_ok) return result;
- }
- result = read_section_data(reader, channel);
- if(result != media_ok) return result;
- result = read_scale_factors(reader, channel, global_gain);
- if(result != media_ok) return result;
- uint32_t pulse_count = 0;
- uint32_t pulse_offset[aac_max_pulses];
- uint32_t pulse_amp[aac_max_pulses];
- if(read_bits(reader, 1)) {
-  if(channel->info.window_sequence == aac_eight_short) return decode_failure;
-  pulse_count = read_bits(reader, 2) + 1U;
-  const uint32_t start_band = read_bits(reader, 6);
-  if(start_band >= channel->info.num_swb) return decode_failure;
-  uint32_t offset = channel->info.swb[start_band];
-  for(uint32_t index = 0; index < pulse_count; ++index) {
-   offset += read_bits(reader, 5);
-   if(offset >= 1024) return decode_failure;
-   pulse_offset[index] = offset;
-   pulse_amp[index] = read_bits(reader, 4);
-  }
- }
- channel->tns_present = read_bits(reader, 1) != 0;
- if(channel->tns_present) {
-  result = read_tns(reader, channel);
-  if(result != media_ok) return result;
- }
- if(read_bits(reader, 1)) return no_source;
- if(reader->overrun) return decode_failure;
- result = read_spectral(reader, channel);
- if(result != media_ok) return result;
- for(uint32_t index = 0; index < pulse_count; ++index) {
-  int32_t *value = &channel->quant[pulse_offset[index]];
-  *value = *value > 0 ? *value + (int32_t)pulse_amp[index] : *value - (int32_t)pulse_amp[index];
- }
- return media_ok;
-}
-static float random_value(aacdecoder *decoder) {
- decoder->random_state = decoder->random_state * 1'664'525U + 1'013'904'223U;
- return (float)(int32_t)decoder->random_state;
-}
-static void dequantize(aacdecoder *decoder, chan *channel) {
- const icsinfo *info = &channel->info;
- memset(channel->coef, 0, sizeof(channel->coef));
- uint32_t window_start = 0;
- for(uint32_t group = 0; group < info->window_groups; ++group) {
-  for(uint32_t band = 0; band < info->max_sfb; ++band) {
-   const uint8_t codebook = channel->codebook[group][band];
-   if(codebook == aac_zero_hcb || codebook == 15 || codebook == aac_intensity_hcb2) continue;
-   const uint32_t first = info->swb[band];
-   const uint32_t last = info->swb[band + 1U];
-   for(uint32_t window = 0; window < info->win_group_len[group]; ++window) {
-    const uint32_t offset = (window_start + window) * (info->num_windows == 8 ? 128 : 0);
-    if(codebook == aac_noise_hcb) {
-     float energy = 0.0f;
-     for(uint32_t index = first; index < last; ++index) {
-      const float value = random_value(decoder);
-      channel->coef[offset + index] = value;
-      energy += value * value;
-     }
-     const float gain = exp2f(0.25f * (float)channel->scale[group][band]) / sqrtf(energy);
-     for(uint32_t index = first; index < last; ++index) channel->coef[offset + index] *= gain;
-     continue;
-    }
-    const float gain = exp2f(0.25f * (float)(channel->scale[group][band] - 100));
-    for(uint32_t index = first; index < last; ++index) {
-     const int32_t quant = channel->quant[offset + index];
-     const uint32_t magnitude = (uint32_t)abs(quant);
-     const float value = tables.pow43[magnitude];
-     channel->coef[offset + index] = (quant < 0 ? -value : value) * gain;
-    }
-   }
-  }
-  window_start += info->win_group_len[group];
- }
-}
-static void apply_stereo(chan *left, chan *right, uint32_t ms_mask_present, const uint8_t ms_used[8][aac_max_swb]) {
- const icsinfo *info = &right->info;
- uint32_t window_start = 0;
- for(uint32_t group = 0; group < info->window_groups; ++group) {
-  for(uint32_t band = 0; band < info->max_sfb; ++band) {
-   const uint8_t left_codebook = left->codebook[group][band];
-   const uint8_t right_codebook = right->codebook[group][band];
-   const bool used = ms_mask_present == 2 || (ms_mask_present == 1 && ms_used[group][band]);
-   const uint32_t first = info->swb[band];
-   const uint32_t last = info->swb[band + 1U];
-   for(uint32_t window = 0; window < info->win_group_len[group]; ++window) {
-    const uint32_t offset = (window_start + window) * (info->num_windows == 8 ? 128 : 0);
-    float *l = left->coef + offset;
-    float *r = right->coef + offset;
-    const bool intensity = right_codebook == 15 || right_codebook == aac_intensity_hcb2;
-    if(intensity || (used && left_codebook == aac_noise_hcb && right_codebook == aac_noise_hcb)) {
-     const float gain = intensity ? -0.25f * (float)right->scale[group][band] : 0.25f * (float)(right->scale[group][band] - left->scale[group][band]);
-     const bool invert = intensity && ((right_codebook == aac_intensity_hcb2) != (ms_mask_present == 1 && ms_used[group][band]));
-     const float scale = exp2f(gain);
-     for(uint32_t index = first; index < last; ++index) r[index] = l[index] * (invert ? -scale : scale);
-    } else if(used && left_codebook < aac_noise_hcb && right_codebook < aac_noise_hcb) {
-     for(uint32_t index = first; index < last; ++index) {
-      const float mid = l[index];
-      const float side = r[index];
-      l[index] = mid + side;
-      r[index] = mid - side;
-     }
-    }
-   }
-  }
-  window_start += info->win_group_len[group];
- }
-}
-static void apply_tns(chan *channel) {
- const icsinfo *info = &channel->info;
- const tnsdata *tns = &channel->tns;
- const uint32_t limit = info->tns_max_bands < info->max_sfb ? info->tns_max_bands : info->max_sfb;
- for(uint32_t window = 0; window < info->num_windows; ++window) {
-  float *coef = channel->coef + window * (info->num_windows == 8 ? 128 : 0);
-  uint32_t bottom = info->num_swb;
-  for(uint32_t filter = 0; filter < tns->n_filt[window]; ++filter) {
-   const uint32_t top = bottom;
-   const uint32_t length = tns->length[window][filter];
-   bottom = top > length ? top - length : 0;
-   const uint32_t order = tns->order[window][filter];
-   if(!order) continue;
-   const uint32_t start_band = bottom < limit ? bottom : limit;
-   const uint32_t end_band = top < limit ? top : limit;
-   const int32_t start = (int32_t)info->swb[start_band];
-   const int32_t end = (int32_t)info->swb[end_band];
-   const int32_t size = end - start;
-   if(size <= 0) continue;
-   const int32_t step = tns->direction[window][filter] != 0 ? -1 : 1;
-   int32_t position = step < 0 ? end - 1 : start;
-   const float *lpc = tns->coef[window][filter];
-   for(int32_t index = 0; index < size; ++index, position += step) {
-    const int32_t history = index < (int32_t)order ? index : (int32_t)order;
-    for(int32_t tap = 1; tap <= history; ++tap) coef[position] -= lpc[tap - 1] * coef[position - tap * step];
-   }
-  }
- }
-}
-static mediastatus skip_bits(bit_read *reader, size_t bits) {
- if(reader->position + bits > reader->size_bits) return decode_failure;
- reader->position += bits;
- return media_ok;
-}
-static mediastatus skip_pce(bit_read *reader) {
- read_bits(reader, 4);
- read_bits(reader, 2);
- read_bits(reader, 4);
- const uint32_t front = read_bits(reader, 4);
- const uint32_t side = read_bits(reader, 4);
- const uint32_t back = read_bits(reader, 4);
- const uint32_t lfe = read_bits(reader, 2);
- const uint32_t data = read_bits(reader, 3);
- const uint32_t cc = read_bits(reader, 4);
- for(uint32_t index = 0; index < 3; ++index) {
-  if(read_bits(reader, 1)) (void)read_bits(reader, index == 2 ? 3 : 4);
- }
- if(skip_bits(reader, (size_t)(front + side + back) * 5U + (size_t)lfe * 4U + (size_t)data * 4U + (size_t)cc * 5U) != media_ok) return decode_failure;
- reader->position = (reader->position + 7U) & ~(size_t)7;
- const uint32_t comment = read_bits(reader, 8);
- return reader->overrun ? decode_failure : skip_bits(reader, (size_t)comment * 8U);
-}
-static mediastatus skip_fill(bit_read *reader) {
- uint32_t count = read_bits(reader, 4);
- if(count == 15) count += read_bits(reader, 8) - 1U;
- if(reader->overrun) return decode_failure;
- if(!count) return media_ok;
- const uint32_t extension = read_bits(reader, 4);
- if(extension == 0xD || extension == 0xE) return no_source;
- return skip_bits(reader, (size_t)count * 8U - 4U);
-}
-static mediastatus decode_channel_pair(aacdecoder *decoder, bit_read *reader, chan *left, chan *right) {
- const bool common_window = read_bits(reader, 1) != 0;
- uint32_t ms_mask_present = 0;
- uint8_t ms_used[8][aac_max_swb] = {};
- mediastatus result;
- if(common_window) {
-  result = read_ics_info(reader, &decoder->config, &left->info);
-  if(result != media_ok) return result;
-  right->info = left->info;
-  ms_mask_present = read_bits(reader, 2);
-  if(ms_mask_present == 3) return decode_failure;
-  if(ms_mask_present == 1) {
-   for(uint32_t group = 0; group < left->info.window_groups; ++group) {
-    for(uint32_t band = 0; band < left->info.max_sfb; ++band) ms_used[group][band] = (uint8_t)read_bits(reader, 1);
-   }
-  }
- }
- result = read_ics(decoder, reader, left, common_window);
- if(result != media_ok) return result;
- result = read_ics(decoder, reader, right, common_window);
- if(result != media_ok) return result;
- dequantize(decoder, left);
- dequantize(decoder, right);
- if(common_window) apply_stereo(left, right, ms_mask_present, ms_used);
- return media_ok;
-}
-mediastatus aac_lc_asc(const uint8_t *config, size_t config_size, aac_lc_config *parsed) {
- if(config_size < 2) return decode_failure;
- bit_read reader = {config, config_size * 8U, 0, false};
- if(read_bits(&reader, 5) != 2) return no_source;
- const uint32_t rate_index = read_bits(&reader, 4);
- const uint32_t channels = read_bits(&reader, 4);
- if(rate_index >= _Countof(aac_sample_rates) || !channels || channels > aac_ch_max) return no_source;
- if(read_bits(&reader, 1) || read_bits(&reader, 1) || read_bits(&reader, 1)) return no_source;
- if(reader.overrun) return decode_failure;
- if(reader.size_bits - reader.position >= 16 && read_bits(&reader, 11) == 0x2B7 && read_bits(&reader, 5) == 5 && (reader.position == reader.size_bits || read_bits(&reader, 1)))
-  return no_source;
- *parsed = (aac_lc_config){.rate_index = rate_index, .sample_rate = aac_sample_rates[rate_index], .channels = channels};
- return media_ok;
-}
-aacdecoder *aac_lc_create(const aac_lc_config *config) {
- call_once(&tables_once, build_tables);
- aacdecoder *decoder = calloc(1, sizeof(aacdecoder) + (size_t)config->channels * sizeof(chan));
- if(!decoder) return nullptr;
- decoder->config = *config;
- decoder->layout = &layouts[config->channels];
- decoder->random_state = 0x1F2E3D4C;
- return decoder;
-}
-static void store_pcm(const float *frame, int16_t *pcm, uint32_t stride) {
- for(uint32_t sample = 0; sample < aac_frame_samples; ++sample) {
-  const float value = nearbyintf(frame[sample]);
-  pcm[(size_t)sample * stride] = (int16_t)(value > 32767.0f ? 32767.0f : (value < -32768.0f ? -32768.0f : value));
- }
-}
-mediastatus aac_lc_decode(aacdecoder *decoder, const uint8_t *payload, size_t payload_size, int16_t pcm[static aac_frame_samples * aac_ch_max]) {
- bit_read reader = {payload, payload_size * 8U, 0, false};
- const channellayout *layout = decoder->layout;
- uint32_t element = 0;
- uint32_t slot = 0;
- for(;;) {
-  const uint32_t id = read_bits(&reader, 3);
-  if(reader.overrun) return decode_failure;
-  mediastatus result = media_ok;
-  if(id == element_end) break;
-  if(id == element_sce || id == element_lfe || id == element_cpe) {
-   if(element >= layout->element_count || layout->elements[element] != (elementtype)id) return decode_failure;
-   read_bits(&reader, 4);
-   if(id == element_cpe) {
-    result = decode_channel_pair(decoder, &reader, &decoder->channels[slot], &decoder->channels[slot + 1U]);
-    slot += 2;
-   } else {
-    result = read_ics(decoder, &reader, &decoder->channels[slot], false);
-    if(result == media_ok) dequantize(decoder, &decoder->channels[slot]);
-    slot += 1;
-   }
-   element++;
-  } else if(id == element_dse) {
-   read_bits(&reader, 4);
-   const bool align = read_bits(&reader, 1) != 0;
-   uint32_t count = read_bits(&reader, 8);
-   if(count == 255) count += read_bits(&reader, 8);
-   if(align) reader.position = (reader.position + 7U) & ~(size_t)7;
-   result = skip_bits(&reader, (size_t)count * 8U);
-  } else if(id == element_pce) {
-   result = skip_pce(&reader);
-  } else if(id == element_fil) {
-   result = skip_fill(&reader);
-  } else {
-   return no_source;
-  }
-  if(result != media_ok) return result;
- }
- if(element != layout->element_count || slot != decoder->config.channels) return decode_failure;
- for(uint32_t index = 0; index < decoder->config.channels; ++index) {
-  chan *channel = &decoder->channels[index];
-  if(channel->tns_present) apply_tns(channel);
-  filterbank(decoder, channel);
-  const uint32_t output = layout->output_index[index];
-  if(decoder->config.channels == 2) store_pcm(decoder->frame, pcm + output, 2);
-  else store_pcm(decoder->frame, pcm + output, decoder->config.channels);
- }
- return media_ok;
+ return true;
 }

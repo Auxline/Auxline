@@ -38,7 +38,7 @@ if you want the newest commits clone the `dev` branch and run `docker compose up
 
 #### building
 
-needs clang 23 with lld, cmake 4.3+, ninja and static boringssl, yyjson and zlib
+needs clang 23 with lld, cmake 4.3+, ninja, static boringssl and yyjson
 
 ```sh
 CC=clang-23 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=/path/to/boringssl
@@ -49,42 +49,22 @@ cmake --build build
 
 ### numbers
 
-same track on every node, passthrough and filter, not a formal benchmark
+quick test with the same track on a ryzen 9 5900x, linux 7.3. 100% cpu is one full core
 
-cpu is per core, so 100% is one full core
-
-versions: auxline 1.0.0, lavalink 4.3.0, nodelink 3.10.0, rezaletlink 1.7.1
-
-| metric | auxline | lavalink | nodelink | rezaletlink |
-|:--|:-:|:-:|:-:|:-:|
-| ram idle | 2.3 MiB | 303.8 MiB | 192.0 MiB | 10.3 MiB |
-| ram with 1 player | 3.4 MiB | 546.6 MiB | 200.8 MiB | 15.0 MiB |
-| cpu with 1 player | 0.13% | 2.54% | 1.12% | 0.92% |
-| ram with 100 players | 17.7 MiB | 749.8 MiB | 311.5 MiB | 73.9 MiB |
-| cpu with 100 players | 1.47% | 18.64% | 11.61% | 4.08% |
-| ram with 25 players (eq + timescale) | 10.4 MiB | 649.2 MiB | 254.0 MiB | 36.6 MiB |
-| cpu with 25 players (eq + timescale) | 9.11% | 45.19% | 59.31% | 35.23% |
-| docker image | 4.8 MB | 562.2 MB | 316.4 MB | - |
-
-that's a ryzen 9 5900x on linux 7.3. rezaletlink ran without docker because pulling its docker image failed
-
-and on an old laptop (i5-4210u, 2 cores):
-
-| metric | auxline | lavalink | nodelink | rezaletlink |
-|:--|:-:|:-:|:-:|:-:|
-| ram idle | 2.2 MiB | 272.9 MiB | 196.1 MiB | 9.2 MiB |
-| ram with 1 player | 3.3 MiB | 348.9 MiB | 204.7 MiB | 14.5 MiB |
-| cpu with 1 player | 0.21% | 5.43% | 3.44% | 1.50% |
-| ram with 100 players | 17.7 MiB | 411.5 MiB | 344.5 MiB | 51.5 MiB |
-| cpu with 100 players | 7.38% | 38.70% | 31.02% | 11.48% |
-| ram with 25 players (eq + timescale) | 10.3 MiB | 357.3 MiB | 257.9 MiB | 34.2 MiB |
-| cpu with 25 players (eq + timescale) | 27.00% | 131.70% | 113.05% | 91.07% |
-
-somehow, nodelink only sent 74% of the expected audio with eq + timescale, lol
+| | auxline 1.2.0 | lavalink 4.3.0 | nodelink 3.10.0 |
+|:--|:-:|:-:|:-:|
+| ram idle | 2.1 MiB | 303.8 MiB | 192.0 MiB |
+| ram with 1 player | 2.4 MiB | 546.6 MiB | 200.8 MiB |
+| cpu with 1 player | 0.06% | 2.54% | 1.12% |
+| ram with 100 players | 8.9 MiB | 749.8 MiB | 311.5 MiB |
+| cpu with 100 players | 1.18% | 18.64% | 11.61% |
+| ram with 25 players (eq + timescale) | 6.2 MiB | 649.2 MiB | 254.0 MiB |
+| cpu with 25 players (eq + timescale) | 4.37% | 45.19% | 59.31% |
+| docker image | 3.85 MB | 562.2 MB | 316.4 MB |
 
 ### connecting
 
-auxline looks like any other lavalink node to your bot, so you connect to it the same way. here's how it goes with Shoukaku:
+same as any lavalink node. with Shoukaku:
 
 ```js
 const shoukaku = new Shoukaku(new Connectors.DiscordJS(client), [
@@ -96,7 +76,7 @@ using `/v1` or the extra player fields? see [`docs/api.md`](docs/api.md)
 
 ### clients
 
-auxline speaks the current lavalink v4 api and nothing older. deprecated fields like `encodedTrack` are ignored, so clients that still send them won't work. here's where the ones i know of stand:
+lavalink v4 only, clients that still send old stuff like `encodedTrack` won't work. the ones i know of:
 
 | language | works | doesn't work |
 |:--|:--|:--|
@@ -112,12 +92,12 @@ auxline speaks the current lavalink v4 api and nothing older. deprecated fields 
 without an `auxline.conf` auxline runs with the defaults from [`auxline.example.conf`](auxline.example.conf). to change them copy it to `auxline.conf`. most keys explain themselves, the ones that don't:
 
 - `filter_ramp`, `seek_ramp`, `pause_ramp`: fade length in ms, default `250`, max `1000`, `0` disables
+- `http = true`: plays radios, discord attachments and random links, off by default cause randoms can send anything
 - `clients`: youtube clients to try in order
 - `oauth = true` with an empty `token`: asks you to sign in on startup and saves the token
+- `ipv6`: your block, youtube search and apple music hop to another /64 when blocked
 
 ### sources
-
-you can search and play from all of these out of the box:
 
 | source | search | links | plays from |
 |:--|:--|:--|:--|
@@ -127,7 +107,6 @@ you can search and play from all of these out of the box:
 | soundcloud | `scsearch:` | soundcloud.com, on.soundcloud.com | direct |
 | deezer | `dzsearch:` | deezer.com, link.deezer.com | youtube match |
 | amazon music | `amsearch:` | music.amazon.com | youtube match |
-| audius | `ausearch:` | audius.co | direct |
 | bandcamp | `bcsearch:` | bandcamp.com | direct |
 
 youtube also takes `ytmartist:`, `ytmradio:`, `ytrec:` and `ytmrec:`

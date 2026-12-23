@@ -1,140 +1,107 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <stddef.h>
-#include <stdint.h>
-#include <sys/socket.h>
-static constexpr int bad_socket = -1;
-static constexpr size_t http_max_fields = 256;
-static constexpr size_t http_max_head = 65536;
-typedef struct {
- const uint8_t *data;
- size_t len;
-} webcurl_bytes;
-typedef struct {
- webcurl_bytes name;
- webcurl_bytes value;
-} webcurl_field;
-typedef enum : int {
- wc_more,
- wc_headers,
- wc_body,
- wc_done,
- wc_message,
- wc_ping,
- wc_pong,
- wc_close,
- wc_ok,
- wc_want_read,
- wc_want_write,
- wc_eof,
- wc_invalid,
- wc_limit,
- wc_nomem,
- wc_io_error,
- wc_tls_error,
- wc_timeout
-} webcurl_result;
-typedef struct webcurl_http webcurl_http;
-typedef struct webcurl_http_head {
- bool request;
- webcurl_bytes method;
- webcurl_bytes target;
- unsigned status;
- unsigned minor_version;
- const webcurl_field *fields;
- size_t field_count;
- bool chunked;
- bool close_delimited;
- bool has_length;
- uint64_t content_length;
- bool icy;
-} webcurl_http_head;
-size_t webcurl_http_find(const webcurl_http_head *head, const char *name, webcurl_bytes *value);
-bool http_has_token(webcurl_bytes value, const char *token);
-typedef enum : int { wc_ws_client, wc_ws_server } webcurl_ws_role;
-typedef struct webcurl_ws webcurl_ws;
-typedef struct {
- uint8_t opcode;
- webcurl_bytes data;
-} webcurl_ws_event;
-typedef struct webcurl_stream webcurl_stream;
-struct ssl_ctx_st;
-[[nodiscard]] struct ssl_ctx_st *tls_client_ctx(void);
-[[nodiscard]] webcurl_stream *stream_connect(const struct sockaddr *address, socklen_t address_len, struct ssl_ctx_st *ctx, const char *host, webcurl_result *result);
-int listener_open(const struct sockaddr *address, socklen_t address_len, int backlog);
-[[nodiscard]] webcurl_stream *listener_accept(int listener);
-void stream_free(webcurl_stream *s);
-void socket_close(int socket);
-int webcurl_stream_fd(const webcurl_stream *s);
-webcurl_result stream_progress(webcurl_stream *s);
-webcurl_result webcurl_stream_read(webcurl_stream *s, uint8_t *buf, size_t cap, size_t *n);
-webcurl_result webcurl_stream_write(webcurl_stream *s, webcurl_bytes data, size_t *n);
-int64_t webcurl_now_ms(void);
-webcurl_result webcurl_stream_wait(webcurl_stream *s, webcurl_result interest, int64_t deadline_ms);
-typedef struct webcurl_loop webcurl_loop;
-enum { wc_readable = 1, wc_writable = 2, wc_hangup = 4, wc_error = 8 };
-typedef struct {
- uint64_t token;
- uint32_t flags;
-} webcurl_event;
-[[nodiscard]] webcurl_loop *webcurl_loop_create(void);
-void webcurl_loop_free(webcurl_loop *loop);
-webcurl_result webcurl_loop_add(webcurl_loop *loop, int fd, uint64_t token, uint32_t interest);
-webcurl_result webcurl_loop_modify(webcurl_loop *loop, int fd, uint64_t token, uint32_t interest);
-webcurl_result webcurl_loop_remove(webcurl_loop *loop, int fd);
-webcurl_result webcurl_loop_wake(webcurl_loop *loop);
-webcurl_result webcurl_loop_wait(webcurl_loop *loop, webcurl_event *out, size_t cap, size_t *count, int64_t deadline_ms);
-typedef struct webcurl_http_client webcurl_http_client;
-typedef struct {
- webcurl_bytes method, target, body;
- const webcurl_field *fields;
- size_t field_count;
-} webcurl_request;
-[[nodiscard]] webcurl_http_client *http_client_create(webcurl_stream *stream, size_t max_head, size_t max_request, size_t read_capacity);
-void http_client_free(webcurl_http_client *client);
-void client_allow_icy(webcurl_http_client *client);
-webcurl_result http_client_begin(webcurl_http_client *client, const webcurl_request *request);
-webcurl_result http_client_step(webcurl_http_client *client, webcurl_bytes *body);
-[[nodiscard]] const webcurl_http_head *http_client_head(const webcurl_http_client *client);
-bool canreuse(const webcurl_http_client *client);
-int http_client_fd(const webcurl_http_client *client);
-typedef struct ws_link ws_link;
-static inline bool ws_code_valid(uint16_t code) { return (code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006) || (code >= 3000 && code <= 4999); }
-void gateway_ws_free(ws_link *connection);
-webcurl_result ws_conn_send(ws_link *connection, uint8_t opcode, webcurl_bytes data);
-webcurl_result ws_conn_flush(ws_link *connection);
-webcurl_result ws_conn_recv(ws_link *connection, webcurl_ws_event *event);
-size_t ws_conn_queued(const ws_link *connection);
-typedef struct http_server_conn http_server_conn;
-[[nodiscard]] http_server_conn *http_server_create(webcurl_stream *stream, size_t max_head, uint64_t max_body, size_t reply_cap, size_t read_capacity);
-void http_server_free(http_server_conn *conn);
-int http_server_fd(const http_server_conn *conn);
-webcurl_result http_receive(http_server_conn *conn, webcurl_bytes *body);
-[[nodiscard]] const webcurl_http_head *http_server_head(const http_server_conn *conn);
-webcurl_result http_respond(http_server_conn *conn, unsigned status, webcurl_bytes reason, webcurl_bytes mime, webcurl_bytes body, bool close);
-webcurl_result http_upgrade(http_server_conn *conn, webcurl_bytes protocol);
-webcurl_result http_server_flush(http_server_conn *conn);
-[[nodiscard]] ws_link *http_take_ws(http_server_conn *conn, size_t max_message, size_t queue_capacity, size_t read_capacity);
-static constexpr size_t url_host_max = 253;
-static constexpr size_t target_max = 8192;
-typedef struct {
- char host[url_host_max + 1];
- char target[target_max + 1];
+#include "clock.h"
+#include "text.h"
+typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcinvalid, wcnomem, wcbroken, wctimeout } webrc;
+typedef struct weburl {
+ uint64_t net;
  uint16_t port;
- bool tls, ipv6;
-} webcurl_url;
-bool webcurl_url_parse(webcurl_bytes value, webcurl_url *out);
-bool url_redirect(const webcurl_url *base, webcurl_bytes location, webcurl_url *out);
-webcurl_result webcurl_url_authority(const webcurl_url *url, char *out, size_t capacity, size_t *written);
-typedef struct {
- struct sockaddr_storage address;
- socklen_t length;
-} webcurl_address;
-webcurl_result webcurl_url_resolve(const webcurl_url *url, webcurl_address *out, size_t capacity, size_t *count);
-typedef struct ws_client_upgrade ws_client_upgrade;
-[[nodiscard]] ws_client_upgrade *upgrade_create(webcurl_stream *stream, webcurl_bytes host, webcurl_bytes target, size_t head_capacity, size_t read_capacity);
-void upgrade_free(ws_client_upgrade *upgrade);
-int upgrade_fd(const ws_client_upgrade *upgrade);
-webcurl_result upgrade_step(ws_client_upgrade *upgrade);
-[[nodiscard]] ws_link *upgrade_take(ws_client_upgrade *upgrade, size_t max_message, size_t queue_capacity, size_t read_capacity);
-bool http_reusable(const http_server_conn *conn);
+ bool tls;
+ char host[254], target[8193];
+} weburl;
+bool urlparse(strview text, weburl *u);
+bool urlredirect(weburl *u, strview to);
+weburl *urlnew(strview text);
+[[nodiscard]] weburl *urlkeep(weburl *old, const weburl *u);
+void urlcopy(weburl *u, const weburl *kept);
+typedef struct webstream {
+ int fd;
+ struct ssl_st *ssl;
+} webstream;
+extern bool just4;
+bool tlsinit(void);
+[[nodiscard]] webstream *streamnew(int fd);
+[[nodiscard]] webstream *streamdial(const weburl *url, int64_t until);
+void streamfree(webstream *s);
+webrc streamread(webstream *s, void *out, size_t cap, size_t *n);
+webrc streamwrite(webstream *s, const void *data, size_t size, size_t *n);
+int listenon(const char *host, unsigned port);
+typedef struct webhead {
+ strview method, target, fields;
+ uint64_t length;
+ unsigned status;
+ bool sized, chunked, icy;
+} webhead;
+strview httpfind(const webhead *h, const char *name);
+bool httphas(const webhead *h, const char *name, const char *token);
+typedef struct webconn {
+ webstream *stream;
+ uint8_t *buf;
+ size_t cap, pos, len, start;
+ uint64_t left;
+ int state;
+ bool server, keep, line, ext;
+ webhead head;
+ int64_t parked;
+ uint64_t net;
+ uint16_t port;
+ bool tls;
+ char host[254];
+} webconn;
+typedef struct webreq {
+ const weburl *url;
+ const char *method, *fields;
+ const strview *lines;
+ size_t count;
+ strview body;
+} webreq;
+[[nodiscard]] webconn *httpopen(webstream *s, bool server);
+void httpfree(webconn *c);
+void httpnext(webconn *c);
+webrc httpread(webconn *c, strview *body);
+typedef struct webdial webdial;
+[[nodiscard]] webdial *dialstart(const weburl *url, int64_t until, bool ws);
+int dialfd(const webdial *d);
+[[nodiscard]] webconn *dialtake(webdial *d);
+typedef struct webcheck {
+ bool (*stop)(const void *ctx);
+ const void *ctx;
+} webcheck;
+webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dialby, int64_t until);
+webrc webstep(webconn *c, const webcheck *check, int64_t until, strview *body);
+typedef struct httpreply {
+ uint8_t *data;
+ size_t size, cap;
+} httpreply;
+static inline strview replytext(const httpreply *r) { return (strview){(const char *)r->data, r->size}; }
+bool replyroom(httpreply *r, size_t more);
+bool replyadd(httpreply *r, strview data);
+void replyfree(httpreply *r);
+typedef struct codes {
+ uint32_t limit[16];
+ int first[16];
+ uint16_t sorted[288];
+} codes;
+typedef struct zip {
+ uint64_t bits;
+ unsigned n, stage, left, at;
+ uint16_t nwords, total;
+ uint8_t flags, last, size[320];
+ codes words, offsets;
+ uint32_t fastwords[1024], fastoffsets[256];
+} zip;
+webrc unzip(zip *z, strview part, httpreply *r);
+webrc webbody(webconn *c, const webcheck *check, httpreply **out);
+void webpark(webconn **conn);
+typedef struct wslink {
+ webstream *stream;
+ uint8_t *in, *out;
+ size_t incap, pos, len, msg, outcap, head, tail;
+ uint8_t opcode;
+ bool client, closing;
+} wslink;
+[[nodiscard]] wslink *wsopen(webconn *c);
+void wsfree(wslink *l);
+bool wsput(wslink *l, uint8_t opcode, const void *data, size_t n);
+webrc wsflush(wslink *l);
+webrc wsread(wslink *l, uint8_t *opcode, strview *data);

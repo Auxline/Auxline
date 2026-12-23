@@ -1,288 +1,244 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "bytes.h"
-#include "aac.h"
-#include "segments.h"
-#include "../pcm-packet.h"
 #include "../layout.h"
+#include "../feed.h"
+#include "bytes.h"
 #include "grow.h"
-#include <stdlib.h>
+#include "lc.h"
 #include <string.h>
-static mediastatus aac_mark_end(aacdemux *state, mediastatus status) {
- if(status == media_cancelled || status == media_timeout) state->io_status = status;
- return status;
-}
-static mediastatus aac_check_io(aacdemux *state) {
- if(state->io_status != media_ok) return state->io_status;
- return aac_mark_end(state, packet_status(iocheck(state->io)));
-}
-static mediastatus aac_read_exact(aacdemux *state, uint8_t *buffer, size_t size) {
- const mediastatus status = aac_check_io(state);
- return status == media_ok ? aac_mark_end(state, packet_status(view_read_exact(state->io, buffer, size))) : status;
-}
-static mediastatus aac_seek_io(aacdemux *state, uint64_t position) {
- const mediastatus status = aac_check_io(state);
- return status == media_ok ? aac_mark_end(state, packet_status(io_view_seek(state->io, position))) : status;
-}
-static mediastatus aac_tell_io(aacdemux *state, uint64_t *position) {
- const mediastatus status = aac_check_io(state);
- return status == media_ok ? aac_mark_end(state, packet_status(io_view_tell(state->io, position))) : status;
-}
-static mediastatus aac_grow_samples(aacdemux *state, size_t needed) {
- if(needed <= state->index.sample_capacity) return media_ok;
- mp4_sample *samples = grow_array(state->index.samples, &state->index.sample_capacity, needed, 256, SIZE_MAX, sizeof(*samples));
- if(!samples) return media_oom;
- state->index.samples = samples;
- return media_ok;
-}
-typedef struct adtshdr { unsigned profile, frequency, channels, header, length; } adtshdr;
-static bool adts_sync(const uint8_t *bytes) { return bytes[0] == 0xff && (bytes[1] & 0xf6U) == 0xf0; }
-static adtshdr adts_fields(const uint8_t *bytes) {
- return (adtshdr){.profile = (bytes[2] >> 6U) + 1U,
-                  .frequency = (bytes[2] >> 2U) & 15U,
-                  .channels = ((bytes[2] & 1U) << 2U) | (bytes[3] >> 6U),
-                  .header = bytes[1] & 1U ? 7 : 9,
-                  .length = ((bytes[3] & 3U) << 11U) | ((unsigned)bytes[4] << 3U) | (bytes[5] >> 5U)};
-}
-static mediastatus aac_build_adts(aacdemux *state) {
- uint64_t position = 0;
- mediastatus status;
- status = aac_seek_io(state, 0);
- if(status != media_ok) return status;
- while(position < state->logical_size) {
-  uint8_t header[7] = {};
-  uint64_t offset = 0;
-  status = aac_tell_io(state, &offset);
-  if(status != media_ok) return status;
-  if(offset != position || offset > state->logical_size || state->logical_size - offset < sizeof(header)) return invalid_media;
-  status = aac_read_exact(state, header, sizeof(header));
-  if(status != media_ok) return status;
-  if(!adts_sync(header)) return invalid_media;
-  const adtshdr adts = adts_fields(header);
-  if(adts.profile != 2 || adts.frequency >= _Countof(aac_sample_rates) || adts.channels < 1 || adts.channels > aac_ch_max || (header[6] & 3U)) return no_source;
-  if(adts.length <= adts.header || (uint64_t)adts.length > state->logical_size - offset) return invalid_media;
-  if(!state->index.sample_count) {
-   state->index.sample_rate = aac_sample_rates[adts.frequency];
-   state->index.channels = adts.channels;
-   state->index.config[0] = (uint8_t)((adts.profile << 3) | (adts.frequency >> 1));
-   state->index.config[1] = (uint8_t)(((adts.frequency & 1u) << 7) | (adts.channels << 3));
-   state->index.config_size = 2;
-  } else if(state->index.sample_rate != aac_sample_rates[adts.frequency] || state->index.channels != adts.channels) {
-   return no_source;
-  }
-  status = aac_grow_samples(state, state->index.sample_count + 1u);
-  if(status != media_ok) return status;
-  state->index.samples[state->index.sample_count++] = (mp4_sample){.offset = offset + adts.header, .size = adts.length - adts.header};
-  position = offset + adts.length;
-  status = aac_seek_io(state, position);
-  if(status != media_ok) return status;
- }
- if(!state->index.sample_count) return invalid_media;
- state->index.start = 0;
- state->index.length = (uint64_t)state->index.sample_count * aac_frame_samples;
- return media_ok;
-}
-static mediastatus aac_grow_input(aacdemux *state, size_t needed) {
- if(needed <= state->input_capacity) return media_ok;
- uint8_t *replacement = grow_array(state->input, &state->input_capacity, needed, 1024, SIZE_MAX, 1);
- if(!replacement) return media_oom;
- state->input = replacement;
- return media_ok;
-}
-static mediastatus aac_grow_cache(aacdemux *state, size_t count) {
- const size_t needed = state->cache_values + count;
- if(needed <= state->cache_capacity) return media_ok;
- float *cache = grow_array(state->cache, &state->cache_capacity, needed, 1024, SIZE_MAX, sizeof(*cache));
- if(!cache) return media_oom;
- state->cache = cache;
- return media_ok;
-}
-static void aac_reset_decoder(aacdemux *state, uint64_t frame) {
- state->cache_values = 0;
- free(state->decoder);
- state->decoder = nullptr;
- state->next_frame = frame;
-}
-static mediastatus aac_decode_frame(aacdemux *state) {
- if(state->next_frame >= state->index.sample_count) return invalid_media;
- size_t input_size = 0;
- const uint8_t *input = nullptr;
- mediastatus status;
- if(state->segment_count) {
-  status = aac_segment_sample(state, state->next_frame, &input, &input_size);
-  if(status != media_ok) return status;
- } else {
-  const mp4_sample sample = state->index.samples[state->next_frame];
-  if(!sample.size || sample.offset > state->logical_size || sample.size > state->logical_size - sample.offset) return invalid_media;
-  status = aac_grow_input(state, sample.size);
-  if(status != media_ok) return status;
-  status = aac_seek_io(state, sample.offset);
-  if(status != media_ok) return status;
-  status = aac_read_exact(state, state->input, sample.size);
-  if(status != media_ok) return status;
-  input = state->input;
-  input_size = sample.size;
- }
- if(!input_size) return invalid_argument;
- if(!state->decoder) {
-  aac_lc_config format;
-  status = aac_lc_asc(state->index.config, state->index.config_size, &format);
-  if(status != media_ok) return status;
-  state->decoder = aac_lc_create(&format);
-  if(!state->decoder) return media_oom;
- }
- int16_t pcm[aac_frame_samples * aac_ch_max];
- status = aac_lc_decode(state->decoder, input, input_size, pcm);
- if(status != media_ok) return status;
- const uint64_t start = state->next_frame++ * aac_frame_samples;
- const uint64_t first = start > state->index.start ? start : state->index.start;
- const uint64_t index_end = state->index.start + state->index.length;
- const uint64_t decoded_end = start + aac_frame_samples;
- const uint64_t end = decoded_end < index_end ? decoded_end : index_end;
- if(first >= end) return media_ok;
- const uint64_t relative = first - state->index.start;
- const uint32_t channels = state->pcm.channels;
- if(!state->cache_values) state->cache_start = relative;
- else if(relative != state->cache_start + state->cache_values / channels) return invalid_media;
- const size_t offset = (size_t)(first - start) * state->index.channels;
- const size_t frames = (size_t)(end - first);
- const size_t values = frames * channels;
- status = aac_grow_cache(state, values);
- if(status != media_ok) return status;
- float *converted = state->cache + state->cache_values;
- if(state->index.channels > 2) {
-  downmix_aac(converted, pcm + offset, frames, state->index.channels);
- } else {
-  const float scale = !state->pcm.packet ? 1.0f / 32768.0f : 1.0f;
-  for(size_t value = 0; value < values; ++value) converted[value] = (float)pcm[offset + value] * scale;
- }
- state->cache_values += values;
- return media_ok;
-}
-static mediastatus aac_ensure_window(aacdemux *state, resampler_window range, const float **data) {
- const uint32_t channels = state->pcm.channels;
- if(!state->cache_values || range.first < state->cache_start || range.first > state->cache_start + state->cache_values / channels) {
-  const uint64_t frame = (state->index.start + range.first) / aac_frame_samples;
-  const uint64_t start_frame = frame > 4 ? frame - 4 : 0;
-  const uint64_t bounded_frame = start_frame < state->index.sample_count ? start_frame : state->index.sample_count - 1u;
-  if(state->cache_values || state->next_frame != bounded_frame) aac_reset_decoder(state, bounded_frame);
- }
- while(!state->cache_values || state->cache_start + state->cache_values / channels <= range.last) {
-  mediastatus status = aac_check_io(state);
-  if(status != media_ok) return status;
-  status = aac_decode_frame(state);
-  if(status != media_ok) return status;
- }
- if(state->cache_start > range.first) return invalid_media;
- size_t offset = (size_t)(range.first - state->cache_start) * channels;
- const size_t remaining = state->cache_values - offset;
- if(offset >= remaining) {
-  memmove(state->cache, state->cache + offset, remaining * sizeof(*state->cache));
-  state->cache_values = remaining;
-  state->cache_start = range.first;
-  offset = 0;
- }
- *data = state->cache + offset;
- return media_ok;
-}
-static bool aac_mp4_box(const uint8_t *header) {
- static const uint32_t types[] = {
- UINT32_C(0x66747970), UINT32_C(0x66726565), UINT32_C(0x736b6970), UINT32_C(0x77696465), UINT32_C(0x6d646174), UINT32_C(0x6d6f6f76), UINT32_C(0x6d6f6f66),
- };
- const uint32_t type = read_be32(header + 4);
- for(size_t index = 0; index < _Countof(types); ++index) {
-  if(type == types[index]) return true;
- }
+typedef struct unit { uint64_t offset : 40, size : 24; } unit;
+typedef struct aac {
+ pcmfeed pcm;
+ mediain *io;
+ mediastatus fail;
+ uint32_t rateindex, channels;
+ uint64_t lead, frame, base, *ends, *offsets;
+ size_t count, loaded, unitcount, unitcap, size, cap;
+ unit *units;
+ const uint8_t *data;
+ uint8_t *buf;
+ aacdecoder *decoder;
+} aac;
+static bool fail(aac *a, mediastatus why) {
+ if(a->fail == mediaok) a->fail = why;
  return false;
 }
-static mediastatus aac_probe(const demux_source *source, bool *matches) {
- uint8_t header[8] = {};
- *matches = false;
- const iorc io_status = view_read_exact(source->io, header, sizeof(header));
- if(io_status == io_eof) return media_ok;
- if(io_status != io_ok) return packet_status(io_status);
- *matches = aac_mp4_box(header) || adts_sync(header);
- return media_ok;
-}
-static void aac_close(void *opaque) {
- aacdemux *state = opaque;
- if(state->opened && in_is_segmented(state->io)) io_view_prefetch(state->io, SIZE_MAX, true);
- free(state->decoder);
- pcm_clear(&state->pcm);
- free(state->cache);
- free(state->input);
- mp4_index_clear(&state->index);
- mp4_index_clear(&state->fragment);
- free(state->segment_ends);
-}
-static mediastatus aac_index(aacdemux *state) {
- if(in_is_segmented(state->io)) return aac_open_segments(state);
- mediastatus status = aac_seek_io(state, 0);
- if(status != media_ok) return status;
- uint8_t header[8];
- status = aac_read_exact(state, header, sizeof(header));
- if(status != media_ok) return status;
- if(aac_mp4_box(header)) {
-  mp4_fragments fragments = {};
-  status = mp4_index_read(state->io, state->logical_size, &state->index, &fragments);
-  return status == media_ok && fragments.count ? aac_open_fragments(state, &fragments) : status;
+static const uint8_t *peek(aac *a, uint64_t at, size_t n) {
+ if(a->data) {
+  if(at <= a->size && n <= a->size - at) return a->data + at;
+  fail(a, badmedia);
+  return nullptr;
  }
- return adts_sync(header) ? aac_build_adts(state) : no_source;
-}
-static mediastatus aac_open(const demux_source *source, void *opaque, mediainfo *info) {
- aacdemux *state = opaque;
- state->io = source->io;
- state->logical_size = source->size;
- state->io_status = media_ok;
- mediastatus status = aac_index(state);
- if(status != media_ok) return status;
- status = pcm_start(&state->pcm, state->index.channels, state->index.sample_rate, state->index.length);
- if(status != media_ok) return status;
- pcm_info_set(info, state->pcm.channels, (int64_t)(state->index.length * 1000u / state->index.sample_rate));
- state->opened = true;
- return media_ok;
-}
-static mediastatus aac_seek(void *opaque, uint64_t sample) {
- aacdemux *state = opaque;
- const mediastatus status = aac_check_io(state);
- if(status != media_ok) return status;
- const uint64_t target = sample < state->pcm.output_samples ? sample : state->pcm.output_samples;
- if(in_is_segmented(state->io) && target != state->pcm.position) {
-  size_t keep = SIZE_MAX;
-  const uint64_t source_sample = target * state->index.sample_rate / pcm_rate;
-  const size_t next = state->hinted_segment;
-  if(next < state->segment_count && next && source_sample < state->segment_ends[next] &&
-     (source_sample >= state->segment_ends[next - 1U] || state->segment_ends[next - 1U] - source_sample <= (uint64_t)state->index.sample_rate * 3U))
-   keep = next;
-  io_view_prefetch(state->io, keep, true);
-  state->hinted_segment = keep;
+ if(n > 1 << 20) {
+  fail(a, nosource);
+  return nullptr;
  }
- state->pcm.position = target;
- return media_ok;
+ if(n > a->cap) {
+  uint8_t *buf = growarray(a->buf, &a->cap, n, 1024, 1);
+  if(!buf) {
+   fail(a, nomemory);
+   return nullptr;
+  }
+  a->buf = buf;
+ }
+ mediastatus status = ioseek(a->io, at);
+ if(status == mediaok) status = ioexact(a->io, a->buf, n);
+ if(status == mediaok) return a->buf;
+ fail(a, status);
+ return nullptr;
 }
-static mediastatus aac_next_error(aacdemux *state, mediastatus status) {
- aac_mark_end(state, status);
- return status == media_eof ? invalid_state : status;
+static strview cut(strview s, size_t n) { return n < s.size ? (strview){s.data + n, s.size - n} : (strview){}; }
+static uint32_t word(strview s, size_t at) { return at + 4 <= s.size ? readbe32((const uint8_t *)s.data + at) : 0; }
+static strview box(strview in, const char *type) {
+ while(in.size >= 8) {
+  const uint32_t size = word(in, 0);
+  if(size < 8 || size > in.size) break;
+  if(!memcmp(in.data + 4, type, 4)) return (strview){in.data + 8, size - 8};
+  in = cut(in, size);
+ }
+ return (strview){};
 }
-static mediastatus aac_next(void *opaque, packet_view *packet) {
- aacdemux *state = opaque;
- resampler_window range = {};
- const float *data;
- mediastatus status = aac_check_io(state);
- if(status != media_ok) return aac_next_error(state, status);
- unsigned count;
- status = pcm_slice(&state->pcm, &range, &count);
- if(status != media_ok) return status;
- status = aac_ensure_window(state, range, &data);
- if(status != media_ok) return aac_next_error(state, status);
- pcm_finish(&state->pcm, packet, data, range, count);
- return media_ok;
+static strview tagged(strview s, char tag) {
+ size_t size = 0;
+ if(!s.size || *s.data != tag) return (strview){};
+ do {
+  s = cut(s, 1);
+  if(!s.size) return s;
+  size = size << 7 | (*s.data & 127);
+ } while(*s.data & 128);
+ s = cut(s, 1);
+ return (strview){s.data, size < s.size ? size : s.size};
 }
-const demuxer_ops aac_demuxer_ops = {
-.state_size = sizeof(aacdemux),
-.needs_known_size = true,
-.probe = aac_probe,
-.open = aac_open,
-.close = aac_close,
-.seek = aac_seek,
-.next = aac_next,
-};
+static bool find(aac *a, uint64_t *at, uint64_t end, const char *type, uint32_t *size) {
+ while(*at + 8 <= end) {
+  const uint8_t *head = peek(a, *at, 8);
+  if(!head) return false;
+  const uint32_t whole = readbe32(head);
+  if(whole < 8 || whole > end - *at) break;
+  const bool hit = !memcmp(head + 4, type, 4);
+  *size = whole - 8;
+  *at += hit ? 8 : whole;
+  if(hit) return true;
+ }
+ return fail(a, nosource);
+}
+static bool push(aac *a, uint64_t offset, uint32_t size) {
+ if(a->unitcount == a->unitcap) {
+  unit *units = growarray(a->units, &a->unitcap, a->unitcount + 1, 256, sizeof(*units));
+  if(!units) return fail(a, nomemory);
+  a->units = units;
+ }
+ a->units[a->unitcount++] = (unit){offset, size};
+ return true;
+}
+static bool openmoov(aac *a, uint64_t *at, uint64_t end) {
+ uint32_t size;
+ const uint8_t *body = find(a, at, end, "moov", &size) ? peek(a, *at, size) : nullptr;
+ if(!body) return false;
+ const strview trak = box((strview){(const char *)body, size}, "trak"), stbl = box(box(box(trak, "mdia"), "minf"), "stbl"), elst = box(box(trak, "edts"), "elst");
+ const strview esds = box(cut(box(cut(box(stbl, "stsd"), 8), "mp4a"), 28), "esds"), config = tagged(cut(tagged(cut(tagged(cut(esds, 4), 3), 3), 4), 13), 5);
+ const unsigned bits = config.size >= 2 ? readbe16((const uint8_t *)config.data) : 0;
+ if(elst.size >= 20) a->lead = *elst.data ? word(elst, 20) : word(elst, 12);
+ a->rateindex = bits >> 7 & 15;
+ a->channels = bits >> 3 & 15;
+ *at += size;
+ return (bits >> 11 == 2 && !(bits & 7) && a->rateindex < _Countof(aacrates) && a->channels && a->channels <= aacchmax) || fail(a, nosource);
+}
+static bool reserve(aac *a, size_t count) {
+ a->count = count;
+ a->loaded = SIZE_MAX;
+ a->ends = malloc((2 * count + 1) * sizeof(*a->ends));
+ a->offsets = a->ends ? a->ends + count : nullptr;
+ return a->ends || fail(a, nomemory);
+}
+static void opendash(aac *a, uint64_t end) {
+ uint64_t at = 0;
+ uint32_t size;
+ const uint8_t *body = openmoov(a, &at, end) && find(a, &at, end, "sidx", &size) ? peek(a, at, size) : nullptr;
+ if(!body) return;
+ strview s = {(const char *)body, size};
+ const uint32_t gap = *body ? word(s, 24) : word(s, 16), count = word(s, *body ? 28 : 20) & 0xffff;
+ if(!count || word(s, 8) != aacrates[a->rateindex]) {
+  fail(a, nosource);
+  return;
+ }
+ if(!reserve(a, count)) return;
+ s = cut(s, *body ? 32 : 24);
+ *a->offsets = at + size + gap;
+ for(size_t i = 0; i < count; ++i, s = cut(s, 12)) {
+  a->ends[i] = (i ? a->ends[i - 1] : a->lead) + word(s, 4);
+  a->offsets[i + 1] = a->offsets[i] + word(s, 0);
+ }
+}
+static void openhls(aac *a) {
+ const uint64_t *ends;
+ uint64_t at = 0;
+ size_t count;
+ a->fail = a->io->ops->segments(a->io, &ends, &count);
+ if(a->fail == mediaok) a->fail = a->io->ops->segment(a->io, SIZE_MAX, &a->data, &a->size);
+ if(a->fail != mediaok || !openmoov(a, &at, a->size) || !reserve(a, count)) return;
+ for(size_t i = 0; i < count; ++i) {
+  const uint64_t samples = (ends[i] * aacrates[a->rateindex] + 500'000) / 1'000'000;
+  a->ends[i] = i + 1 < count ? (samples + aacframe / 2) / aacframe * aacframe : samples;
+ }
+}
+static void openadts(aac *a, uint64_t end) {
+ for(uint64_t at = 0; end - at >= 7;) {
+  const uint8_t *h = peek(a, at, 7);
+  if(!h) return;
+  const uint32_t head = h[1] & 1 ? 7 : 9, size = (h[3] & 3U) << 11 | (uint32_t)h[4] << 3 | h[5] >> 5, rate = h[2] >> 2 & 15, channels = (h[2] & 1U) << 2 | h[3] >> 6;
+  if((readbe16(h) & 0xfff6) != 0xfff0 || size <= head || size > end - at) break;
+  if(!at) {
+   a->rateindex = rate;
+   a->channels = channels;
+  }
+  if(h[2] >> 6 != 1 || rate >= _Countof(aacrates) || rate != a->rateindex || !channels || channels > aacchmax || channels != a->channels) {
+   fail(a, nosource);
+   return;
+  }
+  if(!push(a, at + head, size - head)) return;
+  at += size;
+ }
+ if(!a->unitcount || !reserve(a, 1)) return;
+ *a->ends = a->unitcount * aacframe;
+ a->loaded = 0;
+}
+static bool load(aac *a, size_t segment) {
+ uint64_t at = 0;
+ uint32_t size;
+ a->loaded = SIZE_MAX;
+ a->unitcount = 0;
+ if(a->io->ops->segments) {
+  a->data = nullptr;
+  a->fail = a->io->ops->segment(a->io, segment, &a->data, &a->size);
+  if(a->fail != mediaok) return false;
+ } else {
+  at = a->offsets[segment];
+ }
+ const uint8_t *body = find(a, &at, a->size, "moof", &size) ? peek(a, at, size) : nullptr;
+ if(!body) return false;
+ const strview trun = box(box((strview){(const char *)body, size}, "traf"), "trun");
+ const uint32_t flags = word(trun, 0), count = word(trun, 4), stride = 4U * (uint32_t)__builtin_popcount(flags & 0xf00);
+ strview rows = cut(trun, 8U + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0));
+ if(!(flags & 0x200)) return fail(a, nosource);
+ uint64_t offset = 0;
+ for(uint32_t i = 0; i < count && rows.size >= stride; ++i, rows = cut(rows, stride)) {
+  const uint32_t bytes = word(rows, flags & 0x100 ? 4 : 0);
+  if(!push(a, offset, bytes)) return false;
+  offset += bytes;
+ }
+ at += size;
+ if(!find(a, &at, a->size, "mdat", &size)) return false;
+ a->base = at;
+ a->loaded = segment;
+ return true;
+}
+static mediastatus aacmore(void *state, float *out, int64_t *at, size_t *frames) {
+ aac *a = state;
+ const uint64_t sample = a->frame * aacframe;
+ size_t k = a->loaded < a->count && a->loaded && sample >= a->ends[a->loaded - 1] ? a->loaded : 0;
+ while(k < a->count && sample >= a->ends[k]) ++k;
+ if(k == a->count) return mediaeof;
+ if(k != a->loaded && !load(a, k)) return a->fail;
+ const size_t i = (sample - (k ? a->ends[k - 1] : 0)) / aacframe;
+ if(i >= a->unitcount) return badmedia;
+ const uint8_t *payload = peek(a, a->base + a->units[i].offset, a->units[i].size);
+ if(!payload) return a->fail;
+ if(!a->decoder) a->decoder = aacnew(a->rateindex, a->channels);
+ if(!a->decoder) return nomemory;
+ if(!aacdecode(a->decoder, payload, a->units[i].size, out)) return baddecode;
+ if(a->channels > 2) downmix(out, aacframe, a->channels, true);
+ if(a->io->ops->segments && k + 1 < a->count && a->ends[k] - sample <= UINT64_C(3) * a->pcm.rate) a->io->ops->prefetch(a->io, k + 1);
+ *at = (int64_t)(a->frame++ * aacframe) - (int64_t)a->lead;
+ *frames = aacframe;
+ return mediaok;
+}
+static mediastatus aacjump(void *state, uint64_t sample) {
+ aac *a = state;
+ const uint64_t frame = (a->lead + sample) / aacframe;
+ a->frame = frame > 4 ? frame - 4 : 0;
+ a->fail = mediaok;
+ free(a->decoder);
+ a->decoder = nullptr;
+ return mediaok;
+}
+static mediastatus aacopen(void *state, const demuxin *source, mediainfo *info) {
+ aac *a = state;
+ a->io = source->io;
+ a->size = source->size;
+ const uint8_t *head = a->io->ops->segments ? nullptr : peek(a, 0, 1);
+ if(a->io->ops->segments) openhls(a);
+ else if(head) *head == 0xff ? openadts(a, source->size) : opendash(a, source->size);
+ if(a->fail != mediaok) return a->fail;
+ if(!a->count || a->ends[a->count - 1] <= a->lead) return nosource;
+ a->pcm = (pcmfeed){.rate = aacrates[a->rateindex], .channels = a->channels > 2 ? 2 : a->channels, .most = (size_t)aacframe * a->channels, .jump = aacjump, .more = aacmore};
+ return pcmopen(&a->pcm, a->ends[a->count - 1] - a->lead, info);
+}
+static void aacclose(void *state) {
+ aac *a = state;
+ free(a->pcm.cache);
+ free(a->decoder);
+ free(a->ends);
+ free(a->units);
+ free(a->buf);
+}
+const demuxops aacops = {sizeof(aac), aacopen, aacclose, pcmseek, pcmnext};

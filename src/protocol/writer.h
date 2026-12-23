@@ -1,104 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "grow.h"
-#include "utf8.h"
-#include "responses.h"
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include <yyjson.h>
-bool append_encoded(jsonreply *buffer, const trackref *track, bool options, strview user_data);
-bool append_filters(jsonreply *buffer, const plr *player);
-bool json_append_track(jsonreply *buffer, const trackref *track, strview encoded, bool options, strview user_data);
-bool json_text_list(jsonreply *buffer, const strview *values, size_t count);
-bool json_info_features(jsonreply *buffer, const infoview *info);
-#define lit(b, s) append((b), (s), sizeof(s) - 1u)
-static inline bool append(jsonreply *buffer, const char *data, size_t size) {
- const size_t required = buffer->size + size + 1U;
- if(required > buffer->capacity) {
-  char *next = grow_array(buffer->data, &buffer->capacity, required, 256, SIZE_MAX, 1);
-  if(!next) return false;
-  buffer->data = next;
- }
- if(size) memcpy(buffer->data + buffer->size, data, size);
- buffer->size += size;
- buffer->data[buffer->size] = '\0';
- return true;
-}
-static inline bool byte(jsonreply *buffer, char value) { return append(buffer, &value, 1); }
-static inline bool finish(jsonreply *out, jsonreply *buffer, bool success) {
- if(!success) {
-  json_reply_free(buffer);
-  return false;
- }
- *out = *buffer;
- *buffer = (jsonreply){};
- return true;
-}
-static inline bool string(jsonreply *buffer, strview value) {
- static const char hex[] = "0123456789abcdef";
- if(!byte(buffer, '"')) return false;
- size_t i = 0, begin = 0;
- while(i < value.size) {
-  unsigned char c = (unsigned char)value.data[i];
-  if(c >= 0x20 && c < 0x80 && c != '"' && c != '\\') {
-   ++i;
-   continue;
-  }
-  const char *escaped = nullptr;
-  switch(c) {
-  case '"': escaped = "\\\""; break;
-  case '\\': escaped = "\\\\"; break;
-  case '\b': escaped = "\\b"; break;
-  case '\f': escaped = "\\f"; break;
-  case '\n': escaped = "\\n"; break;
-  case '\r': escaped = "\\r"; break;
-  case '\t': escaped = "\\t"; break;
-  }
-  if(c >= 0x80) {
-   const size_t count = utf8_size((const unsigned char *)value.data + i, value.size - i);
-   if(count) {
-    i += count;
-    continue;
-   }
-  }
-  if(i != begin && !append(buffer, value.data + begin, i - begin)) return false;
-  if(escaped) {
-   if(!append(buffer, escaped, 2)) return false;
-  } else if(c < 0x20) {
-   char seq[6] = {'\\', 'u', '0', '0', hex[c >> 4], hex[c & 15u]};
-   if(!append(buffer, seq, sizeof(seq))) return false;
-  } else if(!lit(buffer, "\xef\xbf\xbd")) {
-   return false;
-  }
-  begin = ++i;
- }
- return (i == begin || append(buffer, value.data + begin, i - begin)) && byte(buffer, '"');
-}
-static inline bool event_prefix(jsonreply *out, const char *type, strview guild) {
- return lit(out, "{\"op\":\"event\",\"type\":") && string(out, text_from(type)) && lit(out, ",\"guildId\":") && string(out, guild);
-}
-static inline bool boolean(jsonreply *buffer, bool value) { return value ? lit(buffer, "true") : lit(buffer, "false"); }
-static inline bool write_number(jsonreply *buffer, yyjson_val *number) {
- char text[40];
- const char *end = yyjson_write_number(number, text);
- return end && append(buffer, text, (size_t)(end - text));
-}
-static inline bool signed_number(jsonreply *buffer, int64_t value) {
- yyjson_val number = {};
- return yyjson_set_sint(&number, value) && write_number(buffer, &number);
-}
-static inline bool unsigned_number(jsonreply *buffer, uint64_t value) {
- yyjson_val number = {};
- return yyjson_set_uint(&number, value) && write_number(buffer, &number);
-}
-static inline bool real_number(jsonreply *buffer, double value) {
- if(!isfinite(value)) return lit(buffer, "null");
- yyjson_val number = {};
- return yyjson_set_real(&number, value) && write_number(buffer, &number);
-}
-static inline bool append_state(jsonreply *buffer, voicestatus status, int64_t position, int64_t time) {
- return lit(buffer, "{\"connected\":") && boolean(buffer, status.connected) && lit(buffer, ",\"ready\":") && boolean(buffer, status.ready) && lit(buffer, ",\"encrypting\":") &&
-        boolean(buffer, status.awaiting_dave) && lit(buffer, ",\"ping\":") && signed_number(buffer, status.ping_ms) && lit(buffer, ",\"position\":") &&
-        signed_number(buffer, position) && lit(buffer, ",\"time\":") && signed_number(buffer, time) && byte(buffer, '}');
-}
+#include "../trackref.h"
+#include <inttypes.h>
+typedef struct json {
+ char *data;
+ size_t size, cap;
+ bool bad;
+} json;
+static inline strview jsonview(const json *b) { return (strview){b->data, b->size}; }
+static inline const char *yes(bool value) { return value ? "true" : "false"; }
+void raw(json *b, strview text);
+void quote(json *b, strview text);
+[[gnu::format(printf, 2, 3)]] void add(json *b, const char *format, ...);
+void writetrack(json *b, const trackref *track, strview encoded, bool options, strview userdata);

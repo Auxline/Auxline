@@ -1,70 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "ascii.h"
-#include "../media/media.h"
-#include <string.h>
-[[nodiscard]] static inline const char *html_find(strview text, const char *needle) { return text.size ? memmem(text.data, text.size, needle, strlen(needle)) : nullptr; }
-static inline strview html_script_json(strview html, const char *opening) {
- const char *start = html_find(html, opening);
- if(!start) return (strview){};
- start += strlen(opening);
- const strview tail = {start, html.size - (size_t)(start - html.data)};
- const char *end = html_find(tail, "</script>");
- if(!end) return (strview){};
- while(end > start && (end[-1] == ' ' || end[-1] == '\n' || end[-1] == '\r' || end[-1] == '\t')) --end;
- if(end > start && end[-1] == ';') --end;
- return (strview){start, (size_t)(end - start)};
+#include "text.h"
+[[nodiscard]] static inline const char *htmlfind(strview text, const char *needle) { return memmem(text.data, text.size, needle, strlen(needle)); }
+static inline strview after(strview text, const char *mark) {
+ const char *at = htmlfind(text, mark);
+ if(!at) return (strview){};
+ at += strlen(mark);
+ return (strview){at, text.size - (size_t)(at - text.data)};
 }
-static inline strview html_decode(strview in, char *buffer, size_t capacity) {
- size_t used = 0;
- for(size_t i = 0; i < in.size; ++i) {
-  unsigned char c = (unsigned char)in.data[i];
-  if(c != '&') {
-   if(used == capacity) return (strview){};
-   buffer[used++] = (char)c;
+static inline strview between(strview text, const char *open, const char *close) {
+ const strview rest = after(text, open);
+ const char *end = htmlfind(rest, close);
+ return end ? (strview){rest.data, (size_t)(end - rest.data)} : (strview){};
+}
+static inline strview htmldecode(strview in, char *out, size_t cap) {
+ static const struct {
+  const char *name;
+  char code;
+ } names[] = {{"amp", '&'}, {"quot", '"'}, {"apos", '\''}, {"lt", '<'}, {"gt", '>'}, {"nbsp", ' '}};
+ size_t n = 0;
+ for(size_t i = 0; i < in.size && n + 4 < cap; ++i) {
+  const char *end = in.data[i] == '&' ? memchr(in.data + i, ';', in.size - i < 12 ? in.size - i : 12) : nullptr;
+  uint64_t code = 0;
+  if(end) {
+   strview name = {in.data + i + 1, (size_t)(end - in.data) - i - 1};
+   for(size_t k = 0; k < _Countof(names); ++k)
+    if(textis(name, names[k].name)) code = (uint64_t)names[k].code;
+   if(texttake(&name, "#")) {
+    const bool hex = takeci(&name, "x");
+    asciiuint(name.data, name.size, hex ? 16 : 10, 0x10ffff, &code);
+   }
+  }
+  if(!code) {
+   out[n++] = in.data[i];
    continue;
   }
-  const size_t remaining = in.size - i - 1U;
-  const size_t scan_length = remaining < 12 ? remaining : 12;
-  const char *end = memchr(in.data + i + 1U, ';', scan_length);
-  if(!end) {
-   if(used == capacity) return (strview){};
-   buffer[used++] = '&';
-   continue;
-  }
-  strview entity = {in.data + i + 1, (size_t)(end - (in.data + i + 1))};
-  uint32_t cp = 0;
-  if(text_is(entity, "amp")) cp = '&';
-  else if(text_is(entity, "quot")) cp = '"';
-  else if(text_is(entity, "apos") || text_is(entity, "#39")) cp = '\'';
-  else if(text_is(entity, "lt")) cp = '<';
-  else if(text_is(entity, "gt")) cp = '>';
-  else if(text_is(entity, "nbsp")) cp = 160;
-  else if(entity.size && entity.data[0] == '#') {
-   size_t k = 1;
-   unsigned base = 10;
-   if(k < entity.size && (entity.data[k] == 'x' || entity.data[k] == 'X')) {
-    base = 16;
-    ++k;
-   }
-   uint64_t value;
-   if(!ascii_uint(entity.data + k, entity.size - k, base, 0x10ffff, &value)) return (strview){};
-   cp = (uint32_t)value;
-  } else return (strview){};
-  if(!cp || (cp >= 0xd800 && cp <= 0xdfff)) return (strview){};
-  size_t n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-  if(n > capacity - used) return (strview){};
-  if(n == 1) buffer[used] = (char)cp;
-  else {
-   uint32_t bits = cp;
-   for(size_t j = n - 1; j > 0; --j) {
-    buffer[used + j] = (char)(0x80U | (bits & 0x3fU));
-    bits >>= 6;
-   }
-   buffer[used] = (char)((n == 2 ? 0xc0 : n == 3 ? 0xe0 : 0xf0) | bits);
-  }
-  used += n;
   i = (size_t)(end - in.data);
+  const int more = code < 0x80 ? 0 : code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+  out[n++] = (char)(more ? (0xff00 >> (more + 1) & 0xff) | code >> more * 6 : code);
+  for(int k = more - 1; k >= 0; --k) out[n++] = (char)(0x80 | (code >> k * 6 & 63));
  }
- return (strview){buffer, used};
+ return (strview){out, n};
 }

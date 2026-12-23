@@ -1,96 +1,82 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "ascii.h"
-#include "catalog-state.h"
-#include <string.h>
-static void normalize(strview input, char output[1025]) {
+#include "catalog.h"
+static void plain(strview in, char out[1025]) {
+ static const char fold[] = "aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo ouuuuyty";
  size_t n = 0;
- for(size_t i = 0; i < input.size && n < 1024; ++i) {
-  const unsigned char c = ascii_lower((unsigned char)input.data[i]);
-  if(ascii_alnum(c) || c >= 128) output[n++] = (char)c;
-  else if(n && output[n - 1] != ' ') output[n++] = ' ';
+ for(size_t i = 0; i < in.size && n < 1024; ++i) {
+  unsigned char c = asciilower((unsigned char)in.data[i]);
+  const bool quote = c == 0xe2 && i + 1 < in.size && (unsigned char)in.data[i + 1] == 0x80;
+  if(c == 0xc3 && i + 1 < in.size) c = (unsigned char)fold[in.data[++i] & 63];
+  i += quote ? 2 : c == 0xc2;
+  if(asciialnum(c) || (c >= 128 && c != 0xc2 && !quote)) out[n++] = (char)c;
+  else if(n && out[n - 1] != ' ') out[n++] = ' ';
  }
- if(n && output[n - 1] == ' ') --n;
- output[n] = 0;
+ if(n && out[n - 1] == ' ') --n;
+ out[n] = 0;
 }
-static bool contains(const char *text, const char *label) {
- if(!*label) return false;
- const size_t n = strlen(label);
- for(const char *p = strstr(text, label); p; p = strstr(p + 1, label))
+static bool contains(const char *text, const char *word) {
+ const size_t n = strlen(word);
+ for(const char *p = strstr(text, word); n && p; p = strstr(p + 1, word))
   if((p == text || p[-1] == ' ') && (!p[n] || p[n] == ' ')) return true;
  return false;
 }
 static unsigned versions(const char *text) {
- const char *labels[] = {"live", "remix", "cover", "acoustic", "instrumental", "karaoke", "demo", "slowed", "sped up", "radio edit", "extended mix", "orchestral", "reverb"};
+ static const char *const labels[] = {"live", "remix", "cover", "acoustic", "instrumental", "karaoke", "demo", "slowed", "sped up", "extended mix", "orchestral", "reverb"};
  unsigned flags = 0;
- for(unsigned i = 0; i < _Countof(labels); ++i)
-  if(contains(text, labels[i])) flags |= 1u << i;
+ for(unsigned i = 0; i < _Countof(labels); ++i) flags |= (unsigned)contains(text, labels[i]) << i;
  return flags;
 }
-static bool artist_match(strview original, const char *candidate) {
- size_t pos = 0;
- while(pos < original.size) {
-  size_t end = pos;
-  size_t sep = 2;
-  while(end + 1 < original.size && !(original.data[end] == ',' && (original.data[end + 1] == ' ' || (end + 2 < original.size && (unsigned char)original.data[end + 1] == 0xC2 &&
-                                                                                                     (unsigned char)original.data[end + 2] == 0xA0))))
-   ++end;
-  if(end + 1 == original.size) end = original.size;
-  else if((unsigned char)original.data[end + 1] == 0xC2) sep = 3;
-  char artist[1025];
-  normalize((strview){original.data + pos, end - pos}, artist);
-  const size_t n = strlen(artist);
-  if(n && !strncmp(candidate, artist, n) && (!candidate[n] || !strcmp(candidate + n, " topic"))) return true;
-  pos = end + sep;
+static strview base(strview title) {
+ for(size_t i = 1; i < title.size; ++i)
+  if(title.data[i] == '(' || title.data[i] == '[' || (i + 2 < title.size && !memcmp(title.data + i, " - ", 3))) return (strview){title.data, i};
+ return title;
+}
+static strview artist(strview *names) {
+ size_t n = 0;
+ while(n < names->size && names->data[n] != ',' && names->data[n] != '&') ++n;
+ const strview one = {names->data, n};
+ n += n < names->size;
+ *names = (strview){names->data + n, names->size - n};
+ return one;
+}
+static bool credited(strview names, strview channel) {
+ char ours[1025], theirs[1025];
+ while(names.size) {
+  plain(artist(&names), ours);
+  const size_t n = strlen(ours);
+  for(strview rest = channel; n && rest.size;) {
+   plain(artist(&rest), theirs);
+   if(!strncmp(theirs, ours, n) && (!theirs[n] || !strcmp(theirs + n, " topic"))) return true;
+  }
  }
  return false;
 }
-const trackref *bestmatch(const trackref *target, const load_result_view *matches) {
- char title[1025], author[1025], cand_title[1025], cand_author[1025];
- normalize(target->title, title);
- normalize(target->author, author);
- if(!strcmp(author, "unknown artist")) author[0] = 0;
- unsigned allowed = 0;
- bool allowed_known = false;
+const trackref *bestmatch(const trackref *target, const results *found, bool exact) {
+ char title[1025], author[1025], theirs[1025], channel[1025], song[1025], other[1025];
+ plain(target->title, title);
+ plain(base(target->title), song);
+ plain(target->author, author);
+ if(!strcmp(author, "unknown artist")) *author = 0;
+ const unsigned version = versions(title), allowed = version | versions(author);
+ const int64_t slack = target->length_ms > 150000 ? target->length_ms / 10 : 15000;
  const trackref *best = nullptr;
- int best_score = -1;
- int64_t best_distance = INT64_MAX;
- for(size_t i = 0; i < matches->track_count; ++i) {
-  const trackref *c = &matches->tracks[i];
-  if(c->stream || !c->identifier.size || !c->title.size) continue;
-  const bool duration = target->length_ms > 0 && c->length_ms > 0;
-  const int64_t distance = duration ? (target->length_ms > c->length_ms ? target->length_ms - c->length_ms : c->length_ms - target->length_ms) : 0;
-  const int64_t tolerance = target->length_ms / 10 > 15000 ? target->length_ms / 10 : 15000;
-  if(duration && distance > tolerance) continue;
-  const bool comparable = target->has_isrc && c->has_isrc && target->isrc.size && c->isrc.size;
-  const bool isrc = comparable && text_equal(target->isrc, c->isrc);
-  if(comparable && !isrc) continue;
-  normalize(c->title, cand_title);
-  const int ts = *title && !strcmp(title, cand_title) ? 2 : contains(cand_title, title) ? 1 : 0;
-  if(!isrc) {
-   if(!ts) continue;
-   if(ts == 1) {
-    const unsigned flags = versions(cand_title);
-    if(flags) {
-     if(!allowed_known) {
-      allowed = versions(title) | versions(author);
-      allowed_known = true;
-     }
-     if(flags & ~allowed) continue;
-    }
-   }
-  }
-  int as = 0;
-  if(*author) {
-   normalize(c->author, cand_author);
-   as = !strcmp(author, cand_author) ? 3 : contains(cand_author, author) || artist_match(target->author, cand_author) ? 2 : contains(cand_title, author) ? 1 : 0;
-  }
-  if(!isrc && *author && !as) continue;
-  const int score = (((((isrc ? 1 : 0) * 3 + (as > 2 ? 2 : as)) * 3 + ts) * 4 + as) * 2) + (duration ? 1 : 0);
-  if(score > best_score || (score == best_score && distance < best_distance)) {
-   best = c;
-   best_score = score;
-   best_distance = distance;
-  }
+ int most = -1;
+ int64_t nearest = INT64_MAX;
+ for(size_t i = 0; i < found->count; ++i) {
+  const trackref *t = &found->tracks[i];
+  const int64_t off = llabs(target->length_ms - t->length_ms);
+  plain(t->title, theirs);
+  plain(base(t->title), other);
+  plain(t->author, channel);
+  const int same = *title && !strcmp(title, theirs) ? 2 : contains(theirs, title);
+  const bool close = same || (*song && !version && !strcmp(song, other));
+  const int by = !strcmp(author, channel) ? 3 : contains(channel, author) || credited(target->author, t->author) ? 2 : contains(theirs, author);
+  if(!exact && (off > slack || (*author && !by) || !close || (same < 2 && versions(theirs) & ~allowed))) continue;
+  const int score = ((by > 2 ? 2 : by) * 3 + same) * 4 + by;
+  if(score < most || (score == most && off >= nearest)) continue;
+  best = t;
+  most = score;
+  nearest = off;
  }
  return best;
 }

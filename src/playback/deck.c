@@ -1,370 +1,208 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "state.h"
-#include <stddefer.h>
-#include "clock.h"
-#include "events.h"
-#include "frames.h"
-#include "load.h"
-#include "timeline.h"
-#include "link.h"
-#include "levels.h"
-#include "../audio.h"
-#include "transport/wake.h"
-#include "track.h"
-#include <threads.h>
-#include <stdatomic.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-static_assert(pcm_rate == 48000 && framesamples == 960, "playback requires 48 kHz, 20 ms opus frames");
-static_assert(pcm_channels == 2, "playback requires stereo opus frames");
-static_assert(frame_ms == 20, "playback requires 20 ms opus frames");
-static bool deck_step(Deck *deck);
-void deck_dog_publish(Deck *deck, bool force, bool resume) {
- const plr *snapshot = deck->current_snapshot;
- const bool active = snapshot && snapshot->track && snapshot->voice && !snapshot->paused && !deck->track_completed && !deck->pipeline_eof &&
-                     (!deck->track_started || deck->pipeline_loaded) && !atomic_load_explicit(&deck->stop_requested, memory_order_acquire);
- if(!force && atomic_load_explicit(&deck->watchdog.active, memory_order_acquire) == active) return;
- const uint64_t track_gen = snapshot ? snapshot->track_gen : 0;
- const uint64_t voice_gen = snapshot ? snapshot->voice_gen : 0;
- mtx_lock(&deck->state_mutex);
- defer mtx_unlock(&deck->state_mutex);
- if(deck->watchdog.suspended && !resume) return;
- dogpush(&deck->watchdog, active, track_gen, voice_gen, deck_now_ms());
-}
-static bool deck_stuck(const Deck *deck) {
- return atomic_load_explicit(&deck->watchdog.active, memory_order_acquire) && atomic_load_explicit(&deck->watchdog.track_started, memory_order_acquire);
-}
-static bool stuck_blocked(Deck *deck) {
- return atomic_load_explicit(&deck->stop_requested, memory_order_acquire) || atomic_load_explicit(&deck->finished, memory_order_acquire) || deck->watchdog.suspended ||
-        deck_has_pending(deck) || !deck_stuck(deck);
-}
-void deck_stuck_tick(Deck *deck, uint64_t now_ms) {
- if(!deck_stuck(deck) || atomic_load_explicit(&deck->stop_requested, memory_order_acquire) || atomic_load_explicit(&deck->finished, memory_order_acquire) ||
-    mtx_trylock(&deck->transport_mutex) != thrd_success)
-  return;
- defer mtx_unlock(&deck->transport_mutex);
- voiceconn *const transport = deck->transport;
- if(!transport || mtx_trylock(&deck->state_mutex) != thrd_success) return;
- if(stuck_blocked(deck)) {
-  mtx_unlock(&deck->state_mutex);
-  return;
- }
- const uint64_t track_gen = deck->watchdog.track_gen;
- const uint64_t voice_gen = deck->watchdog.voice_gen;
- mtx_unlock(&deck->state_mutex);
- voicesnap status;
- voice_snapshot(transport, &status, nullptr);
- queuestate buffer = {};
- if(status.generation && status.connected && status.ready && !status.awaiting_dave && !status.reconnecting) buffer = voice_link_queue(transport);
- if(mtx_trylock(&deck->state_mutex) != thrd_success) return;
- defer mtx_unlock(&deck->state_mutex);
- if(stuck_blocked(deck) || deck->watchdog.track_gen != track_gen || deck->watchdog.voice_gen != voice_gen) return;
- const uint64_t active_voice_gen = atomic_load_explicit(&deck->active_voice_gen, memory_order_acquire);
- deckevent stuck;
- if(!dogcheck(&deck->watchdog, now_ms, active_voice_gen, voice_gen, &status, &buffer, &stuck) || !deck_event_push(deck, &stuck)) return;
- deck->watchdog.event_emitted = true;
-}
-typedef struct {
- Deck *head;
- Deck *tail;
-} deckqueue;
-static once_flag deck_workers_once = ONCE_FLAG_INIT;
-static mtx_t deck_work_mutex;
-static cnd_t deck_has_work;
-static deckqueue deck_playing_queue, deck_control_queue;
-static bool deck_started;
-static unsigned deck_worker_count, deck_work_running, deck_work_queued;
-static uint64_t work_pressure_ms;
-static int deck_worker(void *context);
-static bool deck_worker_start(void) {
- thrd_t worker;
- if(thrd_create(&worker, deck_worker, nullptr) != thrd_success) return false;
- ++deck_worker_count;
- thrd_detach(worker);
+typedef struct deckline { Deck *first, *last; } deckline;
+static mtx_t pool;
+static cnd_t work;
+static deckline hot, cold;
+static unsigned workers, running, queued, lazy;
+static int64_t pressure;
+static int worker(void *);
+static bool hire(void) {
+ thrd_t thread;
+ if(thrd_create(&thread, worker, nullptr) != thrd_success) return false;
+ thrd_detach(thread);
+ ++workers;
  return true;
 }
-static void deck_finish(Deck *deck) {
- mtx_lock(&deck->state_mutex);
- const bool explicit_stop = deck->explicit_stop;
- mtx_unlock(&deck->state_mutex);
- deck_drop_pipe(deck);
- release_identity(deck);
- deck_drop_link(deck, 0);
- deck_drop_cancel(deck);
- mtx_lock(&deck->state_mutex);
- plr *pending = atomic_exchange_explicit(&deck->pending_snapshot, nullptr, memory_order_relaxed);
- mtx_unlock(&deck->state_mutex);
- if(explicit_stop) deck_emit_end(deck, end_stopped, deck->current_snapshot);
- player_free(deck->current_snapshot);
- deck->current_snapshot = nullptr;
- player_free(pending);
- deck_flush_error(deck);
- release_terminal(deck);
- deck_wake(deck);
+static void staff(void) {
+ const unsigned demand = queued - lazy + running;
+ if(demand < workers || demand < 2) return;
+ pressure = mono_ms();
+ if(demand > workers && workers < 96) hire();
 }
-static void deck_queue_locked(Deck *deck) {
- deckqueue *queue = deck->work_playing ? &deck_playing_queue : &deck_control_queue;
- deck->work_active = true;
- wake_disarm(deck->wake_signal);
- if(queue->tail) queue->tail->work_next = deck;
- else queue->head = deck;
- queue->tail = deck;
- ++deck_work_queued;
- const unsigned demand = deck_work_queued + deck_work_running;
- if(demand >= deck_worker_count && demand > 1) {
-  work_pressure_ms = deck_now_ms();
-  if(demand > deck_worker_count && deck_worker_count < 96) (void)deck_worker_start();
+static void enqueue(Deck *d) {
+ deckline *line = d->hot ? &hot : &cold;
+ d->busy = true;
+ d->next = nullptr;
+ wakedisarm(&d->signal);
+ if(line->first) line->last->next = d;
+ else line->first = d;
+ line->last = d;
+ ++queued;
+}
+static void nudge(wake *w, bool now) {
+ Deck *d = (Deck *)w;
+ mtx_lock(&pool);
+ const bool idle = !d->busy;
+ now = now && (idle || d->lazy);
+ if(idle) {
+  enqueue(d);
+  d->lazy = true;
+  ++lazy;
  }
- cnd_signal(&deck_has_work);
+ if(now) {
+  d->lazy = false;
+  --lazy;
+  staff();
+ }
+ mtx_unlock(&pool);
+ if(now) cnd_signal(&work);
 }
-static void deck_worker_wake(voicewake *signal) {
- mtx_lock(&deck_work_mutex);
- Deck *deck = wake_ctx(signal);
- if(deck && !deck->work_active) deck_queue_locked(deck);
- mtx_unlock(&deck_work_mutex);
-}
-static bool wait_work_locked(void) {
- while(!deck_work_queued) {
-  if(deck_worker_count - deck_work_running <= 1) {
-   cnd_wait(&deck_has_work, &deck_work_mutex);
+static bool await(void) {
+ while(!queued) {
+  if(workers - running < 2) {
+   cnd_wait(&work, &pool);
    continue;
   }
-  const uint64_t now = deck_now_ms();
-  const uint64_t idle = now >= work_pressure_ms ? now - work_pressure_ms : 0;
-  if(idle >= 5000) return false;
-  struct timespec deadline;
-  timespec_get(&deadline, TIME_UTC);
-  timespec_add_ms(&deadline, 5000UL - idle);
-  cnd_timedwait(&deck_has_work, &deck_work_mutex, &deadline);
+  if(mono_ms() - pressure >= 5000) return false;
+  struct timespec until;
+  timespec_get(&until, TIME_UTC);
+  until.tv_sec += 5;
+  cnd_timedwait(&work, &pool, &until);
  }
  return true;
 }
-static int deck_worker(void *) {
- unsigned playing_burst = 0;
- for(;;) {
-  mtx_lock(&deck_work_mutex);
-  if(!wait_work_locked()) {
-   --deck_worker_count;
-   mtx_unlock(&deck_work_mutex);
-   return 0;
+static plr *take(Deck *d) {
+ if(!atomic_load_explicit(&d->pending, memory_order_relaxed)) return nullptr;
+ mtx_lock(&d->lock);
+ plr *next = atomic_exchange_explicit(&d->pending, nullptr, memory_order_acquire);
+ d->rev = next->track ? next->srcrev : 0;
+ if(!deckquit(d)) atomic_store_explicit(&d->cancel, false, memory_order_release);
+ mtx_unlock(&d->lock);
+ return next;
+}
+static int worker(void *) {
+#ifdef __x86_64__
+ __builtin_ia32_ldmxcsr(0x9fc0);
+#endif
+ unsigned burst = 0;
+ mtx_lock(&pool);
+ while(await()) {
+  deckline *line = hot.first && (!cold.first || burst < 8) ? &hot : &cold;
+  Deck *d = line->first;
+  line->first = d->next;
+  burst = line == &hot ? burst + 1 : 0;
+  lazy -= d->lazy;
+  d->lazy = false;
+  --queued;
+  ++running;
+  mtx_unlock(&pool);
+  bool progress = true;
+  uint64_t seen = 0;
+  for(int i = 0; i < 12 && progress && !deckquit(d); ++i) {
+   seen = wakegen(&d->signal);
+   plr *next = take(d);
+   if(next) deckapply(d, next);
+   else progress = deckstep(d);
   }
-  --deck_work_queued;
-  ++deck_work_running;
-  deckqueue *queue = deck_playing_queue.head && (!deck_control_queue.head || playing_burst < 8) ? &deck_playing_queue : &deck_control_queue;
-  if(queue == &deck_playing_queue) ++playing_burst;
-  else playing_burst = 0;
-  Deck *deck = queue->head;
-  queue->head = deck->work_next;
-  if(!queue->head) queue->tail = nullptr;
-  deck->work_next = nullptr;
-  mtx_unlock(&deck_work_mutex);
-  bool progress = false;
-  uint64_t observed = 0;
-  for(unsigned budget = 0; budget < 12 && !deck_is_stopping(deck); ++budget) {
-   deck_flush(deck);
-   observed = wake_gen(deck->wake_signal);
-   plr *snapshot = deck_take_snapshot(deck);
-   if(snapshot) {
-    mtx_lock(&deck->state_mutex);
-    dogpause(&deck->watchdog, deck_now_ms());
-    mtx_unlock(&deck->state_mutex);
-    deck_process(deck, snapshot);
-    deck_dog_publish(deck, true, true);
-    deck_flush_error(deck);
-    progress = true;
-    continue;
-   }
-   if(deck_has_pending(deck)) {
-    progress = true;
-    continue;
-   }
-   progress = deck_step(deck);
-   deck_dog_publish(deck, false, false);
-   deck_flush_error(deck);
-   deck_flush(deck);
-   if(!progress) break;
+  const bool over = deckquit(d);
+  if(over) deckclose(d);
+  mtx_lock(&pool);
+  --running;
+  if(over) {
+   Service *service = d->service;
+   atomic_store_explicit(&d->finished, true, memory_order_release);
+   servicewake(service);
+   continue;
   }
-  const bool done = deck_is_stopping(deck);
-  if(done) deck_finish(deck);
-  const bool playing = !done && deck->track_started && deck->pipeline_loaded && !deck->pipeline_eof && !deck->track_completed && deck->current_snapshot &&
-                       (!deck->current_snapshot->paused || deck->pause_pending) && deck->has_last_voice && deck->lastvoice.ready;
-  mtx_lock(&deck_work_mutex);
-  --deck_work_running;
-  if(done) {
-   wake_unbind(deck->wake_signal);
-   atomic_store_explicit(&deck->finished, true, memory_order_release);
-   deck_flush(deck);
-  } else {
-   deck->work_active = false;
-   deck->work_playing = playing;
-   if(progress || !wake_arm(deck->wake_signal, observed)) deck_queue_locked(deck);
-  }
-  mtx_unlock(&deck_work_mutex);
+  d->busy = false;
+  d->hot = d->started && d->pipe && !d->eof && d->status.ready && (!d->now->paused || d->pausing);
+  if(!progress && wakearm(&d->signal, seen)) continue;
+  enqueue(d);
+  staff();
+  if(queued > 1) cnd_signal(&work);
  }
+ --workers;
+ mtx_unlock(&pool);
+ return 0;
 }
-static void deck_workers_start(void) {
- mtx_init(&deck_work_mutex, mtx_plain);
- cnd_init(&deck_has_work);
- mtx_lock(&deck_work_mutex);
- deck_started = deck_worker_start();
- mtx_unlock(&deck_work_mutex);
-}
-static void deck_destroy(Deck *deck) {
- wake_free(deck->wake_signal);
- cnd_destroy(&deck->spacecond);
- mtx_destroy(&deck->event_mutex);
- mtx_destroy(&deck->transport_mutex);
- mtx_destroy(&deck->state_mutex);
- free(deck);
-}
-deckstatus deck_create(const deckcfg *config, plr *initial_snapshot, Deck **out) {
- *out = nullptr;
- if(!config->borrowed_catalog || !deck_text_valid(config->bot_user_id, guild_cap - 1U) || !deck_text_valid(initial_snapshot->guild_id, guild_cap - 1U)) return deck_invalid;
- call_once(&deck_workers_once, deck_workers_start);
- if(!deck_started) return deck_thread;
- Deck *deck = calloc(1, sizeof(*deck));
- if(!deck) return deck_nomem;
- memcpy(deck->bot_user_id, config->bot_user_id.data, config->bot_user_id.size);
- memcpy(deck->guild_id, initial_snapshot->guild_id.data, initial_snapshot->guild_id.size);
- mtx_init(&deck->state_mutex, mtx_plain);
- mtx_init(&deck->transport_mutex, mtx_plain);
- mtx_init(&deck->event_mutex, mtx_plain);
- cnd_init(&deck->spacecond);
- deck->wake_signal = wake_create(deck_worker_wake, deck);
- if(!deck->wake_signal) {
-  deck_destroy(deck);
-  return deck_nomem;
+Deck *deckcreate(Service *service, strview user, plr *first) {
+ mtx_lock(&pool);
+ const bool up = workers || hire();
+ mtx_unlock(&pool);
+ Deck *d = up ? calloc(1, sizeof(*d)) : nullptr;
+ if(!d) return nullptr;
+ d->signal.ready = nudge;
+ d->service = service;
+ d->tail = &d->events;
+ d->rev = first->srcrev;
+ textcopyz(d->user, user);
+ atomic_init(&d->lyrics_ms, INT64_MAX);
+ d->voice = voiceopen(&d->signal);
+ if(!d->voice) {
+  free(d);
+  return nullptr;
  }
- deck->catalog = config->borrowed_catalog;
- deck->recover_pos_ms = -1;
- deck->opus_bitrate = config->opus_bitrate;
- deck->fade_frames = config->fade_frames;
- deck->seek_ramp_ms = config->seek_ramp_ms;
- deck->pause_ramp_ms = config->pause_ramp_ms;
- deck->ready_notice = config->notify_event_ready;
- deck->event_context = config->event_context;
- deck->bot_id_size = config->bot_user_id.size;
- deck->guild_id_size = initial_snapshot->guild_id.size;
- atomic_init(&deck->pending_snapshot, initial_snapshot);
- atomic_init(&deck->stop_requested, false);
- atomic_init(&deck->finished, false);
- atomic_init(&deck->ready_pending, false);
- atomic_init(&deck->lyrics_next_ms, UINT64_MAX);
- atomic_init(&deck->levels_ready, false);
- atomic_init(&deck->stats_sent, 0);
- atomic_init(&deck->stats_nulled, 0);
- atomic_init(&deck->stats_valid, false);
- atomic_init(&deck->active_voice_gen, 0);
- doginit(&deck->watchdog);
- mtx_lock(&deck_work_mutex);
- deck_queue_locked(deck);
- mtx_unlock(&deck_work_mutex);
- *out = deck;
- return deck_ok;
+ atomic_init(&d->pending, first);
+ wakenotify(&d->signal, true);
+ return d;
 }
-void deck_request_stop(Deck *deck, bool explicit_stop) {
- if(!deck) return;
- mtx_lock(&deck->state_mutex);
- deck->explicit_stop = deck->explicit_stop || explicit_stop;
- atomic_store_explicit(&deck->stop_requested, true, memory_order_release);
- deck_cancel_locked(deck);
- mtx_unlock(&deck->state_mutex);
- mtx_lock(&deck->event_mutex);
- cnd_broadcast(&deck->spacecond);
- mtx_unlock(&deck->event_mutex);
- deck_notify(deck);
+void deckupdate(Deck *d, plr *next) {
+ mtx_lock(&d->lock);
+ plr *old = atomic_exchange_explicit(&d->pending, next, memory_order_release);
+ if(!next->track || next->srcrev != d->rev) cancelnow(&d->cancel);
+ mtx_unlock(&d->lock);
+ plrfree(old);
+ wakenotify(&d->signal, true);
 }
-bool deck_voice_closed(const Deck *deck) { return atomic_load_explicit(&deck->active_voice_gen, memory_order_acquire) == 0; }
-bool deck_finished(const Deck *deck) { return atomic_load_explicit(&deck->finished, memory_order_acquire); }
-bool deck_free(Deck *deck) {
- mtx_lock(&deck_work_mutex);
- mtx_unlock(&deck_work_mutex);
- deck_drop_link(deck, 0);
- if(deck->terminal_pending) return false;
- mtx_lock(&deck->event_mutex);
- const deck_queue *queue = &deck->event_queue;
- const bool has_events = queue->event_count || queue->overflow.count || queue->terminal_gen || atomic_load_explicit(&deck->levels_ready, memory_order_relaxed);
- mtx_unlock(&deck->event_mutex);
- if(has_events) return false;
- deck_destroy(deck);
- return true;
+void deckstop(Deck *d, bool announce) {
+ if(!d) return;
+ mtx_lock(&d->lock);
+ d->announce |= announce;
+ atomic_store_explicit(&d->stopping, true, memory_order_release);
+ cancelnow(&d->cancel);
+ mtx_unlock(&d->lock);
+ wakenotify(&d->signal, true);
 }
-static bool fail_track(Deck *deck) {
- deck_fail_pipe(deck);
- return true;
+bool deckdone(const Deck *d) { return atomic_load_explicit(&d->finished, memory_order_acquire); }
+void deckfree(Deck *d) {
+ if(!d) return;
+ mtx_lock(&pool);
+ mtx_unlock(&pool);
+ voicefree(d->voice);
+ plrfree(atomic_load_explicit(&d->pending, memory_order_relaxed));
+ plrfree(d->now);
+ free(d);
 }
-static bool fail_frame(Deck *deck, const media_error_view *error, const char *detail) {
- deck_emit_error(deck, error, detail);
- return fail_track(deck);
+void deckemit(Deck *d, const deckevent *e) {
+ deckevent *event = malloc(sizeof(*event));
+ if(!event) return;
+ *event = *e;
+ mtx_lock(&d->lock);
+ event->who = d->now;
+ atomic_fetch_add_explicit(&d->now->refs, 1, memory_order_relaxed);
+ *d->tail = event;
+ d->tail = &event->next;
+ mtx_unlock(&d->lock);
+ servicewake(d->service);
 }
-static bool deck_step(Deck *deck) {
- if(!deck->current_snapshot || deck_is_stopping(deck)) return false;
- if(deck->current_snapshot->voice && !deck->transport) return false;
- const bool ready = deck->transport && deck_update_voice(deck);
- if(deck->pause_pending && (!ready || !deck->pipeline_loaded || deck->track_completed || !deck->current_snapshot->track)) {
-  deck->pause_pending = false;
-  if(deck->pipeline) pipe_pause(deck->pipeline, 0, false);
-  voice_set_paused(deck->transport, true);
-  return true;
- }
- if(deck->current_snapshot->paused || !ready) deck->start_since = 0;
- if(!deck->current_snapshot->track || deck->track_completed || (deck->current_snapshot->paused && !deck->pause_pending) || !ready) return false;
- if(!deck->track_started && !deck->start_since && !deck->current_snapshot->paused) deck->start_since = deck_now_ms();
- size_t buffered;
- if(deck_frame_outcome(deck, &buffered)) return true;
- const bool seek_faded = deck->seek_pending && (!deck->pipeline_loaded || deck->pipeline_eof || pipe_seekdone(deck->pipeline));
- if(seek_faded || (deck->pause_pending && (!deck->pipeline_loaded || deck->pipeline_eof || pipe_paused(deck->pipeline)))) {
-  if(deck->hasframe) return deck_send_pending(deck);
-  if(deck->frame_pos_count || voice_has_audio(deck->transport)) return false;
-  if(seek_faded) {
-   deck_commit_seek(deck);
-  } else {
-   deck->pause_pending = false;
-   voice_set_paused(deck->transport, true);
-   if(deck->pipeline_eof) return deck_finish_pipe(deck);
-   if(deck_emit_update(deck, false, wall_ms())) deck->last_report_ms = 0;
-  }
-  return true;
- }
- if(deck->pipeline_eof) return deck_finish_pipe(deck);
- if(!deck->pipeline_loaded) {
-  if(deck_load_track(deck) || deck_is_stopping(deck) || deck_has_pending(deck)) return true;
-  if(deck->media_cancel && !deck_renew_cancel(deck)) deck_emit_error(deck, nullptr, "unable to refresh the media cancellation token");
-  return fail_track(deck);
- }
- const size_t buffered_frames = buffered != SIZE_MAX ? buffered : voice_link_queue(deck->transport).buffered;
- if(buffered_frames >= 8) return false;
- if(deck->hasframe) return deck_send_pending(deck);
- if(!deck_require_cancel(deck)) return fail_track(deck);
- media_frame_view frame;
- media_error_view error;
- const media_result status = pipe_next(deck->pipeline, &frame, &error);
- if(status == result_cancelled) {
-  if(!deck_is_stopping(deck) && deck->current_snapshot->track->view.seekable) deck->recover_pos_ms = resume_pos(deck);
-  deck_close_audio(deck);
-  deck_drop_cancel(deck);
-  return true;
- }
- if(status != result_ok) return fail_frame(deck, &error, "the pipeline failed while producing an audio frame");
- if(!frame.data && !frame.size) {
-  deck->pipeline_eof = true;
-  return true;
- }
- if(!frame.size) return fail_frame(deck, nullptr, "the pipeline returned an invalid opus frame");
- const int64_t frame_position_ms = (int64_t)(frame.sample_pos / (pcm_rate / 1000U));
- if(frame_position_ms < deck->last_frame_ms || !track_in_range(&deck->current_snapshot->track->view, frame_position_ms))
-  return fail_frame(deck, nullptr, "the pipeline returned a non-monotonic or out-of-range frame");
- const int64_t eff_end_time = deck_end_time(deck->current_snapshot);
- deck->last_frame_ms = frame_position_ms;
- dog_note_frame(deck, deck_now_ms());
- deck->pending_frame = frame;
- setframe(deck, true);
- deck->pending_end_ms = frame_position_ms + (int64_t)frame_ms;
- if(eff_end_time && deck->pending_end_ms > eff_end_time) deck->pending_end_ms = eff_end_time;
- if(deck->current_snapshot->audio_levels) {
-  const metersnap *levels = pipe_levels_take(deck->pipeline);
-  if(levels) deck_stage_levels(deck, levels);
- }
- return deck_send_pending(deck);
+deckevent *deckevents(Deck *d) {
+ mtx_lock(&d->lock);
+ deckevent *events = d->events;
+ d->events = nullptr;
+ d->tail = &d->events;
+ mtx_unlock(&d->lock);
+ return events;
+}
+void deckstuck(Deck *d, int64_t now) {
+ int_fast64_t since = atomic_load_explicit(&d->waiting, memory_order_relaxed);
+ if(!since || now < since + 10000 || !atomic_compare_exchange_strong_explicit(&d->waiting, &since, 0, memory_order_relaxed, memory_order_relaxed)) return;
+ deckemit(d, &(deckevent){.kind = trackstuck, .position_ms = atomic_load_explicit(&d->sent_ms, memory_order_acquire)});
+}
+void decklyric(Deck *d, int64_t position_ms) {
+ if(d) atomic_store_explicit(&d->lyrics_ms, position_ms, memory_order_relaxed);
+}
+bool deckpos(Deck *d, uint64_t gen, int64_t *position_ms) {
+ mtx_lock(&d->lock);
+ const bool current = d->now && d->now->trackgen == gen && !atomic_load_explicit(&d->pending, memory_order_relaxed);
+ if(current) *position_ms = atomic_load_explicit(&d->sent_ms, memory_order_acquire);
+ mtx_unlock(&d->lock);
+ return current;
+}
+bool deckhangup(const Deck *d) { return !atomic_load_explicit(&d->pending, memory_order_relaxed) && voiceclosed(d->voice); }
+bool deckminute(const Deck *d, uint64_t *sent, uint64_t *lost) {
+ const uint64_t minute = atomic_load_explicit(&d->minute, memory_order_relaxed);
+ *sent = minute >> 32;
+ *lost = minute & UINT32_MAX;
+ return minute;
 }

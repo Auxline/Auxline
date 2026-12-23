@@ -1,167 +1,124 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "grow.h"
-#include "state.h"
-#include "decks.h"
-#include "lyrics-live.h"
-#include "log/log.h"
-#include "../protocol/responses.h"
-#include <inttypes.h>
-#include <stdlib.h>
-#include <string.h>
-struct svcclient {
- uint64_t connection;
- char session_id[session_id_cap];
- bool v1;
- struct heldevent *head, *tail;
-};
-struct heldevent {
- struct heldevent *next;
- char *data;
- size_t size;
-};
-static size_t client_index(const Service *service, strview session_id, size_t count) {
- size_t i = 0;
- while(i < count && memcmp(service->clients[i].session_id, session_id.data, session_id_len)) ++i;
- return i;
+#include "clock.h"
+#include "log.h"
+#include "service.h"
+#include "webcurl.h"
+#include <openssl/rand.h>
+#include <stdio.h>
+typedef struct held {
+ struct held *next;
+ json body;
+} held;
+sess *sessfind(Service *s, strview id) {
+ sess *c = s->sessions;
+ while(c && !textis(id, c->id)) c = c->next;
+ return c;
 }
-void deliver_event(Service *service, strview session_id, char **data, size_t size) {
- const size_t i = client_index(service, session_id, service->session_count);
- if(i == service->session_count) return;
- struct svcclient *client = &service->clients[i];
- if(i < service->connected_count && !client->head) {
-  service->send(service->voicectx, client->connection, *data, size);
+static void release(Service *s, sess *c) {
+ while(c->held) {
+  held *h = c->held;
+  c->held = h->next;
+  if(c->connection) wssend(s->server, c->connection, jsonview(&h->body));
+  free(h->body.data);
+  free(h);
+ }
+ c->tail = &c->held;
+}
+void deliver(Service *s, sess *c, json *b) {
+ held *h = c->connection ? nullptr : malloc(sizeof(*h));
+ if(c->connection) wssend(s->server, c->connection, jsonview(b));
+ if(!h) {
+  free(b->data);
   return;
  }
- struct heldevent *event = malloc(sizeof(*event));
- if(!event) return;
- *event = (struct heldevent){.data = *data, .size = size};
- *data = nullptr;
- if(client->tail) client->tail->next = event;
- else client->head = event;
- client->tail = event;
+ *h = (held){.body = *b};
+ *c->tail = h;
+ c->tail = &h->next;
 }
-static void release_held(Service *service, struct svcclient *client, bool send) {
- while(client->head) {
-  struct heldevent *event = client->head;
-  if(send && !service->send(service->voicectx, client->connection, event->data, event->size)) return;
-  client->head = event->next;
-  free(event->data);
-  free(event);
- }
- client->tail = nullptr;
-}
-static void swap_clients(struct svcclient *a, struct svcclient *b) {
- struct svcclient temp = *a;
- *a = *b;
- *b = temp;
-}
-static bool client_attach(Service *service, strview session_id, uint64_t connection, bool v1, bool resumed) {
- const size_t slot = resumed ? client_index(service, session_id, service->session_count) : service->session_count;
- if(slot == service->session_count) {
-  if(slot == service->session_capacity) {
-   struct svcclient *clients = grow_array(service->clients, &service->session_capacity, slot + 1U, 16, SIZE_MAX, sizeof(*clients));
-   if(!clients) return false;
-   service->clients = clients;
+void sessfree(Service *s, sess *c) {
+ for(player *p = s->players; p; p = p->next)
+  if(p->owner == c) {
+   playerdrop(p, false);
+   p->owner = nullptr;
   }
-  struct svcclient *client = &service->clients[service->session_count++];
-  *client = (struct svcclient){};
-  text_copyz(client->session_id, session_id);
- }
- struct svcclient *client = &service->clients[service->connected_count++];
- swap_clients(client, &service->clients[slot]);
- client->connection = connection;
- client->v1 = v1;
- return true;
+ c->connection = 0;
+ release(s, c);
+ free(c);
 }
-static void prune_sessions(Service *service, uint64_t now_ms) {
- size_t index = service->connected_count;
- while(index < service->session_count) {
-  strview session_id = {service->clients[index].session_id, session_id_len};
-  if(registry_exists(service->registry, session_id, now_ms)) {
-   ++index;
+void sessprune(Service *s, int64_t now) {
+ for(sess **at = &s->sessions; *at;) {
+  sess *c = *at;
+  if(c->connection || (c->resuming && now < c->dropped_ms + c->timeout_s * 1000)) {
+   at = &c->next;
    continue;
   }
-  stop_session(service, session_id);
-  release_held(service, &service->clients[index], false);
-  --service->session_count;
-  if(index != service->session_count) service->clients[index] = service->clients[service->session_count];
+  size_t players = 0;
+  for(const player *p = s->players; p; p = p->next) players += p->owner == c && p->now;
+  if(c->resuming) logline(loginfo, "session", "expired · %.4s · %zu player%s removed", c->id, players, players == 1 ? "" : "s");
+  *at = c->next;
+  sessfree(s, c);
  }
 }
-static void service_prune(Service *service, uint64_t now_ms) {
- registry_prune(service->registry, now_ms);
- if(service->session_count != registry_size(service->registry)) prune_sessions(service, now_ms);
- deck_tick(service, now_ms);
+unsigned servicews(Service *s, const wsreq *req, const char **body) {
+ strview path = req->path;
+ *body = "{\"error\":\"Not Found\"}";
+ if(!texttake(&path, "/v1/") && !(lavalink && texttake(&path, "/v4/"))) return 404;
+ if(!textis(path, "websocket")) return 404;
+ *body = "{\"error\":\"Unauthorized\"}";
+ if(!textis(httpfind(req->head, "Authorization"), s->config->password)) return 401;
+ *body = "{\"error\":\"invalid user-id header\"}";
+ return idvalid(httpfind(req->head, "User-Id")) ? 0 : 400;
 }
-void clients_free(Service *service) {
- const uint64_t now_ms = mono_ms();
- for(size_t index = 0; index < service->connected_count; ++index) registry_drop(service->registry, (strview){service->clients[index].session_id, session_id_len}, now_ms);
- for(size_t i = 0; i < service->session_count; ++i) release_held(service, &service->clients[i], false);
- free(service->clients);
+static sess *join(Service *s, strview user) {
+ uint8_t id[16];
+ sess *c = malloc(sizeof(*c));
+ if(!c) return nullptr;
+ *c = (sess){.next = s->sessions, .timeout_s = 60, .tail = &c->held};
+ RAND_bytes(id, sizeof(id));
+ for(size_t i = 0; i < sizeof(id); ++i) snprintf(c->id + i * 2, 3, "%02x", id[i]);
+ textcopyz(c->user, user);
+ s->sessions = c;
+ return c;
 }
-service_rc service_ws_open(Service *service, uint64_t connection, bool v1, strview user_id, strview client_name, strview wantedsess, uint64_t now_ms) {
- service_prune(service, now_ms);
- char session_buf[session_id_cap] = {};
- const strview session_id = {session_buf, session_id_len};
- const bool resumed = registry_resume(service->registry, wantedsess, user_id, now_ms);
- if(resumed) memcpy(session_buf, wantedsess.data, session_id_len);
- else {
-  if(!new_session_id(session_buf)) return svc_rejected;
-  const registry_rc status = reg_newsess(service->registry, session_id, user_id, now_ms);
-  if(status == registry_nomem) return service_oom;
-  if(status != registry_ok) return svc_rejected;
+uint16_t serviceopen(Service *s, uint64_t id, const wsreq *req) {
+ const int64_t now = mono_ms();
+ const strview user = httpfind(req->head, "User-Id"), client = httpfind(req->head, "Client-Name");
+ sessprune(s, now);
+ sess *c = sessfind(s, httpfind(req->head, "Session-Id"));
+ const bool resumed = c && !c->connection && textis(user, c->user);
+ if(!resumed) c = join(s, user);
+ if(!c) return 1011;
+ c->connection = id;
+ c->v1 = textstarts(req->path, "/v1/");
+ json b = {};
+ add(&b, "{\"op\":\"ready\",\"resumed\":%s,\"sessionId\":\"%s\"}", yes(resumed), c->id);
+ wssend(s->server, id, jsonview(&b));
+ free(b.data);
+ release(s, c);
+ if(!c->v1) {
+  b = (json){};
+  addstats(s, &b, false, true);
+  wssend(s->server, id, jsonview(&b));
+  free(b.data);
  }
- if(!client_attach(service, session_id, connection, v1, resumed)) {
-  registry_drop(service->registry, session_id, now_ms);
-  return service_oom;
- }
- jsonreply ready = {};
- const bool ready_written = response_ready(session_id, resumed, &ready);
- const bool ready_sent = ready_written && service->send(service->voicectx, connection, ready.data, ready.size);
- if(ready_written) json_reply_free(&ready);
- if(!ready_sent) {
-  --service->connected_count;
-  registry_drop(service->registry, session_id, now_ms);
-  return ready_written ? svc_send_failed : service_oom;
- }
- if(resumed) release_held(service, &service->clients[service->connected_count - 1U], true);
- route_reply stats_response = {};
- if(!v1 && stats_reply(service, &stats_response, false, true)) {
-  service->send(service->voicectx, connection, stats_response.body.data, stats_response.body.size);
-  http_reply_free(&stats_response);
- }
- log_line(log_info, "session", "%s · %.4s · bot %.*s · %.*s", resumed ? "resumed" : "connected", session_buf, (int)user_id.size, user_id.data, (int)client_name.size,
-          client_name.data);
- return service_ok;
+ logline(loginfo, "session", "%s · %.4s · bot %s%s%.*s", resumed ? "resumed" : "connected", c->id, c->user, client.size ? " · " : "", (int)client.size, client.data);
+ return 0;
 }
-void service_ws_close(Service *service, uint64_t connection, uint64_t now_ms) {
- size_t i = 0;
- while(i < service->connected_count && service->clients[i].connection != connection) ++i;
- if(i == service->connected_count) return;
- struct svcclient *client = &service->clients[--service->connected_count];
- swap_clients(client, &service->clients[i]);
- const strview session_id = {client->session_id, session_id_len};
- const int64_t resumable = registry_drop(service->registry, session_id, now_ms);
- lyrics_disconnect(service, session_id);
- if(resumable) log_line(log_info, "session", "disconnected · %.4s · resumable %" PRId64 "s", session_id.data, resumable);
- else log_line(log_info, "session", "disconnected · %.4s", session_id.data);
+void serviceend(Service *s, uint64_t id) {
+ sess *c = s->sessions;
+ while(c && c->connection != id) c = c->next;
+ if(!c) return;
+ c->connection = 0;
+ c->dropped_ms = mono_ms();
+ if(c->resuming) logline(loginfo, "session", "disconnected · %.4s · resumable %" PRId64 "s", c->id, c->timeout_s);
+ else logline(loginfo, "session", "disconnected · %.4s", c->id);
 }
-bool session_up(const Service *service, strview session_id) { return client_index(service, session_id, service->connected_count) < service->connected_count; }
-bool send_to_session(Service *service, strview session_id, const char *data, size_t size) {
- const size_t i = client_index(service, session_id, service->connected_count);
- return i < service->connected_count && service->send(service->voicectx, service->clients[i].connection, data, size);
-}
-void service_tick(Service *service, uint64_t now_ms) {
- service_prune(service, now_ms);
- if(service->lyrics) lyrics_tick(service, now_ms);
- for(size_t i = 0; i < service->connected_count; ++i) release_held(service, &service->clients[i], true);
- if(now_ms < service->next_stats_ms) return;
- size_t index = 0;
- while(index < service->connected_count && service->clients[index].v1) ++index;
- if(index == service->connected_count) return;
- service->next_stats_ms = now_ms + 60000U;
- route_reply response = {};
- if(!stats_reply(service, &response, false, true)) return;
- for(; index < service->connected_count; ++index)
-  if(!service->clients[index].v1) service->send(service->voicectx, service->clients[index].connection, response.body.data, response.body.size);
- http_reply_free(&response);
+void sendstats(Service *s, int64_t now) {
+ if(now < s->nextstats) return;
+ s->nextstats = now + 60000;
+ json b = {};
+ addstats(s, &b, false, true);
+ for(const sess *c = s->sessions; c; c = c->next)
+  if(c->connection && !c->v1) wssend(s->server, c->connection, jsonview(&b));
+ free(b.data);
 }

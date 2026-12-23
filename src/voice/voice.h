@@ -1,88 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../text.h"
-#include "../audio.h"
-#include <stddef.h>
+#include <stdatomic.h>
 #include <stdint.h>
+typedef struct wake {
+ atomic_uint_fast64_t state;
+ void (*ready)(struct wake *w, bool now);
+} wake;
+static inline uint64_t wakegen(const wake *w) { return atomic_load_explicit(&w->state, memory_order_acquire) >> 1; }
+static inline bool wakearm(wake *w, uint64_t gen) { return atomic_fetch_or_explicit(&w->state, 1, memory_order_acq_rel) >> 1 == gen; }
+static inline void wakedisarm(wake *w) { atomic_fetch_and_explicit(&w->state, ~UINT64_C(1), memory_order_relaxed); }
+static inline void wakenotify(wake *w, bool now) {
+ if(atomic_fetch_add_explicit(&w->state, 2, memory_order_release) & 1 || now) w->ready(w, now);
+}
 typedef struct voiceconn voiceconn;
-typedef struct voicewake voicewake;
-typedef enum voice_result : uint32_t { voice_ok = 0, voice_bad_creds = 3, voice_not_ready = 5, voice_congestion = 7, voice_shutdown = 8, voice_thread_error = 9 } voice_result;
-typedef enum voiceretry : uint32_t {
- reconnect_none = 0,
- badconn = 1,
- shaketimeout = 2,
- beattimeout = 3,
- badprobe = 4,
- retry_udp_link = 5,
- badproto = 6,
- badcrypto = 7,
- retry_dave_error = 8,
- finalclose = 9,
- retry_bad_nonce = 10,
- badservice = 11,
- retry_init_error = 12
-} voiceretry;
-typedef struct voice_creds {
- strview bot_user_id;
- strview guild_id;
- strview token;
- strview endpoint;
- strview discord_session;
- strview channel_id;
-} voice_creds;
-typedef struct encoded_frame {
- const uint8_t *opus;
- size_t opus_length;
- int64_t position_ms;
- bool observe;
-} encoded_frame;
-typedef struct voice_config {
- voicewake *wake_signal;
- bool stop_speaking;
-} voice_config;
-typedef struct voicesnap {
- uint64_t generation;
- int64_t ping_ms;
- voiceretry last_failure;
- uint16_t close_code;
- bool connected;
- bool ready;
- bool awaiting_dave;
- bool reconnecting;
-} voicesnap;
-typedef struct queuestate {
- size_t buffered;
- bool ready;
-} queuestate;
+typedef struct voicecreds { strview user, guild, channel, session, token, endpoint; } voicecreds;
 typedef struct stutterlog {
  int64_t position_ms, end_ms, max_ms;
  uint64_t count;
 } stutterlog;
-typedef struct framestats {
- int64_t first_media_ns;
- uint64_t admitted;
- uint64_t local_sent;
- uint64_t clocked_no_key;
- uint64_t send_failed;
- uint64_t discarded;
-} framestats;
-typedef struct packettotals {
- uint64_t sent;
- uint64_t lost;
-} packettotals;
-packettotals voice_packet_totals(void);
-void wake_free(voicewake *signal);
-void wake_notify(voicewake *signal);
-voiceconn *voice_link_create(const voice_config *config);
-voice_result voice_link_connect(voiceconn *transport, const voice_creds *credentials);
-voice_result voice_send_frame(voiceconn *transport, encoded_frame frame);
-void voice_clear_queue(voiceconn *transport);
-void voice_guard_refill(voiceconn *transport, unsigned int duration_ms);
-void voice_set_paused(voiceconn *transport, bool paused);
-void voice_link_free(voiceconn *transport);
-queuestate voice_link_queue(voiceconn *transport);
-framestats voice_frame_counts(voiceconn *transport, size_t *buffered, stutterlog *report);
-stutterlog voice_stutter_flush(voiceconn *transport);
-bool voice_has_audio(voiceconn *transport);
-bool voice_link_ready(const voiceconn *transport);
-bool voice_snapshot(voiceconn *transport, voicesnap *snapshot, uint64_t *revision);
+typedef struct voicestat {
+ const char *fault;
+ uint64_t sent, lost;
+ int64_t end_ms, ping_ms;
+ size_t queued;
+ uint32_t rev;
+ uint16_t closecode;
+ bool ready, waitdave, full;
+ stutterlog stutter;
+} voicestat;
+typedef struct packettotals { uint64_t sent, lost; } packettotals;
+packettotals voicetotals(void);
+[[nodiscard]] voiceconn *voiceopen(wake *w);
+bool voicedial(voiceconn *v, const voicecreds *c);
+void voicehangup(voiceconn *v);
+bool voiceclosed(voiceconn *v);
+void voicefree(voiceconn *v);
+voicestat voicestats(voiceconn *v);
+bool voicepush(voiceconn *v, strview opus, int64_t end_ms, bool watch);
+void voiceclear(voiceconn *v);
+void voiceguard(voiceconn *v, unsigned ms);
+void voicepause(voiceconn *v, bool paused);
+stutterlog stuttered(voiceconn *v);
+bool voicedead(uint16_t code);
+[[nodiscard]] const char *voicewhy(uint16_t code);

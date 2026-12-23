@@ -4,42 +4,27 @@ labels: [bug]
 body:
 - type: textarea
   id: what
-  attributes:
-   label: what happened
-   description: what you did, what you expected, and what you got instead
+  attributes: {label: what happened, description: 'what you did, what you expected, and what you got instead'}
   validations: {required: true}
 - type: input
   id: version
-  attributes:
-   label: auxline version
-   description: shown on startup, a version like 1.0.0 or a commit on dev builds
+  attributes: {label: auxline version, description: 'shown on startup, a version like 1.0.0 or a commit on dev builds'}
   validations: {required: true}
 - type: dropdown
   id: install
-  attributes:
-   label: installation
-   options: [with docker, without docker]
+  attributes: {label: installation, options: [with docker, without docker]}
   validations: {required: true}
 - type: dropdown
   id: arch
-  attributes:
-   label: arch
-   options: [amd64, arm64]
+  attributes: {label: arch, options: [amd64, arm64]}
   validations: {required: true}
 - type: input
   id: client
-  attributes:
-   label: client and version
-   description: the library your bot uses to talk to auxline
+  attributes: {label: client and version, description: the library your bot uses to talk to auxline}
   validations: {required: true}
 - type: input
   id: track
-  attributes:
-   label: track or query
-   description: link or search that triggers it, if it's source specific
+  attributes: {label: track or query, description: 'link or search that triggers it, if it''s source specific'}
 - type: textarea
   id: logs
-  attributes:
-   label: logs
-   description: run with log = "debug" if you can
-   render: text
+  attributes: {label: logs, description: run with log = "debug" if you can, render: text}

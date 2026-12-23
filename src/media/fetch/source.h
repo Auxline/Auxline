@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "internal/input.h"
-#include "text.h"
-#include <stddef.h>
-#include <stdint.h>
-iorc http_source_open(strview url, uint64_t expected_size, bool immutable, bool progressive, media_input **out);
-iorc http_stream_open(const char *url, size_t url_length, cancel_token *cancel, uint64_t deadline_mono_ns, media_input **out);
+#include "codec/input.h"
+#include "webcurl.h"
+#define webfields "User-Agent: " useragent "\r\nAccept: */*\r\nAccept-Encoding: identity\r\n"
+mediastatus weberror(mediastatus stop, webrc rc);
+webrc webget(webconn **conn, weburl *url, const char *fields, const webcheck *check, int64_t wait);
+mediastatus openhttp(strview url, mediain **out);
+mediastatus hlsstart(strview url, mediain **out);
+mediastatus openlive(strview url, stopflag *cancel, int64_t deadline_ns, mediain **out);
