@@ -41,6 +41,11 @@ static void finish(Deck *d, endreason reason) {
  drop(d);
 }
 static void fail(Deck *d, mediastatus code, const char *why) {
+ if(d->pipe && d->pos != d->lost_ms && (code == nonetwork || code == timedout || code == noaccess)) {
+  d->lost_ms = d->pos;
+  drop(d);
+  return;
+ }
  deckemit(d, &(deckevent){.kind = trackerror, .position_ms = d->pos, .code = code, .why = why});
  finish(d, endfailed);
 }
