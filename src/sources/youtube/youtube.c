@@ -89,7 +89,7 @@ static route parse(strview url) {
   else if(texttake(&path, "VL") || textstarts(path, "MPRE")) r.list = path;
  }
  if(!ytisid(r.video)) r.video = (strview){};
- if(r.video.size && textis(r.list, "LM")) r.list = (strview){};
+ if(r.video.size && (textis(r.list, "LM") || textis(r.list, "LL"))) r.list = (strview){};
  return r;
 }
 bool ytload(src *s, strview id) {

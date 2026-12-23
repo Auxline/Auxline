@@ -36,7 +36,7 @@ int64_t ytclock(strview text) {
  return total * 1000;
 }
 bool ytfinite(yyjson_val *node) {
- static const char *const flags[] = {"isLive", "isLiveNow", "isUpcoming", "isPostLiveDvr", "isLiveContent", "upcomingEventData"};
+ static const char *const flags[] = {"isLive", "isLiveNow", "isUpcoming", "isPostLiveDvr", "upcomingEventData"};
  for(size_t i = 0; i < _Countof(flags); ++i) {
   yyjson_val *flag = yyjson_obj_get(node, flags[i]);
   if(flag && !yyjson_is_false(flag)) return false;

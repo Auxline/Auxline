@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include <yyjson.h>
 static constexpr int64_t second = 1'000'000'000;
-bool voicedead(uint16_t code) { return code == 4004 || code == 4014 || code == 4021 || code == 4022; }
+bool voicedead(uint16_t code) { return code == 4004 || code == 4006 || code == 4014 || code == 4021 || code == 4022; }
 const char *voicewhy(uint16_t code) {
  switch(code) {
  case 4001: return "unknown opcode";
@@ -196,6 +196,7 @@ void gwstep(voiceconn *v, int64_t now) {
   else if(r != wcpong) {
    if(r == wcclose && data.size >= 2) v->closecode = readbe16((const uint8_t *)data.data);
    v->dead = voicedead(v->closecode);
+   v->rev += v->dead;
    v->fault = "gateway connection";
   }
  }
