@@ -114,7 +114,7 @@ bool readconf(config *c, const char **error) {
   text[value.data - text + (ptrdiff_t)value.size] = 0;
   if(!set(c, key, value, error)) return false;
  }
- return *c->password || fail(error, "password must be set");
+ return true;
 }
 bool savetoken(const char *token) {
  char old[most];
