@@ -70,6 +70,7 @@ static bool split(lyrics *out, const char *text, int64_t length_ms) {
    }
    out->lines[out->count++] = (lyricsline){.time = time};
   }
+  text += strspn(text, " ");
   const size_t size = strcspn(text, "\r\n");
   for(size_t i = first; i < out->count; ++i) {
    out->lines[i].text = text;

@@ -216,7 +216,7 @@ static void logvoice(player *p, const deckevent *e) {
  if(v->ready && !p->ready) {
   if(p->lost) logline(loginfo, "voice", "resumed · %s · %s", guild, log_ms(e->ms - p->lost_ms).text);
   p->lost = false;
- } else if(!v->ready && p->ready) {
+ } else if(!v->ready && (p->ready || voicedead(v->closecode))) {
   metricdrop();
   if(v->closecode)
    logline(logwarn, "voice", "disconnected · %s · %u %s · %s", guild, (unsigned)v->closecode, voicewhy(v->closecode), voicedead(v->closecode) ? "waiting for bot" : "reconnecting");
@@ -265,6 +265,12 @@ static void onstate(Service *s, player *p, const deckevent *e, bool current, int
  if(e->kind == voiceevent) {
   if(!wired) return;
   logvoice(p, e);
+  if(!e->status.ready && voicedead(e->status.closecode)) {
+   json b = {};
+   add(&b, "{\"op\":\"event\",\"type\":\"WebSocketClosedEvent\",\"guildId\":\"%s\",\"code\":%u,\"reason\":\"%s\",\"byRemote\":true}", who->guild, (unsigned)e->status.closecode,
+       voicewhy(e->status.closecode));
+   deliver(s, p->owner, &b);
+  }
  }
  if(e->kind == seekev && who->seek_ms && who->seekgen > p->sought) {
   p->sought = who->seekgen;
