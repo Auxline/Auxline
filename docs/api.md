@@ -1,128 +1,49 @@
 # api
 
-auxline speaks lavalink v4 under `/v4` and its own api under `/v1`. this page only covers what differs from lavalink v4
+lavalink v4 lives under `/v4`, auxline's own api under `/v1`. only the differences are here, the rest is in the [lavalink docs](https://lavalink.dev/api)
 
-## detecting auxline
-
-`GET /v4/info` adds an `auxline` block. if it's there, switch to `/v1`. `version` is the `/v1` api version and `features` lists what's enabled:
+`GET /v4/info` has an `auxline` block with the `/v1` version and what's enabled. `lyrics` only shows up when it's on in `auxline.conf`
 
 ```json
 { "auxline": { "version": 1, "features": ["audioLevels", "health", "lyrics"] } }
 ```
 
-| feature | present when |
+### tracks
+
+- `encoded` is base64 of a json, not lavalink's binary. clients that decode it locally break, use `/decodetrack` or `/decodetracks`
+- the old `encodedTrack` in the player update is ignored
+- so is `track.identifier`. get the track from `/loadtracks` and send its `encoded`
+
+### v1
+
+same payloads as `/v4` except:
+
+| route | what changes |
 |:--|:--|
-| `audioLevels` | players can turn on `AudioLevelsEvent` |
-| `health` | always |
-| `lyrics` | `lyrics = true` in `auxline.conf` |
-
-## tracks
-
-- `encoded` is base64 of a json object, not lavalink's binary format. send it back unchanged
-- clients that decode tracks locally won't work. use `GET /decodetrack?encodedTrack=…` or `POST /decodetracks` with a list of encoded strings
-- the deprecated `encodedTrack` player field is ignored
-- the player doesn't resolve `track.identifier`. load the url or search with `/loadtracks`, then send `track.encoded` in the player update
-
-## /v1
-
-the routes auxline implements use the same payloads as `/v4` unless listed below
-
-| route | what's different |
-|:--|:--|
-| `GET /v1/info` | fields: `version`, `git`, `sources`, `filters`, `features` |
+| `GET /v1/info` | only `version`, `git`, `sources`, `filters` and `features` |
 | `GET /v1/stats` | `processLoad` instead of `lavalinkLoad` |
-| `GET /v1/health` | source resolver health. on `/v4` it lives at `/v4/auxline/health` |
-| `/v1/websocket` | same messages as `/v4/websocket` except `stats`, poll `/v1/stats` if you need them |
+| `GET /v1/health` | players, workers and the load queue. on v4 it's `/v4/auxline/health` |
+| `/v1/websocket` | doesn't send `stats`, poll `/v1/stats` |
 
-errors use the lavalink v4 shape on both `/v1` and `/v4`:
+### player fields
 
-```json
-{ "timestamp": 1700000000000, "status": 404, "error": "Not Found", "message": "session not found", "path": "/v1/sessions/abc" }
-```
+extra stuff `PATCH /sessions/{id}/players/{guild}` takes, on both apis:
 
-### GET /v1/info
-
-sources only list the ones enabled in `auxline.conf`. filters only list enabled filters, same for `sourceManagers` and `filters` in `/v4/info`
-
-```json
-{
-  "version": "1.0.0",
-  "git": { "branch": "main", "commit": "f6ae28c..." },
-  "sources": ["http", "youtube", "spotify", "soundcloud"],
-  "filters": ["equalizer", "timescale"],
-  "features": ["audioLevels", "health"]
-}
-```
-
-### GET /v1/health
-
-```json
-{
-  "status": "ok",
-  "sessions": 1,
-  "players": 3,
-  "playingPlayers": 2,
-  "voiceEnabled": true,
-  "opusBitrate": 128000,
-  "playbackWorkers": { "active": 3, "retiring": 0 },
-  "sourceResolver": {
-    "workers": 64, "active": 0, "queued": 0,
-    "accepted": 120, "rejected": 0, "processed": 120, "cancelledBeforeStart": 0
-  }
-}
-```
-
-- `playbackWorkers`: active and retiring decks
-- `sourceResolver`: load workers and queue. `accepted`, `rejected`, `processed` and `cancelledBeforeStart` are totals since startup
-
-### metrics
-
-`GET /metrics` returns prometheus metrics and requires `Authorization`. `GET /version` is unauthenticated and only exists when the lavalink protocol is enabled
-
-| metric | labels | what it counts |
+| field | value | what it does |
 |:--|:--|:--|
-| `auxline_players` | | players |
-| `auxline_players_playing` | | players currently playing |
-| `auxline_sessions` | | websocket sessions |
-| `auxline_process_cpu_ratio` | | process cpu load |
-| `auxline_memory_bytes` | `state`: `free`, `used`, `allocated`, `reservable` | memory |
-| `auxline_voice_packets_total` | `result`: `sent`, `lost` | voice packets |
-| `auxline_source_resolves_total` | `source`, `result`: `ok`, `failed` | source resolutions, `http` included |
-| `auxline_loads_total` | `source`, `result`: `track`, `playlist`, `search`, `empty`, `error`, `cancelled` | final outcome of a load that reached a source, not client retries |
-| `auxline_plays_total` | `source` | first audio sent for a track, not a patch or voice resume |
-| `auxline_track_ends_total` | `reason` | terminal track events, failures before audio included |
-| `auxline_playback_faults_total` | `stage`: `source`, `decode`, `voice`, `other` | track exceptions |
-| `auxline_voice_drops_total` | | disconnects after voice was ready |
-| `auxline_duration_seconds` | `phase`: `load`, `first_audio`, `seek` | histogram, `load` is request to resolution, `first_audio` is track accepted to first audio (paused submissions excluded), `seek` is request to accepted seek, playback phases include service event delivery |
+| `nextTrack` | `{ "encoded": "..." }` or `null` | plays when the current track finishes by itself, not on stop or replace |
+| `bitrate` | `32000` to `256000` | opus bitrate |
+| `filterRamp` | `0` to `1000` | filter fade in ms |
+| `seekRamp` | `0` to `1000` | seek fade in ms |
+| `pauseRamp` | `0` to `1000` | pause and resume fade in ms |
+| `audioLevels` | bool | sends `AudioLevelsEvent` |
+| `track.audioTrackId` | id from `pluginInfo.audioTracks` | picks a dub, goes with `track.encoded` |
 
-labels never carry guild ids, track ids or urls. both protocol routes feed the same metrics
+`0` on a ramp cuts with no fade
 
-## player fields
+### audio levels
 
-`PATCH /sessions/{id}/players/{guild}` takes these on top of lavalink's, on both `/v1` and `/v4`:
-
-| field | type | what it does |
-|:--|:--|:--|
-| `nextTrack` | `{ "encoded": "..." }` or `null` | queued track, starts when the current one finishes on its own. stopping or replacing the track doesn't trigger it |
-| `bitrate` | `32000` to `256000` | opus bitrate for this player |
-| `filterRamp` | `0` to `1000` | ms to fade filter changes, `0` cuts |
-| `seekRamp` | `0` to `1000` | ms to fade seeks, `0` cuts |
-| `pauseRamp` | `0` to `1000` | ms to fade pause and resume, `0` cuts |
-| `audioLevels` | bool | turns on `AudioLevelsEvent` for this player |
-
-when a loaded track has `pluginInfo.audioTracks`, choose one by sending its `id` as `track.audioTrackId` alongside `track.encoded`
-
-## player migration
-
-`POST /sessions/{id}/players/{guild}/migrate` moves a playing, seekable track to another node, under `/v1` and `/v4`. send `{"node":"https://destination","sessionId":"...","password":"..."}` to the source. the destination session must be connected and have no player for that guild. one migration at a time per source node
-
-the source keeps playing while the destination prepares a paused copy, then hands voice over. expect a short gap. the source returns `204` and emits `PlayerMigratedEvent` with `guildId`, `node` and `sessionId` once playback advances on the destination
-
-if preparation fails the source keeps playing. if the handoff can't be confirmed the source stays paused without voice
-
-## AudioLevelsEvent
-
-sent every 200 ms of played audio while `audioLevels` is on:
+`AudioLevelsEvent` comes every 200 ms of played audio. `envelope` has 32 values per side, `bands` has 8
 
 ```json
 {
@@ -131,20 +52,33 @@ sent every 200 ms of played audio while `audioLevels` is on:
   "guildId": "...",
   "position": 12345,
   "rms": { "left": 0.12, "right": 0.11 },
-  "peak": { "left": 0.5, "right": 0.48 }
+  "peak": { "left": 0.5, "right": 0.48 },
+  "envelope": { "left": [], "right": [] },
+  "bands": { "hz": [], "left": [], "right": [] }
 }
 ```
 
-`envelope.left` and `envelope.right` each have 32 values, `bands.hz`, `bands.left` and `bands.right` each have 8
+### migration
 
-## lyrics
+moves a playing track to another node with a short gap. `POST /sessions/{id}/players/{guild}/migrate` on the node it's leaving:
 
-set `lyrics = true` in `auxline.conf`. works under `/v1` and `/v4`
+```json
+{ "node": "https://destination", "sessionId": "...", "password": "..." }
+```
 
-- `GET /v1/lyrics?track=<encoded>` with `track.encoded` url-encoded. `200` with lyrics, `204` when there are none, `400` for an invalid track, `502` or `503` when the provider is down
-- `POST /v1/sessions/{id}/players/{guild}/lyrics/subscribe` starts live lyrics and `DELETE` stops them. no body, `204` on success, `404` when the player doesn't exist
+`204` and a `PlayerMigratedEvent` with `guildId`, `node` and `sessionId` once it's playing there
 
-`timestamp` and `duration` are in ms, `text` can be `null` and `lines` is empty when only plain lyrics exist
+- the other session has to be connected and have no player in that guild
+- no livestreams, the track has to be seekable
+- one at a time per node
+- if the other node refuses, nothing changes. if it dies midway, the player stays here paused
+
+### lyrics
+
+needs `lyrics = true`, works on both apis
+
+- `GET /v1/lyrics?track=<encoded>`: `204` when there are none, `502` or `503` when lrclib is down
+- `POST /v1/sessions/{id}/players/{guild}/lyrics/subscribe`: live lyrics, `DELETE` stops them
 
 ```json
 {
@@ -158,8 +92,32 @@ set `lyrics = true` in `auxline.conf`. works under `/v1` and `/v4`
 }
 ```
 
-websocket events sent to the player's session:
+times are in ms. `text` can be `null`, and `lines` is empty when there's no synced version
 
-- `LyricsFoundEvent` carries the result above in `lyrics`
-- `LyricsNotFoundEvent` when there are no timed lines
-- `LyricsLineEvent` with `lineIndex` from 0, `line` as in `lines` and `skipped` when playback jumped past the next line
+| event | what comes |
+|:--|:--|
+| `LyricsFoundEvent` | `lyrics`, same json as above |
+| `LyricsNotFoundEvent` | nothing, no synced lyrics |
+| `LyricsLineEvent` | `line`, `lineIndex` from 0 and `skipped` when it jumped lines |
+
+### metrics
+
+`GET /metrics` is prometheus and needs the password
+
+| metric | labels |
+|:--|:--|
+| `auxline_players` | |
+| `auxline_players_playing` | |
+| `auxline_sessions` | |
+| `auxline_process_cpu_ratio` | |
+| `auxline_memory_bytes` | `state`: `free`, `used`, `allocated`, `reservable` |
+| `auxline_voice_packets_total` | `result`: `sent`, `lost` |
+| `auxline_source_resolves_total` | `source`, `result`: `ok`, `failed` |
+| `auxline_loads_total` | `source`, `result`: `track`, `playlist`, `search`, `empty`, `error`, `cancelled` |
+| `auxline_plays_total` | `source` |
+| `auxline_track_ends_total` | `reason`: `finished`, `replaced`, `stopped`, `failed` |
+| `auxline_playback_faults_total` | `stage`: `source`, `decode`, `voice`, `other` |
+| `auxline_voice_drops_total` | |
+| `auxline_duration_seconds` | `phase`: `load`, `first_audio`, `seek` |
+
+`auxline_playback_faults_total` counts track exceptions, `auxline_duration_seconds` is a histogram
