@@ -29,14 +29,14 @@ static void drop(Deck *d) {
  seekat(d, d->pos);
  pipefree(d->pipe);
  d->pipe = nullptr;
- d->eof = d->seeking = false;
+ d->eof = false;
 }
 static void finish(Deck *d, endreason reason) {
  if(d->now && d->now->track && !d->done) {
   stutter(d, stuttered(d->voice));
   deckemit(d, &(deckevent){.kind = trackend, .position_ms = d->pos, .reason = reason});
  }
- d->started = false;
+ d->started = d->seeking = false;
  d->done = true;
  drop(d);
 }
@@ -94,6 +94,7 @@ static void seek(Deck *d) {
  mediastatus rc = mediaok;
  if(d->seeking && d->pipe) piperamp(d->pipe, seekfade, rampof(p->seekfade, d->service->config->seekramp), true);
  d->seeking = false;
+ d->lost_ms = -1;
  seekat(d, to);
  if(d->done) d->started = p->started;
  d->done = false;
