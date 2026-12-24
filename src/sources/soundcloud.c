@@ -143,20 +143,23 @@ bool scmedia(src *s, strview id, uint32_t, strview) {
  if(!doc) return false;
  yyjson_val *track = yyjson_arr_get_first(yyjson_doc_get_root(doc)), *item;
  strview best = {};
- bool drm = false;
+ bool drm = false, hls = false;
  size_t i, n;
  yyjson_arr_foreach(dig(track, "media", "transcodings"), i, n, item) {
   const strview preset = jsonfield(item, "preset"), protocol = jsonfield(yyjson_obj_get(item, "format"), "protocol");
   drm = drm || textis(protocol, "cbc-encrypted-hls");
-  if(yyjson_is_true(yyjson_obj_get(item, "snipped")) || !textis(protocol, "hls")) continue;
-  if(textis(preset, "aac_160k") || (!best.size && textis(preset, "aac_96k"))) best = jsonfield(item, "url");
+  if(yyjson_is_true(yyjson_obj_get(item, "snipped"))) continue;
+  const bool aac = textis(protocol, "hls") && (textis(preset, "aac_160k") || (!hls && textis(preset, "aac_96k")));
+  if(!aac && (best.size || !textis(protocol, "progressive"))) continue;
+  best = jsonfield(item, "url");
+  hls = aac;
  }
  snprintf(url, sizeof(url), "%.*s", (int)best.size, best.data);
  const bool found = best.size;
  yyjson_doc_free(doc);
- if(!found) return unsupported(s, drm ? "soundcloud track is drm protected" : "no public soundcloud aac stream");
+ if(!found) return unsupported(s, drm ? "soundcloud track is drm protected" : "no public soundcloud stream");
  doc = ask(s, url);
- const bool ok = doc && publish(s, jsonfield(yyjson_doc_get_root(doc), "url"), true);
+ const bool ok = doc && publish(s, jsonfield(yyjson_doc_get_root(doc), "url"), hls);
  yyjson_doc_free(doc);
  return ok;
 }
