@@ -7,8 +7,8 @@ static constexpr int reservoirmax = 511;
 static constexpr int hdrsize = 4;
 static constexpr int synrow = 2 * (15 + 36 + 2);
 static constexpr float pcmscale = 1.f / 32768.f;
-#define headmono(h) (((h[3]) & 0xC0) == 0xC0)
-#define headrateidx(h) (((h[2]) >> 2) & 3)
+#define headmono(h) ((h[3] & 0xC0) == 0xC0)
+#define headrateidx(h) ((h[2] >> 2) & 3)
 #define mp3min(a, b) ((a) > (b) ? (b) : (a))
 static f8 loadlr(const float *lo, const float *hi) {
  f8 v;
@@ -55,7 +55,7 @@ static uint32_t getbits(bitstream *bs, int n) {
  }
  return cache | (next >> -shl);
 }
-static int headvalid(const uint8_t *h) { return h[0] == 0xff && (h[1] & 0xFE) == 0xfa && h[2] >> 4 && (((h[2]) >> 4) != 15) && (headrateidx(h) != 3); }
+static int headvalid(const uint8_t *h) { return h[0] == 0xff && (h[1] & 0xFE) == 0xfa && h[2] >> 4 && ((h[2] >> 4) != 15) && (headrateidx(h) != 3); }
 static int headsame(const uint8_t *h1, const uint8_t *h2) { return headvalid(h2) && !((h1[1] ^ h2[1]) & 0xFE) && !((h1[2] ^ h2[2]) & 0x0C); }
 static unsigned headkbps(const uint8_t *h) {
  static const uint16_t rates[15] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
@@ -127,7 +127,7 @@ static int l3side(bitstream *bs, granule *gr, const uint8_t *hdr) {
   }
   gr->tableselect[0] = (uint8_t)(tables >> 10);
   gr->tableselect[1] = (uint8_t)((tables >> 5) & 31);
-  gr->tableselect[2] = (uint8_t)((tables) & 31);
+  gr->tableselect[2] = (uint8_t)(tables & 31);
   gr->preflag = (uint8_t)getbits(bs, 1);
   gr->scalefacscale = (uint8_t)getbits(bs, 1);
   gr->count1table = (uint8_t)getbits(bs, 1);
@@ -189,7 +189,7 @@ static void l3scales(const uint8_t *hdr, uint8_t *istpos, bitstream *bs, const g
   static const uint8_t preamp[10] = {1, 1, 1, 1, 2, 2, 3, 3, 3, 2};
   for(i = 0; i < 10; i++) iscf[11 + i] += preamp[i];
  }
- gainexp = gr->globalgain - 214 - ((((hdr[3]) & 0xE0) == 0x60) ? 2 : 0);
+ gainexp = gr->globalgain - 214 - (((hdr[3] & 0xE0) == 0x60) ? 2 : 0);
  gain = l3ldexp(2048, 44 - gainexp);
  for(i = 0; i < (int)(gr->nlong + gr->nshort); i++) scf[i] = l3ldexp(gain, iscf[i] << scfshift);
 }
@@ -614,7 +614,7 @@ static void l3granule(mp3layer *h, mp3tmp *s, granule *grinfo, int nch) {
   l3scales(h->header, s->istpos[ch], &s->bs, grinfo + ch, s->scf);
   l3huffman(s->grbuf[ch], &s->bs, grinfo + ch, s->scf, grlimit);
  }
- if(((h->header[3]) & 0xE0) == 0x60) l3midside(s->grbuf[0]);
+ if((h->header[3] & 0xE0) == 0x60) l3midside(s->grbuf[0]);
  for(ch = 0; ch < nch; ch++, grinfo++) {
   int aabands = 31;
   int nlongbands = grinfo->mixedblock ? 2 : 0;
