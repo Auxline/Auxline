@@ -22,7 +22,7 @@ static bool suggest(src *s, yyjson_val *items, strview video) {
  yyjson_arr_foreach(items, i, n, item) {
   yyjson_val *section = dig(item, "itemSectionRenderer", "contents");
   song t;
-  if(section ? !suggest(s, section, video) : false) return false;
+  if(!suggest(s, section, video)) return false;
   if(section || s->list->count == 25 || (!ytvideo(yyjson_obj_get(item, "compactVideoRenderer"), &t) && !ytlockup(yyjson_obj_get(item, "lockupViewModel"), &t))) continue;
   if(!textequal(t.id, video) && !hasid(s->list, t.id) && !ytadd(s, &t)) return false;
  }

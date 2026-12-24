@@ -149,7 +149,7 @@ static void pad(size_t frames) { memset(frame + frames * 2, 0, (framesamples - f
 static float *nextpcm(const mediapipe *p) {
  float *pcm = p->pending + p->at * 2;
  if(p->have >= framesamples) return pcm;
- if(p->have) memcpy(frame, pcm, p->have * 2 * sizeof(float));
+ memcpy(frame, pcm, p->have * 2 * sizeof(float));
  pad(p->have);
  return frame;
 }
@@ -495,7 +495,7 @@ bool pipefilters(mediapipe *p, const filterset *v) {
  fx->tremolo.hz = v->tremolo.frequency;
  fx->tremolo.depth = on & 1U << tremfilter ? v->tremolo.depth : 0;
  if(!fx->vibrato.on) memset(&fx->vibrato, 0, offsetof(vibrato, hz));
- fx->vibrato.on = on & 1U << vibfilter;
+ fx->vibrato.on = on & 1U << vibfilter && v->vibrato.depth > 0;
  fx->vibrato.hz = v->vibrato.frequency;
  fx->vibrato.depth = v->vibrato.depth;
  eqset(&fx->eq, v->gains);

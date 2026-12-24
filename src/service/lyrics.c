@@ -114,17 +114,17 @@ static void work(job *j) {
  httpreply *body = nullptr;
  long code = 0;
  const char *why;
- const mediastatus rc = grab(&(fetchreq){.url = textfrom(l->url),
-                                         .agent = textfrom(useragent),
-                                         .timeout_ms = 4000,
-                                         .headers = &app,
-                                         .headercount = 1,
-                                         .stop = stopping,
-                                         .stoparg = l->service,
-                                         .want = "Retry-After",
-                                         .got = retry,
-                                         .gotmax = sizeof(retry)},
-                             &body, &code, &why);
+ grab(&(fetchreq){.url = textfrom(l->url),
+                  .agent = textfrom(useragent),
+                  .timeout_ms = 4000,
+                  .headers = &app,
+                  .headercount = 1,
+                  .stop = stopping,
+                  .stoparg = l->service,
+                  .want = "Retry-After",
+                  .got = retry,
+                  .gotmax = sizeof(retry)},
+      &body, &code, &why);
  l->status = code == 404 ? 204 : 502;
  if(code == 429 || code == 503) {
   uint64_t seconds = 60;
@@ -132,7 +132,7 @@ static void work(job *j) {
   l->wait_ms = mono_ms() + (int64_t)seconds * 1000;
   l->status = 503;
  }
- if(rc == mediaok && code == 200) {
+ if(code == 200) {
   yyjson_doc *doc = yyjson_read((const char *)body->data, body->size, 0);
   l->status = format(&l->data, yyjson_doc_get_root(doc), l->length_ms);
   yyjson_doc_free(doc);

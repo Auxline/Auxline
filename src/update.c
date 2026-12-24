@@ -12,7 +12,7 @@ static httpreply *github(const char *url, const char *type) {
  httpreply *body = nullptr;
  long code = 0;
  const char *why;
- if(grab(&q, &body, &code, &why) != mediaok) return nullptr;
+ grab(&q, &body, &code, &why);
  if(code == 200) return body;
  replyfree(body);
  return nullptr;

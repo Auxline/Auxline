@@ -16,7 +16,7 @@ static void oncommand(yyjson_val *command, progress *p) {
  const strview token = jsonfield(yyjson_obj_get(command, "continuationCommand"), "token");
  size_t i, n;
  yyjson_val *item;
- if(token.size && token.size < sizeof(p->more) && !*p->more) textcopyz(p->more, token);
+ if(token.size < sizeof(p->more) && !*p->more) textcopyz(p->more, token);
  yyjson_arr_foreach(dig(command, "commandExecutorCommand", "commands"), i, n, item) oncommand(item, p);
 }
 static bool entries(src *s, yyjson_val *items, progress *p) {
@@ -25,7 +25,7 @@ static bool entries(src *s, yyjson_val *items, progress *p) {
  yyjson_val *item;
  yyjson_arr_foreach(items, i, n, item) {
   yyjson_val *next = yyjson_obj_get(item, "continuationItemRenderer"), *section = dig(item, "itemSectionRenderer", "contents");
-  if(section && !entries(s, section, p)) return false;
+  if(!entries(s, section, p)) return false;
   oncommand(yyjson_obj_get(next, "continuationEndpoint"), p);
   oncommand(dig(next, "button", "buttonRenderer", "command"), p);
   oncommand(dig(item, "continuationItemViewModel", "continuationCommand", "innertubeCommand"), p);
@@ -172,7 +172,7 @@ bool ytartist(src *s, strview channel, bool radio) {
  if(!header) header = yyjson_obj_get(headers, "musicResponsiveHeaderRenderer");
  yyjson_val *go = dig(header, radio ? "startRadioButton" : "playButton", "buttonRenderer", "navigationEndpoint"), *watch = yyjson_obj_get(go, "watchEndpoint");
  if(!watch) watch = yyjson_obj_get(go, "watchPlaylistEndpoint");
- strview name = yttext(yyjson_obj_get(header, "title"), nametext), art = ytimage(yyjson_obj_get(header, "thumbnail")),
+ strview name = yttext(yyjson_obj_get(header, "title"), nametext), art = ytimage(dig(header, "thumbnail", "musicThumbnailRenderer", "thumbnail")),
          id = jsonfield(dig(header, "subscriptionButton", "subscribeButtonRenderer"), "channelId");
  strview list = jsonfield(watch, "playlistId"), params = jsonfield(watch, "params"), video = jsonfield(watch, "videoId");
  keep(&name, nametext);

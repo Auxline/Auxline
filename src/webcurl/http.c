@@ -168,7 +168,7 @@ static bool ask(webconn *c, const webreq *q) {
  const bool v6 = strchr(u->host, ':');
  c->state = asking;
  c->pos = c->len = 0;
- if(!reserve(c, 1) || !print(c, "%s %s HTTP/1.1\r\nHost: %s%s%s", q->method, u->target, v6 ? "[" : "", u->host, v6 ? "]" : "")) return false;
+ if(!print(c, "%s %s HTTP/1.1\r\nHost: %s%s%s", q->method, u->target, v6 ? "[" : "", u->host, v6 ? "]" : "")) return false;
  if(u->port != (u->tls ? 443 : 80) && !print(c, ":%u", (unsigned)u->port)) return false;
  if(!print(c, "\r\n%s", q->fields)) return false;
  for(size_t i = 0; i < q->count; ++i)

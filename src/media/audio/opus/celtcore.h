@@ -163,7 +163,7 @@ static void integer(struct coder *s, uint32_t value, uint32_t total) {
  int low = max(0, bits(total - 1) - 8);
  uint32_t h = value >> low;
  symbol(s, h, h + 1, ((total - 1) >> low) + 1);
- if(low) raw(s, value, low);
+ raw(s, value, low);
 }
 static int tell(const struct coder *s) { return s->used - bits(s->r); }
 static int tellq(const struct coder *s) {

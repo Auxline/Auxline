@@ -13,7 +13,6 @@ static double next(wave *w) {
 }
 void rotate(float *pcm, lfo *l) {
  const double step = remainder(turn * (double)l->hz / pcmrate, turn);
- if(step == 0) return;
  wave w = spin(l->phase, step);
  for(size_t i = 0; i < mixsamples; i += 2) {
   const double x = next(&w);
@@ -24,7 +23,6 @@ void rotate(float *pcm, lfo *l) {
 }
 void tremolo(float *pcm, lfo *l) {
  const double step = remainder(turn * (double)l->hz / pcmrate, turn), half = (double)l->depth * 0.5;
- if(half == 0) return;
  wave w = spin(l->phase, step);
  for(size_t i = 0; i < mixsamples; i += 2) {
   const float gain = (float)(1 - half + half * next(&w));

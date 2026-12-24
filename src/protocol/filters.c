@@ -62,11 +62,10 @@ const char *readfilters(const yyjson_val *filters, unsigned allowed, filterset *
   }
   out->present |= 1U << id;
  }
- if(out->smoothing <= 1) out->present &= ~(1U << lowfilter);
  if(out->reverb.mix <= 0) out->present &= ~(1U << verbfilter);
  const fxtime t = out->timescale;
  const float step = t.pitch * t.rate, tempo = t.speed / t.pitch;
- const bool moving = out->vibrato.depth > 0 && out->vibrato.frequency > 0 && out->tremolo.depth > 0 && out->tremolo.frequency > 0;
+ const bool moving = out->vibrato.frequency > 0 && out->tremolo.frequency > 0;
  return moving && t.speed > 0 && t.pitch > 0 && step >= .25f && step <= 4 && tempo >= .25f && tempo <= 4 ? nullptr : bad;
 }
 void addfilters(json *b, const filterset *v) {

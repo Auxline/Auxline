@@ -44,8 +44,8 @@ bool addtrack(results *r, const trackref *track) {
  trackref *t = &r->tracks[r->count];
  *t = *track;
  if(!keep(r, &t->title) || !keep(r, &t->author) || !keep(r, &t->identifier) || !keep(r, &t->uri) || !keep(r, &t->artworkurl) || !keep(r, &t->isrc)) return false;
- trackopt *options = track->trackcount ? room(r, track->trackcount * sizeof(*options)) : nullptr;
- if(track->trackcount && !options) return false;
+ trackopt *options = room(r, track->trackcount * sizeof(*options));
+ if(!options) return false;
  for(size_t i = 0; i < track->trackcount; ++i) {
   options[i] = track->audiotracks[i];
   if(!keep(r, &options[i].id) || !keep(r, &options[i].name)) return false;

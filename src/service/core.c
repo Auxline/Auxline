@@ -288,7 +288,6 @@ Service *servicenew(const config *config, const char **error) {
  return nullptr;
 }
 void servicefree(Service *s) {
- if(!s) return;
  jobsstop(s);
  migrateend(s, 503, "{}");
  while(s->sessions) {

@@ -43,8 +43,8 @@ bool ytrow(yyjson_val *node, song *t) {
   const strview part = ytbullet(&rest);
   bool kind = false;
   for(i = 0; i < _Countof(kinds); ++i) kind |= textis(part, kinds[i]);
-  if(part.size && memchr(part.data, ':', part.size) && ytclock(part)) t->length_ms = t->length_ms ? t->length_ms : ytclock(part);
-  else if(!t->author.size && part.size && !kind) t->author = textcopyz(t->authortext, part);
+  if(memchr(part.data, ':', part.size) && ytclock(part)) t->length_ms = t->length_ms ? t->length_ms : ytclock(part);
+  else if(!t->author.size && !kind) t->author = textcopyz(t->authortext, part);
  }
  return t->length_ms && ytisid(t->id) && !textis(jsonfield(node, "musicItemRendererDisplayPolicy"), "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
 }

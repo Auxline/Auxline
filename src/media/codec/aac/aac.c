@@ -201,7 +201,7 @@ static mediastatus aacopen(void *state, const demuxin *source, mediainfo *info) 
  if(a->io->ops->segments) openhls(a);
  else opendash(a, source->size);
  if(a->fail != mediaok) return a->fail;
- if(!a->count || a->ends[a->count - 1] <= a->lead) return nosource;
+ if(a->ends[a->count - 1] <= a->lead) return nosource;
  a->pcm = (pcmfeed){.rate = aacrates[a->rateindex], .channels = a->channels, .most = (size_t)aacframe * a->channels, .jump = aacjump, .more = aacmore};
  return pcmopen(&a->pcm, a->ends[a->count - 1] - a->lead, info);
 }

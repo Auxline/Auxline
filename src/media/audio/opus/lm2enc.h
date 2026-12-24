@@ -99,10 +99,6 @@ static int argmax(const f8 *score, int rows) {
   last += y.at[j];
   idx += row[(last + 1) & minus.at[j]];
  }
- if(idx >= total) {
-  r->bad = 1;
-  return;
- }
  integer(r, idx, total);
 }
 static float stereoangle(float a, float b) {
@@ -143,10 +139,6 @@ static void writelm2(struct spec *s, const float *x, int n, int b, int lm) {
  if(q) {
   int k = pulses(q);
   uint32_t v = urow(n)[k] + urow(n)[k + 1];
-  if(!v) {
-   s->r->bad = 1;
-   return;
-  }
   if(n <= 8) putvector(s->r, x, n, k, v, 1);
   else putvector(s->r, x, n, k, v, (n + 7) / 8);
   s->room -= cache[q] + 1;
@@ -195,10 +187,9 @@ static int encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size,
  const int budget = 8 * size;
  memset(out, 0, (size_t)size);
  bit(r, 0, 15);
- if(tell(r) + 16 <= budget) bit(r, 0, 1);
- if(tell(r) + 3 <= budget) bit(r, 0, 3);
- if(tell(r) + 3 <= budget) bit(r, p.intra, 3);
- else p.intra = 0;
+ bit(r, 0, 1);
+ bit(r, 0, 3);
+ bit(r, p.intra, 3);
  float errors[2][m], levels[2][m], memory[2] = {};
  const float beta = (p.intra ? 4915.f : 12124.f) / 32768.f;
  for(int j = 0; j < bands; j++)
@@ -222,7 +213,6 @@ static int encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size,
   if(tellq(r) + 48 < budget * 8) bit(r, 0, 6);
  if(tellq(r) + 48 <= budget * 8) symbol(r, 41, 87, 128);
  struct longplan pl = allocation(&p, preferdual);
- if(p.r.bad) return -3;
  const struct plan *b = &pl.band;
  for(int j = 0; j < bands; j++)
   if(b->fine[j] && tell(r) + 2 * b->fine[j] <= budget)
