@@ -207,6 +207,19 @@ static void bfblock(const bfkey *key, uint32_t *left, uint32_t *right, bool encr
  }
  *left = r ^ key->p[encrypt ? 17 : 0], *right = l ^ key->p[encrypt ? 16 : 1];
 }
+static void bfdec4(const bfkey *key, uint32_t l[4], uint32_t r[4]) {
+ for(int i = 17; i > 1; --i)
+  for(int k = 0; k < 4; ++k) {
+   l[k] ^= key->p[i];
+   r[k] ^= ((key->s[l[k] >> 24] + key->s[256 + (l[k] >> 16 & 255)]) ^ key->s[512 + (l[k] >> 8 & 255)]) + key->s[768 + (l[k] & 255)];
+   const uint32_t t = l[k];
+   l[k] = r[k], r[k] = t;
+  }
+ for(int k = 0; k < 4; ++k) {
+  const uint32_t t = r[k] ^ key->p[0];
+  r[k] = l[k] ^ key->p[1], l[k] = t;
+ }
+}
 static void bfinit(bfkey *key, const uint8_t *data) {
  static const char *const pi[] = {
  "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89452821e638d01377be5466cf34e90c6cc0ac29b7c97c50dd3f84d5b5b54709179216d5d98979fb1bd1310ba698dfb5ac2ffd72dbd01adfb7b"
@@ -284,9 +297,11 @@ static mediastatus stripefill(stripe *s) {
   status = s->inner->ops->read(s->inner, s->data + s->have, sizeof(s->data) - s->have, &read);
  if(status != mediaok && !(status == mediaeof && s->have)) return status;
  if((s->chunk = at, s->have >= 2048))
-  for(uint32_t off = 0, ivl = 0x00010203, ivr = 0x04050607; off < 2048; off += 8) {
-   uint32_t l = readbe32(s->data + off), r = readbe32(s->data + off + 4), cipherl = l, cipherr = r;
-   bfblock(&s->key, &l, &r, false), writebe32(s->data + off, l ^ ivl), writebe32(s->data + off + 4, r ^ ivr), ivl = cipherl, ivr = cipherr;
+  for(uint32_t off = 0, ivl = 0x00010203, ivr = 0x04050607; off < 2048; off += 32) {
+   uint32_t l[4], r[4], cipherl[4], cipherr[4];
+   for(int k = 0; k < 4; ++k) cipherl[k] = l[k] = readbe32(s->data + off + 8 * k), cipherr[k] = r[k] = readbe32(s->data + off + 8 * k + 4);
+   bfdec4(&s->key, l, r);
+   for(int k = 0; k < 4; ++k) writebe32(s->data + off + 8 * k, l[k] ^ ivl), writebe32(s->data + off + 8 * k + 4, r[k] ^ ivr), ivl = cipherl[k], ivr = cipherr[k];
   }
  return mediaok;
 }
