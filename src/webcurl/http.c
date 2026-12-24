@@ -271,33 +271,40 @@ webconn *dialtake(webdial *d) {
  return c;
 }
 static mtx_t lock;
-static webconn *idle[16];
+static webconn *idle;
 static webconn *take(const weburl *u) {
- webconn *c = nullptr;
  mtx_lock(&lock);
- for(size_t i = 0; i < _Countof(idle) && idle[i]; ++i) {
-  if(idle[i]->net != u->net || idle[i]->port != u->port || idle[i]->tls != u->tls || strcmp(idle[i]->host, u->host) || mono_ms() - idle[i]->parked > 300000) continue;
-  c = idle[i];
-  memmove(idle + i, idle + i + 1, (_Countof(idle) - 1 - i) * sizeof(*idle));
-  idle[_Countof(idle) - 1] = nullptr;
-  break;
- }
+ webconn **at = &idle, *c;
+ while((c = *at) && (c->net != u->net || c->port != u->port || c->tls != u->tls || strcmp(c->host, u->host))) at = &c->next;
+ if(c) *at = c->next;
  mtx_unlock(&lock);
  return c;
 }
 void webpark(webconn **conn) {
  webconn *c = *conn;
  *conn = nullptr;
- if(c && c->state == done && c->keep && c->pos == c->len) {
-  c->parked = mono_ms();
-  mtx_lock(&lock);
-  webconn *oldest = idle[_Countof(idle) - 1];
-  memmove(idle + 1, idle, sizeof(idle) - sizeof(*idle));
-  *idle = c;
-  mtx_unlock(&lock);
-  c = oldest;
+ if(!c || c->state != done || !c->keep || c->pos != c->len) return httpfree(c);
+ free(c->buf);
+ c->buf = nullptr;
+ c->cap = 0;
+ mtx_lock(&lock);
+ c->parked = mono_ms();
+ c->next = idle;
+ idle = c;
+ mtx_unlock(&lock);
+}
+void webclean(void) {
+ mtx_lock(&lock);
+ webconn **at = &idle;
+ while(*at && mono_ms() - (*at)->parked < 300000) at = &(*at)->next;
+ webconn *c = *at;
+ *at = nullptr;
+ mtx_unlock(&lock);
+ while(c) {
+  webconn *next = c->next;
+  httpfree(c);
+  c = next;
  }
- httpfree(c);
 }
 webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dialby, int64_t until) {
  webpark(conn);

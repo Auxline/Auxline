@@ -35,6 +35,7 @@ typedef struct webhead {
 strview httpfind(const webhead *h, const char *name);
 bool httphas(const webhead *h, const char *name, const char *token);
 typedef struct webconn {
+ struct webconn *next;
  webstream *stream;
  uint8_t *buf;
  size_t cap, pos, len, start;
@@ -93,6 +94,7 @@ typedef struct zip {
 webrc unzip(zip *z, strview part, httpreply *r);
 webrc webbody(webconn *c, const webcheck *check, httpreply **out);
 void webpark(webconn **conn);
+void webclean(void);
 typedef struct wslink {
  webstream *stream;
  uint8_t *in, *out;

@@ -119,14 +119,14 @@ static void onhealth(Service *s, wsreply *reply) {
  for(const player *p = s->players; p; p = p->next)
   if(p->deck) ++*(p->now ? &decks : &retiring);
  mtx_lock(&s->lock);
- const size_t active = s->active, queued = s->queued;
+ const size_t workers = s->threads, active = s->active, queued = s->queued;
  mtx_unlock(&s->lock);
  json b = {};
  add(&b,
      "{\"status\":\"ok\",\"sessions\":%zu,\"players\":%zu,\"playingPlayers\":%zu,\"voiceEnabled\":true,\"opusBitrate\":%u,\"playbackWorkers\":{\"active\":%zu,\"retiring\":%zu},"
      "\"sourceResolver\":{\"workers\":%zu,\"active\":%zu,\"queued\":%zu,\"accepted\":%" PRIu64 ",\"rejected\":%" PRIu64 ",\"processed\":%" PRIu64
      ",\"cancelledBeforeStart\":%" PRIu64 "}}",
-     sessions, players, playing, s->config->opusbitrate, decks, retiring, _Countof(s->workers), active, queued, s->accepted, s->rejected, s->processed, s->skipped);
+     sessions, players, playing, s->config->opusbitrate, decks, retiring, workers, active, queued, s->accepted, s->rejected, s->processed, s->skipped);
  replyjson(reply, &b);
 }
 static bool adddecoded(json *b, strview encoded) {
@@ -268,6 +268,7 @@ void servicetick(Service *s) {
  sessprune(s, now);
  playerstick(s, now);
  jobsfinish(s);
+ webclean();
  lyricstick(s);
  migratetick(s, now);
  sendstats(s, now);

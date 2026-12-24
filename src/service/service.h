@@ -43,7 +43,6 @@ typedef struct Service {
  cnd_t ready;
  job *todo, *last, *finished;
  size_t threads, idle, active, queued;
- thrd_t workers[64];
  uint64_t accepted, rejected, processed, skipped;
 } Service;
 [[nodiscard]] Service *servicenew(const config *config, const char **error);
