@@ -82,6 +82,7 @@ static int worker(void *) {
   line->first = d->next;
   burst = line == &hot ? burst + 1 : 0;
   lazy -= d->lazy;
+  if(d->lazy && queued - 1 > lazy) staff(), cnd_signal(&work);
   d->lazy = false;
   --queued;
   ++running;
