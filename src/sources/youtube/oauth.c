@@ -41,7 +41,7 @@ bool ytauth(src *s, char header[tokenmax]) {
  static mtx_t lock;
  static char bearer[tokenmax];
  static int64_t until;
- if(!*refresh) return true;
+ if(!*refresh) return false;
  mtx_lock(&lock);
  const int64_t now = mono_ms();
  if(now >= until) {

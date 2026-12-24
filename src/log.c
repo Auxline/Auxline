@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #define grey "\x1b[38;2;120;133;150m"
 loglevel logleast = loginfo;
@@ -15,6 +16,9 @@ logtime log_ms(int64_t ms) {
 void logline(loglevel level, const char *category, const char *format, ...) {
  static const char *const marks[] = {grey "·", "\x1b[32m⦁", "\x1b[33m▲", "\x1b[31m×"};
  if(level < logleast) return;
+ if(!strcmp(category, "soundcloud")) category = "scloud";
+ if(!strcmp(category, "applemusic")) category = "apple";
+ if(!strcmp(category, "amazonmusic")) category = "amazon";
  const time_t now = time(nullptr);
  struct tm t;
  char line[2048];
