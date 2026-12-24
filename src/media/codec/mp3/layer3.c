@@ -746,7 +746,7 @@ static void mp3synth(float syn[32][synrow], int nch, float *pcm) {
   synthmid(mid - 16 * nch, nch, syn[0] + 2 * slot, syn[16] + 2 * slot);
   for(int i = 15; i > 0; i--) {
    const float *low = syn[i] + 2 * slot, *high = syn[32 - i] + 2 * slot;
-   f8 a = -(f8){}, b = a;
+   f8 a = {}, b = {};
    for(int k = 0; k < 8; k += 2, w += 4) {
     f8 z = pairsat(high, 15 - k), y = pairsat(low, k);
     f8 zw = z * w[1], yw = y * w[0];
@@ -793,11 +793,10 @@ static bool l3parse(const uint8_t header[4], l3head *parsed) {
  const bool mono = headmono(header);
  *parsed = (l3head){
  .framebytes = (uint32_t)(headbytes(header) + headpad(header)),
- .samples = 1152,
  .samplerate = headrate(header),
  .channels = mono ? 1 : 2,
  .sidebytes = mono ? 17 : 32,
- .crc = (!((header[1]) & 1)),
+ .crc = !(header[1] & 1),
  };
  return true;
 }
@@ -808,7 +807,7 @@ const uint8_t *l3find(const uint8_t *input, int size, l3head *header) {
 }
 void l3init(mp3layer *dec) { dec->header[0] = 0; }
 int l3decode(mp3layer *dec, const uint8_t *mp3, int mp3bytes, float *pcm, l3frame *info) {
- int i = 0, framesize = 0, success = 1;
+ int i = 0, framesize = 0;
  const uint8_t *hdr;
  bitstream bsframe[1];
  mp3tmp scratch;
@@ -836,13 +835,13 @@ int l3decode(mp3layer *dec, const uint8_t *mp3, int mp3bytes, float *pcm, l3fram
  info->channels = headmono(hdr) ? 1 : 2;
  info->hz = (int)headrate(hdr);
  bsinit(bsframe, hdr + hdrsize, framesize - hdrsize);
- if(!((hdr[1]) & 1)) getbits(bsframe, 16);
+ if(!(hdr[1] & 1)) getbits(bsframe, 16);
  int mainbegin = l3side(bsframe, scratch.grinfo, hdr);
  if(mainbegin < 0 || bsframe->pos > bsframe->limit) {
   l3init(dec);
   return 0;
  }
- success = l3load(dec, bsframe, &scratch, mainbegin);
+ const int success = l3load(dec, bsframe, &scratch, mainbegin);
  if(success) {
   const int nch = info->channels;
   for(int band = 0; band < 32; band++) memcpy(scratch.syn[band], dec->qmfstate[band], sizeof(dec->qmfstate[band]));

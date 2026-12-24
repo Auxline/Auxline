@@ -5,29 +5,10 @@ static bool clean(strview s) {
   if(s.data[i] <= 32 || s.data[i] == 127 || s.data[i] == '\\') return false;
  return s.size;
 }
-static void squash(char *path) {
- const size_t end = strcspn(path, "?");
- size_t in = 0, out = 0;
- while(in < end) {
-  const size_t n = 1 + strcspn(path + in + 1, "/?");
-  const bool up = n == 3 && path[in + 1] == '.' && path[in + 2] == '.';
-  if(up)
-   while(out && path[--out] != '/') {}
-  if(up || (n == 2 && path[in + 1] == '.')) {
-   if(in + n == end) path[out++] = '/';
-  } else {
-   memmove(path + out, path + in, n);
-   out += n;
-  }
-  in += n;
- }
- memmove(path + out, path + end, strlen(path + end) + 1);
-}
 static bool target(weburl *u, size_t at, strview path) {
  path = textsplit(&path, '#');
  if(at + path.size >= sizeof(u->target)) return false;
  textcopyz(u->target + at, path);
- squash(u->target);
  return true;
 }
 static bool place(weburl *u, strview s) {

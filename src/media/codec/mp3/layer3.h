@@ -16,7 +16,6 @@ typedef struct mp3layer {
 } mp3layer;
 typedef struct l3head {
  uint32_t framebytes;
- uint32_t samples;
  uint32_t samplerate;
  uint32_t channels;
  uint32_t sidebytes;

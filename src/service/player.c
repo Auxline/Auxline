@@ -161,7 +161,7 @@ static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, 
  return nullptr;
 }
 const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool keep, unsigned *status) {
- yyjson_doc *doc = yyjson_read(body.data, body.size, YYJSON_READ_ALLOW_BOM);
+ yyjson_doc *doc = yyjson_read(body.data, body.size, 0);
  defer yyjson_doc_free(doc);
  yyjson_val *root = yyjson_doc_get_root(doc);
  const int64_t now = mono_ms();

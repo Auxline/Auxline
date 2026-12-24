@@ -107,7 +107,6 @@ static mediastatus webmnext(void *state, packetview *packet) {
   }
   if(e.id == 0xe7) {
    d->time = number(d, &e);
-   if(d->time >> 40) return badmedia;
    if(!d->cuesat && (!d->count || d->time > d->cues[d->count - 1].time)) note(d, d->time, d->cluster);
   } else if(e.id == 0xa0) {
    for(ebml c; element(d, after, &c); jump(d, c.end)) {
@@ -123,7 +122,7 @@ static mediastatus webmnext(void *state, packetview *packet) {
   take(d, h, sizeof(h));
   if(d->fail != mediaok || d->io->position >= e.end) break;
   const size_t n = e.end - d->io->position;
-  if(h[2] & 6 || n > 65536) return nosource;
+  if(h[2] & 6) return nosource;
   size_t left = 0;
   const uint8_t *data = d->io->ops->borrow(d->io, &left);
   if(!data || left < n) {
@@ -200,12 +199,12 @@ static mediastatus webmopen(void *state, const demuxin *source, mediainfo *info)
   case 0x1f43b675: e.end = d->first = e.start; break;
   }
  if(d->fail != mediaok) return d->fail;
- if(!d->first || !d->track || !d->scale || d->scale > 1'000'000'000) return nosource;
+ if(!d->first || !d->track || !d->scale) return nosource;
  packetview packet;
  const mediastatus status = webmnext(d, &packet);
  if(status != mediaok) return status == mediaeof ? badmedia : status;
  const double ms = length * (double)d->scale / 1e6 - (double)d->origin / 48;
- if(ms > 0 && ms < 1e10) info->duration_ms = llrint(ms);
+ if(ms > 0) info->duration_ms = llrint(ms);
  jump(d, d->first);
  return d->fail;
 }

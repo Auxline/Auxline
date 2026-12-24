@@ -86,7 +86,7 @@ static bool upgrade(wsserver *s, conn *c, const wsreq *req) {
  EVP_EncodeBlock(accept, sha, sizeof(sha));
  c->ws->outcap = 512;
  c->ws->tail = (size_t)snprintf((char *)c->ws->out, 512, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s\r\n",
-                                (char *)accept, lavalink && httphas(req->head, "Sec-WebSocket-Protocol", "lavalink") ? "Sec-WebSocket-Protocol: lavalink\r\n" : "");
+                                (char *)accept, httphas(req->head, "Sec-WebSocket-Protocol", "lavalink") ? "Sec-WebSocket-Protocol: lavalink\r\n" : "");
  c->id = ++s->lastid;
  c->ping = in(30'000);
  c->until = INT64_MAX;

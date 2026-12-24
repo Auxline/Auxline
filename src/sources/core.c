@@ -127,7 +127,8 @@ strview biggest(yyjson_val *images, const char *width) {
 bool publish(src *s, strview url, bool hls) {
  char *copy = url.size ? malloc(url.size + 1) : nullptr;
  if(!copy) return url.size ? lose(s, nomemory, "out of memory") : unsupported(s, "no public stream");
- s->media->url = textcopyz(copy, url), s->media->hls = hls;
+ s->media->url = textcopyz(copy, url);
+ s->media->hls = hls;
  return true;
 }
 bool scrape(src *s, const char *url, const char *open, const char *close, char *out, size_t cap) {

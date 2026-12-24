@@ -1,11 +1,11 @@
 # api
 
-lavalink v4 lives under `/v4`, auxline's own api under `/v1`. only the differences are here, the rest is in the [lavalink docs](https://lavalink.dev/api)
+same api as lavalink v4, under `/v4`. only the differences are here, the rest is in the [lavalink docs](https://lavalink.dev/api)
 
-`GET /v4/info` has an `auxline` block with the `/v1` version and what's enabled. `lyrics` only shows up when it's on in `auxline.conf`
+`GET /v4/info` has an `auxline` block with what's enabled. `lyrics` only shows up when it's on in `auxline.conf`
 
 ```json
-{ "auxline": { "version": 1, "features": ["audioLevels", "health", "lyrics"] } }
+{ "auxline": { "features": ["audioLevels", "health", "lyrics"] } }
 ```
 
 ### tracks
@@ -14,20 +14,9 @@ lavalink v4 lives under `/v4`, auxline's own api under `/v1`. only the differenc
 - the old `encodedTrack` in the player update is ignored
 - so is `track.identifier`. get the track from `/loadtracks` and send its `encoded`
 
-### v1
-
-same payloads as `/v4` except:
-
-| route | what changes |
-|:--|:--|
-| `GET /v1/info` | only `version`, `git`, `sources`, `filters` and `features` |
-| `GET /v1/stats` | `processLoad` instead of `lavalinkLoad` |
-| `GET /v1/health` | players, workers and the load queue. on v4 it's `/v4/auxline/health` |
-| `/v1/websocket` | doesn't send `stats`, poll `/v1/stats` |
-
 ### player fields
 
-extra stuff `PATCH /sessions/{id}/players/{guild}` takes, on both apis:
+extra stuff `PATCH /sessions/{id}/players/{guild}` takes:
 
 | field | value | what it does |
 |:--|:--|:--|
@@ -75,10 +64,10 @@ moves a playing track to another node with a short gap. `POST /sessions/{id}/pla
 
 ### lyrics
 
-needs `lyrics = true`, works on both apis
+needs `lyrics = true`
 
-- `GET /v1/lyrics?track=<encoded>`: `204` when there are none, `502` or `503` when lrclib is down
-- `POST /v1/sessions/{id}/players/{guild}/lyrics/subscribe`: live lyrics, `DELETE` stops them
+- `GET /v4/lyrics?track=<encoded>`: `204` when there are none, `502` or `503` when lrclib is down
+- `POST /v4/sessions/{id}/players/{guild}/lyrics/subscribe`: live lyrics, `DELETE` stops them
 
 ```json
 {
@@ -99,6 +88,10 @@ times are in ms. `text` can be `null`, and `lines` is empty when there's no sync
 | `LyricsFoundEvent` | `lyrics`, same json as above |
 | `LyricsNotFoundEvent` | nothing, no synced lyrics |
 | `LyricsLineEvent` | `line`, `lineIndex` from 0 and `skipped` when it jumped lines |
+
+### health
+
+`GET /v4/auxline/health`: players, workers and the load queue
 
 ### metrics
 

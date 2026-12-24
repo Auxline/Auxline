@@ -45,8 +45,6 @@ CC=clang-23 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSSL_RO
 cmake --build build
 ```
 
-`-Dlavalink=OFF` drops the lavalink v4 api and keeps only the native `/v1`
-
 ### numbers
 
 quick test with the same track on a ryzen 9 5900x, linux 7.3. 100% cpu is one full core
@@ -72,7 +70,7 @@ const shoukaku = new Shoukaku(new Connectors.DiscordJS(client), [
 ]);
 ```
 
-using `/v1` or the extra player fields? see [`docs/api.md`](docs/api.md)
+want the extra player fields? see [`docs/api.md`](docs/api.md)
 
 ### clients
 

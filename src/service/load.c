@@ -14,7 +14,7 @@ typedef struct loadjob {
  mediastatus status;
  stopflag cancel;
  int64_t begun;
- bool v1, ran;
+ bool ran;
  size_t size;
  char id[];
 } loadjob;

@@ -27,10 +27,6 @@ static const uint8_t *peek(aac *a, uint64_t at, size_t n) {
   fail(a, badmedia);
   return nullptr;
  }
- if(n > 1 << 20) {
-  fail(a, nosource);
-  return nullptr;
- }
  if(n > a->cap) {
   uint8_t *buf = growarray(a->buf, &a->cap, n, 1024, 1);
   if(!buf) {

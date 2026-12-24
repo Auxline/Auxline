@@ -32,15 +32,11 @@ static bool setfilters(config *c, strview list, const char **error) {
  }
  return true;
 }
-static bool number(strview value, unsigned min, unsigned max, unsigned *out, const char **error) {
+static bool number(strview value, unsigned max, unsigned *out, const char **error) {
  uint64_t n;
- if(!asciiuint(value.data, value.size, 10, max, &n) || n < min) return fail(error, "number out of range in auxline.conf");
+ if(!asciiuint(value.data, value.size, 10, max, &n) || (max == opusbps && n < 32000)) return fail(error, "number out of range in auxline.conf");
  *out = (unsigned)n;
  return true;
-}
-static bool flag(strview value, bool *out, const char **error) {
- *out = textis(value, "true");
- return *out || textis(value, "false") || fail(error, "expected true or false in auxline.conf");
 }
 static bool setblock(config *c, strview value, const char **error) {
  if(!value.size) return true;
@@ -60,11 +56,11 @@ static bool set(config *c, strview key, strview value, const char **error) {
  for(size_t i = 0; i < _Countof(keys); ++i)
   if(textis(key, keys[i])) return ((const char **)c)[i] = value.data, true;
  static const char *const nums[] = {"port", "search_limit", "playlist_limit", "bitrate", "filter_ramp", "seek_ramp", "pause_ramp"}, *const flags[] = {"http", "oauth", "lyrics"};
- static const unsigned ranges[][2] = {{1, 65535}, {1, 50}, {1, 300}, {32000, opusbps}, {0, 1000}, {0, 1000}, {0, 1000}};
+ static const unsigned caps[] = {65535, 50, -1U, opusbps, -1U, -1U, -1U};
  for(size_t i = 0; i < _Countof(nums); ++i)
-  if(textis(key, nums[i])) return number(value, ranges[i][0], ranges[i][1], &c->port + i, error);
+  if(textis(key, nums[i])) return number(value, caps[i], &c->port + i, error);
  for(size_t i = 0; i < _Countof(flags); ++i)
-  if(textis(key, flags[i])) return flag(value, &c->http + i, error);
+  if(textis(key, flags[i])) return (&c->http)[i] = textis(value, "true"), true;
  if(textis(key, "ipv6")) return setblock(c, value, error);
  if(textis(key, "filters")) return setfilters(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");

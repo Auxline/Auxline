@@ -43,12 +43,14 @@ int main(void) {
  if(!relflag) snprintf(version, sizeof(version), "dev (%.7s)", git_rev);
  logline(loginfo, "server", "auxline %s · listening on %s:%u", version, config.host, config.port);
  logline(loginfo, "server", "sources %zu · filters %d · lyrics %s", catalognames(names), __builtin_popcount(config.filters), config.lyrics ? "on" : "off");
- strview rest = textfrom(config.clients);
- for(size_t i = 0, n = 0; i < 3 && rest.size; ++i) {
-  const strview name = texttrim(textsplit(&rest, ','));
-  n += (size_t)snprintf(clients + n, sizeof(clients) - n, "%s%.*s", i ? " → " : "", (int)name.size, name.data);
+ if(strstr(config.sources, "youtube")) {
+  strview rest = textfrom(config.clients);
+  for(size_t i = 0, n = 0; i < 3 && rest.size; ++i) {
+   const strview name = texttrim(textsplit(&rest, ','));
+   n += (size_t)snprintf(clients + n, sizeof(clients) - n, "%s%.*s", i ? " → " : "", (int)name.size, name.data);
+  }
+  logline(loginfo, "youtube", "clients %s · oauth %s", clients, config.oauth ? "on" : "off");
  }
- logline(loginfo, "youtube", "clients %s · oauth %s", clients, config.oauth ? "on" : "off");
  updatecheck();
  serverrun(server);
  const int64_t begun = mono_ms();

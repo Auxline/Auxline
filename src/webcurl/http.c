@@ -90,7 +90,6 @@ static bool parse(webconn *c, strview rest) {
 }
 static webrc fill(webconn *c) {
  if(c->state != heading) c->pos = c->len = c->start;
- else if(c->len - c->pos > 65536) return wcinvalid;
  else if(!reserve(c, c->len + 1)) return wcnomem;
  size_t n;
  const webrc r = streamread(c->stream, c->buf + c->len, c->cap - c->len, &n);
@@ -209,7 +208,7 @@ webrc webbody(webconn *c, const webcheck *check, httpreply **out) {
  while(rc == wcbody) {
   strview body = {};
   rc = webstep(c, check, mono_ms() + 8000, &body);
-  if(r->size + body.size > 1 << 24 || !replyadd(r, body)) rc = wcnomem;
+  if(!replyadd(r, body)) rc = wcnomem;
  }
  if(rc == wcdone) *out = r;
  else replyfree(r);

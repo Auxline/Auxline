@@ -15,7 +15,7 @@ typedef struct job {
 typedef struct sess {
  struct sess *next;
  char id[33], user[21];
- bool v1, resuming;
+ bool resuming;
  uint64_t connection;
  int64_t dropped_ms, timeout_s;
  struct held *held, **tail;
@@ -68,7 +68,7 @@ bool commitplayer(Service *s, sess *c, player *p, plr *next);
 void playerdrop(player *p, bool announce);
 void playerstick(Service *s, int64_t now);
 void addplayer(json *b, const plr *p);
-void addstats(Service *s, json *b, bool v1, bool event);
+void addstats(Service *s, json *b, bool event);
 bool idvalid(strview id);
 bool querytext(strview query, const char *key, char *out, size_t cap, strview *value);
 void replyerror(wsreply *reply, unsigned status, const char *message, strview path);
