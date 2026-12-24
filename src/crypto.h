@@ -19,7 +19,7 @@ void sha1(uint8_t out[20], const void *a, size_t an, const void *b, size_t bn);
 void md5(uint8_t out[16], const void *data, size_t n);
 void hmac256(uint8_t out[32], const uint8_t key[32], const uint8_t *data, size_t n);
 void hkdf(uint8_t *out, size_t n, const uint8_t secret[32], const uint8_t *info, size_t infolen);
-size_t base64enc(uint8_t *out, const uint8_t *data, size_t n);
+void base64enc(uint8_t *out, const uint8_t *data, size_t n);
 void base64dec(uint8_t *out, size_t *outlen, const uint8_t *data, size_t n);
 typedef uint8_t b16 [[gnu::vector_size(16)]];
 typedef uint64_t two [[gnu::vector_size(16)]];

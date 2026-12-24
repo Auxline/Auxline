@@ -36,16 +36,10 @@ void noinit(void) {
 struct coder {
  uint8_t *dst;
  const uint8_t *source;
- int size, front, raw, used, hold, follows, bad;
+ int size, front, raw, used, hold, follows;
  uint32_t lo, r;
 };
-static void byte(struct coder *s, int v) {
- if(s->front >= s->size) {
-  s->bad = 1;
-  return;
- }
- s->dst[s->front++] |= (uint8_t)v;
-}
+static void byte(struct coder *s, int v) { s->dst[s->front++] |= (uint8_t)v; }
 static void boundary(struct coder *s, int x) {
  if(x == 255) {
   s->follows++;
@@ -106,10 +100,6 @@ static void advance(struct coder *s, uint32_t a, uint32_t b, uint32_t total) {
 }
 static unsigned readraw(struct coder *s, int n) {
  if(!n) return 0;
- if(s->raw + n > s->size * 8) {
-  s->bad = 1;
-  return 0;
- }
  int pos = s->size - 1 - s->raw / 8;
  uint32_t word;
  if(pos >= 3) {
@@ -129,12 +119,7 @@ static uint32_t readinteger(struct coder *s, uint32_t total) {
  uint32_t ft = ((total - 1) >> low) + 1;
  uint32_t high = slot(s, ft);
  advance(s, high, high + 1, ft);
- uint32_t val = (high << low) | readraw(s, low);
- if(val >= total) {
-  s->bad = 1;
-  return 0;
- }
- return val;
+ return (high << low) | readraw(s, low);
 }
 static void bit(struct coder *s, int value, int exp) {
  uint32_t rare = s->r >> exp;
@@ -146,10 +131,6 @@ static void bit(struct coder *s, int value, int exp) {
  renorm(s);
 }
 static void raw(struct coder *s, uint32_t x, int n) {
- if(s->raw + n > s->size * 8) {
-  s->bad = 1;
-  return;
- }
  for(int left = n; left > 0;) {
   int shift = s->raw & 7, bits = min(8 - shift, left);
   s->dst[s->size - 1 - s->raw / 8] |= (uint8_t)((x & ((1u << bits) - 1)) << shift);
@@ -172,7 +153,7 @@ static int tellq(const struct coder *s) {
  unsigned r = s->r >> (l - 16), q = (r >> 12) - 8;
  return 8 * (s->used - l) - (int)(q + (r > threshold[q]));
 }
-static int finish(struct coder *s) {
+static void finish(struct coder *s) {
  int l = 32 - bits(s->r);
  uint32_t mask = 0x7fffffffu >> l;
  uint32_t end = (s->lo + mask) & ~mask;
@@ -181,45 +162,35 @@ static int finish(struct coder *s) {
   mask >>= 1;
   end = (s->lo + mask) & ~mask;
  }
- int significant = l;
  while(l > 0) {
   boundary(s, (int)(end >> 23));
   end = (end << 8) & 0x7fffffffu;
   l -= 8;
  }
  if(s->hold >= 0 || s->follows) boundary(s, 0);
- return !s->bad && s->front + (s->raw / 8) <= s->size && (s->front + (s->raw / 8) < s->size || (s->raw % 8) <= 8 - (significant - 1) % 8 - 1);
 }
 static int cwidth(int j) { return edge[j + 1] - edge[j]; }
 struct plan { int coded, balance, shape[m], fine[m], prio[m]; };
-static int packetsize(const uint8_t **q, const uint8_t *end) {
- if(*q == end) return -1;
+static int packetsize(const uint8_t **q) {
  unsigned byte = *(*q)++;
- if(byte < 252) return (int)byte;
- if(*q == end) return -1;
- return (int)(byte + 4u * (*(*q)++));
+ return (int)(byte < 252 ? byte : byte + 4u * (*(*q)++));
 }
 int packetparse(const uint8_t *packet, int length, struct nopacket *out) {
  if(length < 1 || packet[0] < 128) return -1;
  unsigned toc = packet[0], config = toc >> 3, code = toc & 3;
  int samples = 120 << (config & 3);
- if(!out && !code) return length <= 1 + 1275 ? samples : -2;
+ if(!out && !code) return samples;
  const uint8_t *q = packet + 1, *end = packet + length;
  int count = code == 0 ? 1 : 2, vbr = code == 2;
  if(code == 3) {
-  if(q == end) return -2;
   const unsigned control = *q++;
   count = (int)(control & 63);
   vbr = (control & 128) != 0;
-  if(!count || count > 5760 / samples) return -2;
   if(control & 64) {
    unsigned n;
    do {
-    if(q == end) return -2;
     n = *q++;
-    unsigned pad = n == 255 ? 254 : n;
-    if((int)pad > end - q) return -2;
-    end -= pad;
+    end -= n == 255 ? 254 : n;
    } while(n == 255);
   }
  }
@@ -227,14 +198,12 @@ int packetparse(const uint8_t *packet, int length, struct nopacket *out) {
  int total = 0;
  if(vbr) {
   for(int i = 0; i < count - 1; i++) {
-   int n = packetsize(&q, end);
-   if(n < 0) return -2;
+   int n = packetsize(&q);
    if(out) out->length[i] = (uint16_t)n;
    total += n;
   }
  }
  int remain = (int)(end - q), last = vbr ? remain - total : remain / count;
- if((!vbr && remain % count) || last < 0 || last > 1275) return -2;
  if(out)
   for(int i = vbr ? count - 1 : 0; i < count; i++) out->length[i] = (uint16_t)last;
  if(out) out->payloadoffset = (int)(q - packet);
@@ -318,11 +287,10 @@ static const uint8_t longcap[8][m] = {
 {193, 193, 193, 193, 193, 193, 193, 193, 193, 193, 193, 193, 194, 194, 194, 184, 184, 173, 139, 65, 39},
 {204, 204, 204, 204, 204, 204, 204, 204, 201, 201, 201, 201, 198, 198, 198, 187, 187, 175, 140, 66, 40},
 };
-static int readprefix(const uint8_t *data, int len, struct prefix *p, int bands, int channels, int lm) {
+static void readprefix(const uint8_t *data, int len, struct prefix *p, int bands, int channels, int lm) {
  static const uint8_t tap[] = {2, 1, 0}, spread[] = {25, 23, 2, 0}, trim[] = {126, 124, 119, 109, 87, 41, 19, 9, 4, 2, 0};
  static const int8_t mode[4][8] = {{0, -1, 0, -1, 0, -1, 0, -1}, {0, -1, 0, -2, 1, 0, 1, -1}, {0, -2, 0, -3, 2, 0, 1, -1}, {0, -2, 0, -3, 3, 0, 1, -1}};
  const int8_t *tf = mode[lm];
- if(len < 2 || len > 1275) return -1;
  *p = (struct prefix){.r = {.source = data, .size = len, .used = 9, .r = 128}, .bands = bands, .channels = channels, .lm = lm};
  struct coder *r = &p->r;
  r->hold = readbyte(r);
@@ -366,7 +334,6 @@ static int readprefix(const uint8_t *data, int len, struct prefix *p, int bands,
   if(p->boost[j]) logp = max(2, logp - 1);
  }
  p->trim = tellq(r) + 48 <= left ? icdf(r, trim, 128) : 5;
- return r->bad ? -1 : 0;
 }
 struct longplan {
  struct plan band;
@@ -540,15 +507,12 @@ static f8 filter(const float *x, struct celtfilter f) {
  for(int k = 0; k < 5; k++) v[k] = load8(x + k);
  return ((float)f.gain * .09375f) * (h[0] * v[2] + h[1] * (v[1] + v[3]) + h[2] * (v[0] + v[4]));
 }
-static bool celtframe(struct nocelt *st, const uint8_t *payload, int n, float *pcm, int bands, int ch, int lm) {
+static void celtframe(struct nocelt *st, const uint8_t *payload, int n, float *pcm, int bands, int ch, int lm) {
  struct prefix p;
- if(readprefix(payload, n, &p, bands, ch, lm)) return false;
+ readprefix(payload, n, &p, bands, ch, lm);
  struct longplan plan = allocation(&p, false);
  float x[2][960];
- struct nospectrum spectrum = st->spectrum;
- readspec(&p, &plan, x, &spectrum);
- if(p.r.bad || tell(&p.r) > p.r.size * 8) return false;
- st->spectrum = spectrum;
+ readspec(&p, &plan, x, &st->spectrum);
  struct celtfilter next = {p.pitch, p.gain, p.tap};
  int blocks = 1 << lm, frames = 120 * blocks, filled = edge[bands] * blocks;
  const bool filtered = st->previous.gain || st->filter.gain || next.gain;
@@ -606,15 +570,13 @@ static bool celtframe(struct nocelt *st, const uint8_t *payload, int n, float *p
  }
  st->previous = lm ? next : st->filter;
  st->filter = next;
- return true;
 }
-static bool celtparsed(struct nocelt *st, const uint8_t *packet, const struct nopacket *p, float *pcm) {
+static void celtparsed(struct nocelt *st, const uint8_t *packet, const struct nopacket *p, float *pcm) {
  const int ends[] = {13, 17, 19, 21};
  int bands = ends[(p->config - 16) / 4], lm = p->config & 3;
  const uint8_t *q = packet + p->payloadoffset;
  for(int j = 0; j < p->frames; j++) {
-  if(!celtframe(st, q, p->length[j], pcm + 2 * p->samples * j, bands, p->channels, lm)) return false;
+  celtframe(st, q, p->length[j], pcm + 2 * p->samples * j, bands, p->channels, lm);
   q += p->length[j];
  }
- return true;
 }

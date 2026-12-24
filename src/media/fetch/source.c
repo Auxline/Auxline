@@ -7,10 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 mediastatus weberror(mediastatus stop, webrc rc) { return stop != mediaok ? stop : rc == wctimeout ? timedout : nonetwork; }
-webrc webget(webconn **conn, weburl *url, const char *fields, const webcheck *check, int64_t wait) {
+webrc webget(webconn **conn, weburl *url, const char *fields, const webcheck *check) {
  for(unsigned hops = 0; hops < 6; ++hops) {
   const int64_t now = mono_ms();
-  const webrc rc = webask(conn, &(webreq){.url = url, .method = "GET", .fields = fields}, check, now + 3000, now + wait);
+  const webrc rc = webask(conn, &(webreq){.url = url, .method = "GET", .fields = fields}, check, now + 3000, now + 8000);
   if(rc != wcheaders || (*conn)->head.status / 100 != 3 || !urlredirect(url, httpfind(&(*conn)->head, "Location"))) return rc;
  }
  return wcheaders;
@@ -57,7 +57,7 @@ static mediastatus load(websource *s) {
  s->left = 0;
  weburl url;
  urlcopy(&url, s->url);
- const webrc rc = webget(&s->conn, &url, fields, &check, 8000);
+ const webrc rc = webget(&s->conn, &url, fields, &check);
  s->url = urlkeep(s->url, &url);
  if(rc != wcheaders) return weberror(iocheck(&s->input), rc);
  const webhead *head = &s->conn->head;
@@ -213,7 +213,7 @@ typedef struct stripe {
 static mediastatus stripefill(stripe *s) {
  const uint64_t at = s->input.position / 6144;
  if(s->have && at == s->chunk) return mediaok;
- mediastatus status = (s->inner->cancel = s->input.cancel, s->inner->deadline_ns = s->input.deadline_ns, s->have = 0, s->inner->ops->seek(s->inner, at * 6144));
+ mediastatus status = (s->inner->cancel = s->input.cancel, s->have = 0, s->inner->ops->seek(s->inner, at * 6144));
  for(size_t read; status == mediaok && s->have < sizeof(s->data); s->have += status == mediaok ? read : 0)
   status = s->inner->ops->read(s->inner, s->data + s->have, sizeof(s->data) - s->have, &read);
  if(status != mediaok && !(status == mediaeof && s->have)) return status;
@@ -241,16 +241,15 @@ static mediastatus striperead(void *self, uint8_t *buffer, size_t cap, size_t *r
 static mediastatus stripeseek(void *self, uint64_t position) { return ((stripe *)self)->input.position = position, mediaok; }
 static mediastatus stripesize(void *self, uint64_t *size) {
  stripe *s = self;
- return s->inner->cancel = s->input.cancel, s->inner->deadline_ns = s->input.deadline_ns, s->inner->ops->size(s->inner, size);
+ return s->inner->cancel = s->input.cancel, s->inner->ops->size(s->inner, size);
 }
 static void stripefree(void *self) { inputfree(((stripe *)self)->inner), free(self); }
 mediastatus wrapstripe(mediain **io, strview id, const char *master) {
  static const inops ops = {.read = striperead, .seek = stripeseek, .size = stripesize, .destroy = stripefree};
  stripe *s = calloc(1, sizeof(*s));
- if(!s) return nomemory;
  uint8_t digest[16], key[16];
  md5(digest, id.data, id.size);
  for(size_t i = 0; i < 16; ++i)
   key[i] = (uint8_t)("0123456789abcdef"[digest[i / 2] >> (i % 2 ? 0 : 4) & 15] ^ "0123456789abcdef"[digest[8 + i / 2] >> (i % 2 ? 0 : 4) & 15] ^ master[i]);
- return bfinit(&s->key, key), s->input.ops = &ops, s->input.cancel = (*io)->cancel, s->input.deadline_ns = (*io)->deadline_ns, s->inner = *io, *io = &s->input, mediaok;
+ return bfinit(&s->key, key), s->input.ops = &ops, s->input.cancel = (*io)->cancel, s->inner = *io, *io = &s->input, mediaok;
 }

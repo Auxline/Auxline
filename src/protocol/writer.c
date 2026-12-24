@@ -40,6 +40,10 @@ void quote(json *b, strview text) {
  *p++ = '"';
  b->size = (size_t)(p - b->data);
 }
+void pair(json *b, const char *key, strview value) {
+ add(b, ",\"%s\":", key);
+ quote(b, value);
+}
 static void field(json *b, const char *key, strview value) {
  add(b, ",\"%s\":", key);
  if(value.size) quote(b, value);
@@ -58,15 +62,13 @@ void writetrack(json *b, const trackref *t, strview encoded, bool options, strvi
  field(b, "uri", t->uri);
  field(b, "artworkUrl", t->artworkurl);
  field(b, "isrc", t->isrc);
- add(b, ",\"sourceName\":");
- quote(b, t->sourcename);
+ pair(b, "sourceName", t->sourcename);
  add(b, "},\"pluginInfo\":{");
  for(size_t i = 0; options && i < t->trackcount; ++i) {
   const trackopt *item = &t->audiotracks[i];
   add(b, i ? ",{\"id\":" : "\"audioTracks\":[{\"id\":");
   quote(b, item->id);
-  add(b, ",\"name\":");
-  quote(b, item->name);
+  pair(b, "name", item->name);
   add(b, ",\"isDefault\":%s,\"isAutoDubbed\":%s", yes(item->main), yes(item->dubbed));
   add(b, i + 1 < t->trackcount ? "}" : "}]");
  }

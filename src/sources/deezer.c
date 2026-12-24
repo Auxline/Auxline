@@ -10,26 +10,25 @@ static jdoc *ask(src *s, const char *url) {
  refused(s, "deezer quota exceeded");
  return nullptr;
 }
-static bool song(src *s, jval *t, strview cover) {
+static void song(src *s, jval *t, strview cover) {
  char id[24], uri[64];
  const strview artwork = jsonfield(jget(t, "album"), "cover_xl"), author = jsonfield(jget(t, "artist"), "name");
- if(jisfalse(jget(t, "readable"))) return true;
+ if(jisfalse(jget(t, "readable"))) return;
  snprintf(id, sizeof(id), "%" PRIu64, juintv(jget(t, "id")));
  snprintf(uri, sizeof(uri), "https://www.deezer.com/track/%s", id);
- return addsong(s, (trackref){.identifier = textfrom(id),
-                              .uri = textfrom(uri),
-                              .title = jsonfield(t, "title"),
-                              .author = author.size ? author : textfrom("unknown artist"),
-                              .length_ms = jsonint(t, "duration") * 1000,
-                              .artworkurl = artwork.size ? artwork : cover,
-                              .isrc = jsonfield(t, "isrc")});
+ addsong(s, (trackref){.identifier = textfrom(id),
+                       .uri = textfrom(uri),
+                       .title = jsonfield(t, "title"),
+                       .author = author.size ? author : textfrom("unknown artist"),
+                       .length_ms = jsonint(t, "duration") * 1000,
+                       .artworkurl = artwork.size ? artwork : cover,
+                       .isrc = jsonfield(t, "isrc")});
 }
-static bool songs(src *s, jval *items, strview cover, size_t max) {
+static void songs(src *s, jval *items, strview cover, size_t max) {
  size_t i, n;
  jval *item;
  jarr_foreach(items, i, n, item)
-  if(s->list->count < max && !song(s, item, cover)) return false;
- return true;
+  if(s->list->count < max) song(s, item, cover);
 }
 static bool list(src *s, jval *root, strview kind, strview id) {
  const bool album = textis(kind, "album"), artist = textis(kind, "artist");
@@ -39,27 +38,28 @@ static bool list(src *s, jval *root, strview kind, strview id) {
  const char *type = album ? "album" : artist ? "artist" : "playlist";
  char uri[128], url[256];
  snprintf(uri, sizeof(uri), "https://www.deezer.com/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
- if(!songs(s, items, cover, listmax)) return false;
+ songs(s, items, cover, listmax);
  for(size_t at = jarrsize(items), got = 1; got && at < total && at < listmax; at += got) {
   snprintf(url, sizeof(url), "https://api.deezer.com/%.*s/%.*s/%s?index=%zu&limit=%zu", (int)kind.size, kind.data, (int)id.size, id.data, artist ? "top" : "tracks", at,
            artist ? 50 : listmax - at);
   jdoc *doc = ask(s, url);
   jval *page = jget(jroot(doc), "data");
   got = jarrsize(page);
-  const bool ok = doc && songs(s, page, cover, listmax);
+  songs(s, page, cover, listmax);
   jfree(doc);
-  if(!ok) return false;
+  if(!doc) return false;
  }
- return addlist(s, jsonfield(root, artist ? "name" : "title"),
-                (listinfo){.kind = type,
-                           .hastotal = !artist,
-                           .totaltracks = total,
-                           .identifier = id,
-                           .uri = textfrom(uri),
-                           .artworkurl = cover,
-                           .author = jsonfield(author, "name"),
-                           .authorurl = jsonfield(author, "link")},
-                artist || s->list->count < total);
+ addlist(s, jsonfield(root, artist ? "name" : "title"),
+         (listinfo){.kind = type,
+                    .hastotal = !artist,
+                    .totaltracks = total,
+                    .identifier = id,
+                    .uri = textfrom(uri),
+                    .artworkurl = cover,
+                    .author = jsonfield(author, "name"),
+                    .authorurl = jsonfield(author, "link")},
+         artist || s->list->count < total);
+ return true;
 }
 bool deezerload(src *s, strview id) {
  char location[2048], url[256];
@@ -87,9 +87,11 @@ bool deezerload(src *s, strview id) {
  snprintf(url, sizeof(url), "https://api.deezer.com/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
  jdoc *doc = ask(s, url);
  jval *root = jroot(doc);
- bool ok = doc && begin(s, track ? loadtrack : loadlist);
+ bool ok = doc;
+ begin(s, track ? loadtrack : loadlist);
  if(ok && track && jisfalse(jget(root, "readable"))) ok = lose(s, noaccess, "deezer track is unavailable");
- else if(ok && !jget(root, "error")) ok = track ? song(s, root, (strview){}) : list(s, root, kind, id);
+ else if(track) song(s, root, (strview){});
+ else if(ok && !jget(root, "error")) ok = list(s, root, kind, id);
  jfree(doc);
  return ok;
 }
@@ -98,9 +100,9 @@ bool deezersearch(src *s, strview query) {
  size_t n = (size_t)snprintf(url, sizeof(url), "https://api.deezer.com/search?limit=%zu&q=", searchmax);
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc = ask(s, url);
- const bool ok = doc && songs(s, jget(jroot(doc), "data"), (strview){}, searchmax);
+ songs(s, jget(jroot(doc), "data"), (strview){}, searchmax);
  jfree(doc);
- return ok;
+ return doc;
 }
 static strview cookies[8];
 static struct {

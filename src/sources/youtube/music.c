@@ -10,10 +10,7 @@ jdoc *ytask(src *s, ytclient client, const char *endpoint, const char *key, strv
  add(&b, "{\"context\":{\"client\":{\"clientName\":\"%s\",\"clientVersion\":\"%s\",\"hl\":\"en\"}},\"%s\":", names[client], versions[client], key);
  quote(&b, value);
  if(params && *params) add(&b, ",\"params\":\"%s\"", params);
- if(video.size) {
-  add(&b, ",\"videoId\":");
-  quote(&b, video);
- }
+ if(video.size) pair(&b, "videoId", video);
  add(&b, "}");
  jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .body = jsonview(&b), .headers = headers, .headercount = 2, .v6 = *endpoint == 's'}, nullptr);
  free(b.data);
@@ -50,16 +47,15 @@ bool ytrow(jval *node, song *t) {
 bool ytsongs(src *s, strview query) {
  jdoc *doc = ytask(s, ytremix, "search", "query", query, "EgWKAQIIAWoKEAoQAxAEEAkQBQ==", (strview){});
  jval *tab = yttab(dig(jroot(doc), "contents", "tabbedSearchResultsRenderer", "tabs")), *section, *item;
- bool ok = doc;
  size_t i, n, j, m;
  jarr_foreach(dig(tab, "sectionListRenderer", "contents"), i, n, section) {
   jarr_foreach(dig(section, "musicShelfRenderer", "contents"), j, m, item) {
    song t;
-   if(!ok || (!s->all && s->list->count == searchmax) || !ytrow(jget(item, "musicResponsiveListItemRenderer"), &t) || hasid(s->list, t.id)) continue;
+   if((!s->all && s->list->count == searchmax) || !ytrow(jget(item, "musicResponsiveListItemRenderer"), &t) || hasid(s->list, t.id)) continue;
    if(!t.author.size) t.author = textfrom("unknown artist");
-   ok = ytadd(s, &t);
+   ytadd(s, &t);
   }
  }
  jfree(doc);
- return ok;
+ return doc;
 }

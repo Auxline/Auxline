@@ -50,7 +50,6 @@ static strview tagged(strview s, char tag) {
  if(!s.size || *s.data != tag) return (strview){};
  do {
   s = cut(s, 1);
-  if(!s.size) return s;
   size = size << 7 | (*s.data & 127);
  } while(*s.data & 128);
  s = cut(s, 1);
@@ -99,10 +98,6 @@ static void opendash(aac *a, uint64_t end) {
  if(!body) return;
  strview s = {(const char *)body, size};
  const uint32_t gap = *body ? word(s, 24) : word(s, 16), count = word(s, *body ? 28 : 20) & 0xffff;
- if(!count || word(s, 8) != aacrates[a->rateindex]) {
-  fail(a, nosource);
-  return;
- }
  reserve(a, count);
  s = cut(s, *body ? 32 : 24);
  *a->offsets = at + size + gap;
@@ -141,7 +136,6 @@ static bool load(aac *a, size_t segment) {
  const strview trun = box(box((strview){(const char *)body, size}, "traf"), "trun");
  const uint32_t flags = word(trun, 0), count = word(trun, 4), stride = 4U * (uint32_t)__builtin_popcount(flags & 0xf00);
  strview rows = cut(trun, 8U + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0));
- if(!(flags & 0x200)) return fail(a, nosource);
  uint64_t offset = 0;
  for(uint32_t i = 0; i < count && rows.size >= stride; ++i, rows = cut(rows, stride)) {
   const uint32_t bytes = word(rows, flags & 0x100 ? 4 : 0);
@@ -166,7 +160,7 @@ static mediastatus aacmore(void *state, float *out, int64_t *at, size_t *frames)
  const uint8_t *payload = peek(a, a->base + a->units[i].offset, a->units[i].size);
  if(!payload) return a->fail;
  if(!a->decoder) a->decoder = aacnew(a->rateindex, a->channels);
- if(!aacdecode(a->decoder, payload, a->units[i].size, out)) return baddecode;
+ aacdecode(a->decoder, payload, a->units[i].size, out);
  if(a->io->ops->segments && k + 1 < a->count && a->ends[k] - sample <= UINT64_C(3) * a->pcm.rate) a->io->ops->prefetch(a->io, k + 1);
  *at = (int64_t)(a->frame++ * aacframe) - (int64_t)a->lead;
  *frames = aacframe;
@@ -188,7 +182,6 @@ static mediastatus aacopen(void *state, const demuxin *source, mediainfo *info) 
  if(a->io->ops->segments) openhls(a);
  else opendash(a, source->size);
  if(a->fail != mediaok) return a->fail;
- if(a->ends[a->count - 1] <= a->lead) return nosource;
  a->pcm = (pcmfeed){.rate = aacrates[a->rateindex], .channels = a->channels, .most = (size_t)aacframe * a->channels, .jump = aacjump, .more = aacmore};
  return pcmopen(&a->pcm, a->ends[a->count - 1] - a->lead, info);
 }

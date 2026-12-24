@@ -29,9 +29,7 @@ static void addinfo(json *b, const results *load) {
  quote(b, c->sourcename);
  add(b, ",\"loadedTracks\":%zu", load->count);
  for(size_t i = 0; i < _Countof(fields); ++i) {
-  if(!fields[i].value.size) continue;
-  add(b, ",\"%s\":", fields[i].key);
-  quote(b, fields[i].value);
+  if(fields[i].value.size) pair(b, fields[i].key, fields[i].value);
  }
  if(c->hastotal) add(b, ",\"totalTracks\":%" PRIu64, c->totaltracks);
  add(b, ",\"partial\":%s", yes(load->partial));

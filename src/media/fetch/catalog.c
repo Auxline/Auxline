@@ -101,7 +101,6 @@ mediastatus resolveplay(const playid *id, uint32_t attempt, stopflag *cancel, st
   return blame(why, status, "could not open media");
  }
  input->cancel = cancel;
- input->deadline_ns = 0;
  *out = input;
  return mediaok;
 }

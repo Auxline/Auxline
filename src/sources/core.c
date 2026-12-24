@@ -16,15 +16,14 @@ bool lose(src *s, mediastatus status, const char *why) {
 }
 bool unsupported(src *s, const char *why) { return lose(s, nosource, why); }
 bool refused(src *s, const char *why) { return lose(s, nonetwork, why); }
-static bool stopped(void *data) {
+static bool stopped(const void *data) {
  const src *s = data;
  return gaveup(s->cancel) || mono_ms() >= s->until;
 }
 httpreply *pull(src *s, fetchreq q, long *code) {
  httpreply *reply;
  if(!q.agent.size) q.agent = textfrom("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36");
- q.stop = stopped;
- q.stoparg = s;
+ q.check = &(webcheck){stopped, s};
  s->status = grab(&q, &reply, code, s->why);
  return reply;
 }
@@ -72,31 +71,24 @@ jdoc *pulljson(src *s, fetchreq q, long *code) {
  lose(s, *code == 404 ? nomatch : nonetwork, badcode(*code));
  return nullptr;
 }
-bool begin(src *s, loadkind kind) {
- s->list = resultsnew(kind);
- return true;
-}
-bool addsong(src *s, trackref t) {
- if(!t.identifier.size || !t.title.size || !t.author.size || t.length_ms <= 0) return true;
+void begin(src *s, loadkind kind) { s->list = resultsnew(kind); }
+void addsong(src *s, trackref t) {
+ if(!t.identifier.size || !t.title.size || !t.author.size || t.length_ms <= 0) return;
  if(t.author.size > 8 && !memcmp(t.author.data + t.author.size - 8, " - Topic", 8)) t.author.size -= 8;
  t.sourcename = s->entry->name;
  t.seekable = true;
  if(t.isrc.size != 12) t.isrc = (strview){};
- if(!textstarts(t.artworkurl, "https://")) t.artworkurl = (strview){};
  addtrack(s->list, &t);
- return true;
 }
-bool addlist(src *s, strview name, listinfo c, bool partial) {
+void addlist(src *s, strview name, listinfo c, bool partial) {
  c.name = name;
  c.sourcename = s->entry->name;
- if(!textstarts(c.artworkurl, "https://")) c.artworkurl = (strview){};
  s->list->partial = partial;
  setlist(s->list, &c);
- return true;
 }
 int64_t clock_ms(strview text) {
  int64_t total = 0, n = 0;
- for(size_t i = 0; i < text.size && total < 10'000'000 && n < 10'000'000; ++i) {
+ for(size_t i = 0; i < text.size; ++i) {
   const unsigned char c = asciilower((unsigned char)text.data[i]);
   if(asciidigit(c)) {
    n = n * 10 + c - '0';
@@ -180,7 +172,8 @@ static mediastatus finish(const src *s, bool ok) {
 mediastatus sourceload(const srcentry *entry, strview id, bool search, stopflag *cancel, int64_t until, results **out, const char **why) {
  src s = {.entry = entry, .cancel = cancel, .until = until, .why = why, .status = nomemory, .all = search};
  if(texttake(&id, entry->prefixes[0])) search = true;
- const mediastatus status = finish(&s, search ? begin(&s, loadsearch) && entry->search(&s, id) : entry->load(&s, id));
+ if(search) begin(&s, loadsearch);
+ const mediastatus status = finish(&s, search ? entry->search(&s, id) : entry->load(&s, id));
  if(status == mediaok) *out = s.list;
  else resultsfree(s.list);
  return status;
@@ -204,7 +197,7 @@ bool sourcesinit(const config *cfg) {
  return deezerinit(cfg->arl, cfg->dzkey), ytconfigure(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
 }
 const srcentry allsources[sourceslen] = {
-{{"youtube", 7}, {"youtube.com", "youtu.be", "youtube-nocookie.com"}, {"ytmsearch:", "ytsearch:", "ytmartist:", "ytmradio:", "ytrec:", "ytmrec:"}, ytload, ytsongs, ytmedia},
+{{"youtube", 7}, {"youtube.com", "youtu.be", "youtube-nocookie.com"}, {"ytmsearch:", "ytsearch:", "ytmradio:", "ytrec:", "ytmrec:"}, ytload, ytsongs, ytmedia},
 {{"spotify", 7}, {"open.spotify.com"}, {"spsearch:", "spotify:"}, spotifyload, spotifysearch, nullptr},
 {{"applemusic", 10}, {"music.apple.com"}, {"apsearch:"}, appleload, applesearch, nullptr},
 {{"soundcloud", 10}, {"soundcloud.com"}, {"scsearch:"}, scload, scsearch, scmedia},

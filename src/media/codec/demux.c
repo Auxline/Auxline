@@ -20,8 +20,7 @@ mediastatus demuxopen(mediain *io, int64_t want_ms, mediademux **out) {
  if(status == mediaok && !ops) {
   uint8_t head[8];
   status = ioexact(io, head, sizeof(head));
-  if(status == mediaok) ops = pick(head);
-  if(status == mediaok) status = ioseek(io, 0);
+  if(status == mediaok) ops = pick(head), status = ioseek(io, 0);
  }
  if(status != mediaok) return status;
  if(!ops) return nosource;

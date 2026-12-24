@@ -32,16 +32,16 @@ static bool playable(const jval *t) {
  const strview policy = jsonfield(t, "policy");
  return textis(policy, "ALLOW") || textis(policy, "MONETIZE");
 }
-static bool song(src *s, jval *t) {
+static void song(src *s, jval *t) {
  const strview artist = jsonfield(t, "metadata_artist");
- if(!textis(jsonfield(t, "sharing"), "public")) return true;
- return addsong(s, (trackref){.identifier = jsonfield(t, "urn"),
-                              .uri = jsonfield(t, "permalink_url"),
-                              .title = jsonfield(t, "title"),
-                              .author = artist.size ? artist : jsonfield(jget(t, "user"), "username"),
-                              .length_ms = jsonint(t, "duration"),
-                              .artworkurl = jsonfield(t, "artwork_url"),
-                              .isrc = jsonfield(jget(t, "publisher_metadata"), "isrc")});
+ if(!textis(jsonfield(t, "sharing"), "public")) return;
+ addsong(s, (trackref){.identifier = jsonfield(t, "urn"),
+                       .uri = jsonfield(t, "permalink_url"),
+                       .title = jsonfield(t, "title"),
+                       .author = artist.size ? artist : jsonfield(jget(t, "user"), "username"),
+                       .length_ms = jsonint(t, "duration"),
+                       .artworkurl = jsonfield(t, "artwork_url"),
+                       .isrc = jsonfield(jget(t, "publisher_metadata"), "isrc")});
 }
 typedef struct batch {
  uint64_t ids[50];
@@ -56,7 +56,7 @@ static void look(src *s, size_t i, void *data) {
  b->doc = ask(s, url.data);
  free(url.data);
 }
-static bool playlist(src *s, jval *p) {
+static void playlist(src *s, jval *p) {
  batch batches[6] = {};
  jval *items = jget(p, "tracks"), *item;
  const uint64_t have = jarrsize(items), told = juintv(jget(p, "track_count")), total = told > have ? told : have;
@@ -67,31 +67,30 @@ static bool playlist(src *s, jval *p) {
   b->ids[b->count++] = juintv(jget(item, "id"));
  }
  pullall(s, (missing + 49) / 50, look, batches);
- bool ok = true;
  missing = 0;
  jarr_foreach(items, i, n, item) {
-  if(!ok || i >= listmax) break;
+  if(i >= listmax) break;
   if(jget(item, "title")) {
-   ok = song(s, item);
+   song(s, item);
    continue;
   }
   size_t k, count;
   jval *found = jroot(batches[missing++ / 50].doc), *full;
   jarr_foreach(found, k, count, full)
-   if(jeq(jget(full, "id"), jget(item, "id"))) ok = song(s, full);
+   if(jeq(jget(full, "id"), jget(item, "id"))) song(s, full);
  }
  for(i = 0; i < _Countof(batches); ++i) jfree(batches[i].doc);
  char id[48];
  snprintf(id, sizeof(id), "soundcloud:playlists:%" PRIu64, juintv(jget(p, "id")));
- return ok && addlist(s, jsonfield(p, "title"),
-                      (listinfo){.kind = jistrue(jget(p, "is_album")) ? "album" : "playlist",
-                                 .hastotal = true,
-                                 .totaltracks = total,
-                                 .identifier = textfrom(id),
-                                 .uri = jsonfield(p, "permalink_url"),
-                                 .artworkurl = jsonfield(p, "artwork_url"),
-                                 .author = jsonfield(jget(p, "user"), "username")},
-                      s->list->count < total);
+ addlist(s, jsonfield(p, "title"),
+         (listinfo){.kind = jistrue(jget(p, "is_album")) ? "album" : "playlist",
+                    .hastotal = true,
+                    .totaltracks = total,
+                    .identifier = textfrom(id),
+                    .uri = jsonfield(p, "permalink_url"),
+                    .artworkurl = jsonfield(p, "artwork_url"),
+                    .author = jsonfield(jget(p, "user"), "username")},
+         s->list->count < total);
 }
 bool scload(src *s, strview id) {
  char location[2048], url[1024];
@@ -110,30 +109,32 @@ bool scload(src *s, strview id) {
  if(!page) return false;
  jdoc *doc = jsonparse(after(replytext(page), "window.__sc_hydration = "));
  replyfree(page);
- bool ok = doc || lose(s, code == 404 ? nomatch : nonetwork, "soundcloud page unavailable");
+ if(!doc) return lose(s, code == 404 ? nomatch : nonetwork, "soundcloud page unavailable");
  size_t i, n;
  jval *entry;
  jarr_foreach(jroot(doc), i, n, entry) {
   const strview kind = jsonfield(entry, "hydratable");
   jval *data = jget(entry, "data");
-  if(!ok || s->list) break;
-  if(textis(kind, "sound")) ok = begin(s, loadtrack) && song(s, data);
-  if(textis(kind, "playlist")) ok = begin(s, loadlist) && playlist(s, data);
+  const bool sound = textis(kind, "sound");
+  if(!sound && !textis(kind, "playlist")) continue;
+  begin(s, sound ? loadtrack : loadlist);
+  if(sound) song(s, data);
+  else playlist(s, data);
+  break;
  }
  jfree(doc);
- return ok && (s->list || lose(s, nomatch, "soundcloud track or playlist not found"));
+ return s->list || lose(s, nomatch, "soundcloud track or playlist not found");
 }
 bool scsearch(src *s, strview query) {
  char url[2048];
  size_t n = (size_t)snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/search/tracks?limit=%zu&q=", searchmax), i;
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc = ask(s, url);
- bool ok = doc;
  jval *item;
  jarr_foreach(jget(jroot(doc), "collection"), i, n, item)
-  if(playable(item)) ok = ok && song(s, item);
+  if(playable(item)) song(s, item);
  jfree(doc);
- return ok;
+ return doc;
 }
 bool scmedia(src *s, strview id, uint32_t, strview) {
  char url[2048];

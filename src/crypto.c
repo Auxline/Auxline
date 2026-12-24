@@ -25,13 +25,11 @@ static void sha256block(uint32_t h[8], const uint8_t *p) {
                                 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
  uint32_t w[64], a, b, c, d, e, f, g, hh;
  for(int i = 0; i < 16; ++i) w[i] = readbe32(p + 4 * i);
-#pragma clang loop vectorize(disable) unroll(full)
  for(int i = 16; i < 64; ++i) {
   const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ w[i - 15] >> 3, s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ w[i - 2] >> 10;
   w[i] = w[i - 16] + s0 + w[i - 7] + s1;
  }
  a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
-#pragma clang loop unroll(full)
  for(int i = 0; i < 64; ++i) {
   const uint32_t s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25), ch = (e & f) ^ (~e & g), t1 = hh + s1 + ch + k[i] + w[i];
   const uint32_t s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22), maj = (a & b) ^ (a & c) ^ (b & c), t2 = s0 + maj;
@@ -163,7 +161,7 @@ void hkdf(uint8_t *out, size_t n, const uint8_t secret[32], const uint8_t *info,
   out += take, n -= take;
  }
 }
-size_t base64enc(uint8_t *out, const uint8_t *data, size_t n) {
+void base64enc(uint8_t *out, const uint8_t *data, size_t n) {
  static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
  size_t at = 0;
  for(size_t i = 0; i < n; i += 3) {
@@ -175,7 +173,6 @@ size_t base64enc(uint8_t *out, const uint8_t *data, size_t n) {
   out[at++] = left > 2 ? (uint8_t)table[v & 63] : (uint8_t)'=';
  }
  out[at] = 0;
- return at;
 }
 void base64dec(uint8_t *out, size_t *outlen, const uint8_t *data, size_t n) {
  size_t at = 0;

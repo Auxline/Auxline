@@ -72,23 +72,16 @@ bool ytlockup(jval *node, song *t) {
  t->author = used ? (strview){t->authortext, used} : textfrom("unknown artist");
  return t->length_ms && ytisid(t->id) && textis(jsonfield(node, "contentType"), "LOCKUP_CONTENT_TYPE_VIDEO");
 }
-bool ytadd(src *s, const song *t) {
+void ytadd(src *s, const song *t) {
  char uri[64];
  snprintf(uri, sizeof(uri), "https://%s.youtube.com/watch?v=%.*s", t->music ? "music" : "www", (int)t->id.size, t->id.data);
- return addsong(
- s,
- (trackref){.identifier = t->id, .uri = textfrom(uri), .title = t->title, .author = t->author, .length_ms = t->length_ms, .position_ms = t->position_ms, .artworkurl = t->artwork});
+ addsong(s, (trackref){
+            .identifier = t->id, .uri = textfrom(uri), .title = t->title, .author = t->author, .length_ms = t->length_ms, .position_ms = t->position_ms, .artworkurl = t->artwork});
 }
 jval *ytfind(jval *node, const char *key) {
- jval *hit = jget(node, key), *item, *name;
- size_t i, n;
- if(jisarr(node)) {
-  jarr_foreach(node, i, n, item)
-   if(!hit) hit = ytfind(item, key);
- } else {
-  jobj_foreach(node, i, n, name, item)
-   if(!hit) hit = ytfind(item, key);
- }
+ jval *hit = jget(node, key);
+ const bool obj = jisobj(node);
+ for(jval *at = jfirst(node); at && !hit; at = jnext(at + obj)) hit = ytfind(at + obj, key);
  return hit;
 }
 jval *yttab(jval *tabs) {

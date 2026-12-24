@@ -38,13 +38,14 @@ typedef struct Service {
  struct migration *migration;
  atomic_bool events, stopping;
  uint64_t trackgens, voicegens, lyricsids;
- int64_t nextstats, lyricswait;
+ int64_t nextstats;
  mtx_t lock;
  cnd_t ready;
  job *todo, *last, *finished;
  size_t threads, idle, active, queued;
  uint64_t accepted, rejected, processed, skipped;
 } Service;
+static inline bool stopping(const void *s) { return atomic_load_explicit(&((const Service *)s)->stopping, memory_order_relaxed); }
 [[nodiscard]] Service *servicenew(const config *config, const char **error);
 void servicefree(Service *s);
 void servicewake(Service *s);

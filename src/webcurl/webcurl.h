@@ -2,7 +2,7 @@
 #pragma once
 #include "clock.h"
 #include "text.h"
-typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcinvalid, wcbroken, wctimeout } webrc;
+typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcbroken, wctimeout } webrc;
 typedef struct weburl {
  uint64_t net;
  uint16_t port;
@@ -86,11 +86,11 @@ typedef struct zip {
  uint64_t bits;
  unsigned n, stage, left, at;
  uint16_t nwords, total;
- uint8_t flags, last, size[320];
+ uint8_t last, size[320];
  codes words, offsets;
  uint32_t fastwords[1024], fastoffsets[256];
 } zip;
-webrc unzip(zip *z, strview part, httpreply *r);
+void unzip(zip *z, strview part, httpreply *r);
 webrc webbody(webconn *c, const webcheck *check, httpreply **out);
 void webpark(webconn **conn);
 void webclean(void);

@@ -6,26 +6,12 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
-static constexpr uint32_t envbins = 32;
-static constexpr uint32_t meterbands = 8;
+static constexpr uint32_t envbins = 32, meterbands = 8;
 typedef atomic_bool stopflag;
 typedef struct playid playid;
 typedef struct mediain mediain;
 typedef struct mediapipe mediapipe;
-typedef enum mediastatus : uint8_t {
- mediaok,
- nosource,
- nomatch,
- badmedia,
- baddecode,
- badencode,
- nonetwork,
- noaccess = 8,
- nomemory = 10,
- cancelled,
- timedout,
- mediaeof
-} mediastatus;
+typedef enum mediastatus : uint8_t { mediaok, nosource, nomatch, badmedia, nonetwork, noaccess, nomemory, cancelled, timedout, mediaeof } mediastatus;
 static inline mediastatus blame(const char **why, mediastatus status, const char *text) {
  *why = text;
  return status;
@@ -35,20 +21,9 @@ typedef struct frameview {
  size_t size;
  uint64_t samplepos;
 } frameview;
-typedef struct fxreverb {
- float mix;
- float decay;
- float damping;
-} fxreverb;
-typedef struct fxtime {
- float speed;
- float pitch;
- float rate;
-} fxtime;
-typedef struct fxtremolo {
- float frequency;
- float depth;
-} fxtremolo;
+typedef struct fxreverb { float mix, decay, damping; } fxreverb;
+typedef struct fxtime { float speed, pitch, rate; } fxtime;
+typedef struct fxtremolo { float frequency, depth; } fxtremolo;
 typedef struct filterset {
  unsigned present;
  float smoothing, rotation;
@@ -59,12 +34,7 @@ typedef struct filterset {
  fxtime timescale;
  float gains[eqbands];
 } filterset;
-typedef struct metersnap {
- float rms[2];
- float samplepeak[2];
- float envelope[2][envbins];
- float freqprobes[2][meterbands];
-} metersnap;
+typedef struct metersnap { float rms[2], samplepeak[2], envelope[2][envbins], freqprobes[2][meterbands]; } metersnap;
 static inline bool gaveup(const stopflag *token) { return token && atomic_load_explicit(token, memory_order_acquire); }
 static inline void cancelnow(stopflag *token) { atomic_store_explicit(token, true, memory_order_release); }
 mediastatus pickplay(const trackref *track, mediastatus failed, stopflag *cancel, playid **out, const char **why);

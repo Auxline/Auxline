@@ -8,9 +8,9 @@ static int worker(void *data) {
   timespec_get(&until, TIME_UTC);
   until.tv_sec += 5;
   ++s->idle;
-  while(!s->todo && !atomic_load_explicit(&s->stopping, memory_order_relaxed) && cnd_timedwait(&s->ready, &s->lock, &until) == thrd_success) {}
+  while(!s->todo && !stopping(s) && cnd_timedwait(&s->ready, &s->lock, &until) == thrd_success) {}
   --s->idle;
-  if(!s->todo || atomic_load_explicit(&s->stopping, memory_order_relaxed)) break;
+  if(!s->todo || stopping(s)) break;
   job *j = s->todo;
   s->todo = j->next;
   --s->queued;

@@ -27,11 +27,8 @@ static bool visitor(src *s, bool renew, char out[tokenmax + 1]) {
  if(mono_ms() >= until || uses >= 500 || (renew && !strcmp(out, saved.text))) {
   jdoc *doc = post(s, "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false", textfrom("{\"context\":{\"client\":{" vision "}}}"), nullptr);
   if(!doc) return false;
-  const strview id = jsonfield(dig(jroot(doc), "responseContext"), "visitorData");
-  const bool ok = id.size && id.size <= tokenmax;
-  if(ok) textcopyz(saved.text, id);
+  textcopyz(saved.text, jsonfield(dig(jroot(doc), "responseContext"), "visitorData"));
   jfree(doc);
-  if(!ok) return refused(s, "visitor id unavailable");
   until = mono_ms() + 60000;
   uses = 0;
  }
@@ -63,7 +60,7 @@ static uint64_t rankof(jval *f) {
  const uint64_t itag = juintv(jget(f, "itag"));
  return (itag == 251 || itag == 140) && !jistrue(jget(f, "isDrc")) ? itag : 0;
 }
-static bool direct(jval *f) { return rankof(f) && jsonfield(f, "url").size && jsonfield(f, "contentLength").size; }
+static uint64_t direct(jval *f) { return jsonfield(f, "url").size && jsonfield(f, "contentLength").size ? rankof(f) : 0; }
 size_t ytoptions(jval *root, trackopt options[32]) {
  size_t count = 0, i, n;
  jval *f;
@@ -106,7 +103,7 @@ static bool fromvision(src *s, strview id, strview wanted) {
   size_t i, n;
   url = (strview){};
   jarr_foreach(formats, i, n, f) {
-   const uint64_t rank = direct(f) ? rankof(f) : 0;
+   const uint64_t rank = direct(f);
    if(rank <= top || (wanted.size && !textequal(jsonfield(jget(f, "audioTrack"), "id"), wanted))) continue;
    top = rank;
    url = jsonfield(f, "url");
@@ -129,12 +126,8 @@ static bool cipher(src *s, const char *action, json *body, char *out, size_t cap
  return strlen(out) > 1 || refused(s, "cipher service failed");
 }
 static strview field(strview form, const char *key, char *out, size_t cap) {
- while(form.size) {
-  strview value = textsplit(&form, '&');
-  size_t size;
-  if(textis(textsplit(&value, '='), key) && urldecode(value, out, cap, &size, true)) return (strview){out, size};
- }
- return (strview){};
+ size_t size;
+ return urldecode(param(form, key), out, cap, &size, true) ? (strview){out, size} : (strview){};
 }
 static bool fromtv(src *s, strview id, size_t client, strview wanted) {
  static const struct {
@@ -184,10 +177,8 @@ static bool fromtv(src *s, strview id, size_t client, strview wanted) {
  quote(&b, link);
  if(form.size) {
   const strview nameof = field(form, "sp", key, sizeof(key));
-  add(&b, ",\"encrypted_signature\":");
-  quote(&b, field(form, "s", sig, sizeof(sig)));
-  add(&b, ",\"signature_key\":");
-  quote(&b, nameof.size ? nameof : textfrom("sig"));
+  pair(&b, "encrypted_signature", field(form, "s", sig, sizeof(sig)));
+  pair(&b, "signature_key", nameof.size ? nameof : textfrom("sig"));
  }
  add(&b, "}");
  return cipher(s, "resolve_url", &b, url, sizeof(url), "resolved_url") && publish(s, textfrom(url), false);

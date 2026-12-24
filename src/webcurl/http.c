@@ -49,7 +49,7 @@ void httpnext(webconn *c) {
  c->pos = 0;
  c->state = heading;
 }
-static bool parse(webconn *c, strview rest) {
+static void parse(webconn *c, strview rest) {
  webhead *h = &c->head;
  *h = (webhead){};
  strview line = textsplit(&rest, '\n'), version = textsplit(&line, ' ');
@@ -60,14 +60,14 @@ static bool parse(webconn *c, strview rest) {
   version = texttrim(line);
  } else {
   const strview code = texttrim(textsplit(&line, ' '));
-  uint64_t status;
-  if(!asciiuint(code.data, code.size, 10, 999, &status)) return false;
+  uint64_t status = 0;
+  asciiuint(code.data, code.size, 10, 999, &status);
   h->status = (unsigned)status;
  }
  h->chunked = httphas(h, "Transfer-Encoding", "chunked");
  const strview length = httpfind(h, "Content-Length");
  h->sized = length.size && !h->chunked;
- if(h->sized && !asciiuint(length.data, length.size, 10, UINT64_MAX, &h->length)) return false;
+ if(h->sized) asciiuint(length.data, length.size, 10, UINT64_MAX, &h->length);
  c->left = h->length;
  c->keep = textis(version, "HTTP/1.1") ? !httphas(h, "Connection", "close") : httphas(h, "Connection", "keep-alive");
  if(!c->server && (h->status < 200 || h->status == 204 || h->status == 304)) c->state = done;
@@ -77,7 +77,6 @@ static bool parse(webconn *c, strview rest) {
   c->state = untileof;
   c->keep = false;
  }
- return true;
 }
 static webrc fill(webconn *c) {
  if(c->state != heading) c->pos = c->len = c->start;
@@ -108,7 +107,7 @@ webrc httpread(webconn *c, strview *body) {
    n = (size_t)(end - at) + 4;
    c->start = c->pos = from + n;
    reserve(c, c->start + 4096);
-   if(!parse(c, (strview){(const char *)c->buf + from, n - 2})) return wcinvalid;
+   parse(c, (strview){(const char *)c->buf + from, n - 2});
    if(c->server || c->head.status >= 200 || c->head.status == 101) return wcheaders;
    c->state = heading;
   } else if(!n || c->state == heading) {

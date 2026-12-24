@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 FROM alpine:edge AS build
-ARG build_jobs
+ARG jobs
 RUN apk add --no-cache clang lld compiler-rt musl-dev binutils cmake ninja-is-really-ninja git
 ARG relflag=OFF
 WORKDIR /build
 COPY . .
-RUN set -eux; CC=clang LDFLAGS=--rtlib=compiler-rt cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -Drelflag="${relflag}"; cmake --build out --parallel "${build_jobs:-$(( ($(nproc) + 1) / 2 ))}"; cmake --install out --prefix /runtime/usr/local --strip
+RUN set -eux; CC=clang LDFLAGS=--rtlib=compiler-rt cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -Drelflag="${relflag}"; cmake --build out --parallel "${jobs:-$(( ($(nproc) + 1) / 2 ))}"; cmake --install out --prefix /runtime/usr/local --strip
 ADD https://raw.githubusercontent.com/kraj/musl/master/COPYRIGHT /runtime/usr/share/licenses/musl/COPYRIGHT
 RUN set -eux; mkdir -p /runtime/usr/share/licenses/auxline; cp LICENSE /runtime/usr/share/licenses/auxline/
 FROM build AS archive

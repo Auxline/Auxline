@@ -78,9 +78,7 @@ static sess *join(Service *s, strview user) {
  return c;
 }
 void serviceopen(Service *s, uint64_t id, const wsreq *req) {
- const int64_t now = mono_ms();
  const strview user = httpfind(req->head, "User-Id"), client = httpfind(req->head, "Client-Name");
- sessprune(s, now);
  sess *c = sessfind(s, httpfind(req->head, "Session-Id"));
  const bool resumed = c && textis(user, c->user);
  if(!resumed) c = join(s, user);

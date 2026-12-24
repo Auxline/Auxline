@@ -3,22 +3,18 @@
 #include "crypto.h"
 #include "json.h"
 #include <stddefer.h>
-static void field(json *b, const char *key, strview value) {
- add(b, ",\"%s\":", key);
- quote(b, value);
-}
 void trackencode(const trackref *t, json *b) {
  json j = {};
  add(&j, "{\"title\":");
  quote(&j, t->title);
- field(&j, "author", t->author);
+ pair(&j, "author", t->author);
  add(&j, ",\"length\":%" PRId64, t->length_ms);
- field(&j, "identifier", t->identifier);
+ pair(&j, "identifier", t->identifier);
  add(&j, ",\"isStream\":false");
- if(t->uri.size) field(&j, "uri", t->uri);
- if(t->artworkurl.size) field(&j, "artworkUrl", t->artworkurl);
- if(t->isrc.size) field(&j, "isrc", t->isrc);
- field(&j, "sourceName", t->sourcename);
+ if(t->uri.size) pair(&j, "uri", t->uri);
+ if(t->artworkurl.size) pair(&j, "artworkUrl", t->artworkurl);
+ if(t->isrc.size) pair(&j, "isrc", t->isrc);
+ pair(&j, "sourceName", t->sourcename);
  add(&j, ",\"position\":%" PRId64 "}", t->position_ms);
  const size_t size = (j.size + 2) / 3 * 4;
  char *text = malloc(size + 1);
@@ -30,8 +26,7 @@ void trackencode(const trackref *t, json *b) {
  free(j.data);
 }
 trackref *trackdecode(strview encoded) {
- const size_t room = encoded.size / 4 * 3;
- trackref *t = calloc(1, sizeof(*t) + room + 64);
+ trackref *t = calloc(1, sizeof(*t) + encoded.size + 64);
  char *text = (char *)(t + 1);
  size_t size = 0;
  base64dec((uint8_t *)text, &size, (const uint8_t *)encoded.data, encoded.size);

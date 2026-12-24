@@ -91,14 +91,13 @@ static void propose(davectx *c, bin in) {
 void daveread(davectx *c, uint8_t op, const uint8_t *data, size_t n) {
  bin in = {data, n};
  if(op == 25) mlssender(&c->me, in);
- if(!c->me.sign.set) return;
  if(op == 27) propose(c, in);
  if(op != 30 && (op != 29 || !c->group)) return;
  const uint16_t id = readbe16(data);
  in = (bin){data + 2, n - 2};
  mlsgroup *group = c->pending;
  if(op == 30) group = mlsjoin(&c->me, in);
- else if(!group || in.len <= 66 || memcmp(in.data + in.len - 66, group->tag, 33)) group = mlsapply(&c->me, c->group, c->queue, in);
+ else if(!group || memcmp(in.data + in.len - 66, group->tag, 33)) group = mlsapply(&c->me, c->group, c->queue, in);
  if(!group) {
   davereply(c->voice, 31, id);
   davesession(c, 1);

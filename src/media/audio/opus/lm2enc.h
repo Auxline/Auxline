@@ -39,7 +39,6 @@ union counts {
  index8 row[11];
  int at[88];
 };
-static f8 pick(index8 yes, f8 a, f8 b) { return (f8)choose(yes, (index8)a, (index8)b); }
 static f8 share(f8 size, index8 y, float half) { return size / (__builtin_convertvector(y, f8) + half); }
 static int argmax(const f8 *score, int rows) {
  index8 best = (index8)score[0], at = lanes;
@@ -51,7 +50,7 @@ static int argmax(const f8 *score, int rows) {
  return __builtin_reduce_min(at | ((best != __builtin_reduce_max(best)) & 127));
 }
 [[gnu::always_inline]] static inline void putvector(struct coder *r, const float *x, int n, int k, uint32_t total, int rows) {
- union scores size, score, next;
+ union scores size, score;
  union counts y;
  f8 all = {};
  for(int i = 0; i < rows; i++) all += size.row[i] = (f8)((index8)load8(x + 8 * i) & INT32_MAX & (lanes + 8 * i < n));
@@ -69,7 +68,6 @@ static int argmax(const f8 *score, int rows) {
   int batch = 0;
   const float cutoff = scale > 0.f && sum + 1 < k ? 1.f / scale : INFINITY;
   for(int i = 0; i < rows; i++) {
-   next.row[i] = share(size.row[i], y.row[i], 1.5f);
    score.row[i] = share(size.row[i], y.row[i], .5f);
    batch -= __builtin_reduce_add(score.row[i] >= cutoff);
   }
@@ -78,15 +76,13 @@ static int argmax(const f8 *score, int rows) {
    for(int i = 0; i < rows; i++) {
     const index8 up = score.row[i] >= cutoff;
     y.row[i] -= up;
-    score.row[i] = pick(up, next.row[i], score.row[i]);
-    next.row[i] = share(size.row[i], y.row[i], 1.5f);
+    score.row[i] = share(size.row[i], y.row[i], .5f);
    }
   }
   for(; sum < k; sum++) {
    const int best = argmax(score.row, rows);
    y.at[best]++;
-   score.at[best] = next.at[best];
-   next.at[best] = size.at[best] / ((float)y.at[best] + 1.5f);
+   score.at[best] = size.at[best] / ((float)y.at[best] + .5f);
   }
  }
  union counts minus;
@@ -181,7 +177,7 @@ static void scanlm2(struct nostate *s, const float *in, float x[2][480]) {
   s->channel[c].z = in[2 * 479 + c];
  }
 }
-static int encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size, int bands, bool preferdual, const float norm[2][m]) {
+static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size, int bands, bool preferdual, const float norm[2][m]) {
  struct prefix p = {.r = {.dst = out, .size = size, .used = 33, .hold = -1, .r = 0x80000000}, .bands = bands, .channels = 2, .lm = 2, .intra = (s->phase & 3) == 0, .trim = 5};
  struct coder *r = &p.r;
  const int budget = 8 * size;
@@ -248,10 +244,9 @@ static int encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size,
     }
     left -= 2;
    }
- if(!finish(r)) return -4;
+ finish(r);
  for(int c = 0; c < 2; c++) memcpy(s->channel[c].energy, levels[c], (size_t)bands * sizeof(float));
  s->phase++;
- return size;
 }
 int stereopack(struct nostate *s, const float *in, uint8_t *p, int target) {
  float x[2][2][480], norm[2][2][m], power[2] = {}, high[2] = {};
@@ -289,9 +284,8 @@ int stereopack(struct nostate *s, const float *in, uint8_t *p, int target) {
   offset = 3;
  }
  for(int j = 0; j < 2; j++) {
-  int got = encodelm2(s, x[j], p + offset, sizes[j], bands, dual[j], norm[j]);
-  if(got != sizes[j]) return got;
-  offset += got;
+  encodelm2(s, x[j], p + offset, sizes[j], bands, dual[j], norm[j]);
+  offset += sizes[j];
  }
  return offset;
 }

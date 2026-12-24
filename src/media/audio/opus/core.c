@@ -40,16 +40,11 @@ void opusdecfree(opusdecoder *s) {
 void opusrewind(opusdecoder *s) {
  if(s->state) wbreset(s->state);
 }
-static int decode(struct nocelt **state, const uint8_t *data, const struct nopacket *parsed, float *out, int channels, float gain) {
- if(!*state) *state = wbcreate();
- const int n = wbdecode48(*state, data, parsed, out, channels);
- if(gain != 1)
-  for(int i = 0; i < n * channels; i++) out[i] *= gain;
- return n;
-}
 int opussamples(const uint8_t *data, int len) { return packetparse(data, len, nullptr); }
-int opusdecode(opusdecoder *s, const uint8_t *data, int len, float *out, int frames) {
+void opusdecode(opusdecoder *s, const uint8_t *data, int len, float *out) {
  struct nopacket p;
- if(packetparse(data, len, &p) != frames) return -1;
- return decode(&s->state, data, &p, out, s->channels, s->gain);
+ const int n = packetparse(data, len, &p) * s->channels;
+ if(!s->state) s->state = wbcreate();
+ wbdecode48(s->state, data, &p, out, s->channels);
+ for(int i = 0; s->gain != 1 && i < n; i++) out[i] *= s->gain;
 }

@@ -53,7 +53,6 @@ static mediastatus mp3more(void *state, float *out, int64_t *at, size_t *frames)
   const int got = l3decode(&m->layer3, m->input + m->used, (int)left, out, &info);
   m->used += (size_t)info.framebytes;
   if(!info.hz) continue;
-  if((uint32_t)info.hz != m->pcm.rate || (uint32_t)info.channels != m->pcm.channels) return nosource;
   if(!got) memset(out, 0, step * m->pcm.channels * sizeof(float));
   *at = (int64_t)(m->frame++ * step) - (int64_t)m->lead;
   *frames = step;

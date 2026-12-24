@@ -6,7 +6,6 @@
 #include "service/service.h"
 #include "sources/youtube/youtube.h"
 #include "update.h"
-#include "webcurl.h"
 #include <signal.h>
 #include <stdio.h>
 static wsserver *server;
@@ -36,7 +35,7 @@ int main(void) {
  signal(SIGTERM, quit);
  char version[16] = appver, clients[64] = "";
  strview names[sourceslen];
- if(!relflag) snprintf(version, sizeof(version), "dev (%.7s)", git_rev);
+ if(!relflag) snprintf(version, sizeof(version), "dev (%.7s)", gitrev);
  logline(loginfo, "server", "auxline %s · listening on %s:%u", version, config.host, config.port);
  logline(loginfo, "server", "sources %zu · filters %d · lyrics %s", catalognames(names), __builtin_popcount(config.filters), config.lyrics ? "on" : "off");
  if(strstr(config.sources, "youtube")) {

@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "webcurl.h"
-static bool target(weburl *u, size_t at, strview path) {
- path = textsplit(&path, '#');
- if(at + path.size >= sizeof(u->target)) return false;
- textcopyz(u->target + at, path);
- return true;
-}
+static void target(weburl *u, size_t at, strview path) { textcopyz(u->target + at, textsplit(&path, '#')); }
 static bool place(weburl *u, strview s) {
  size_t end = 0;
  while(end < s.size && !strchr("/?#", s.data[end])) ++end;
@@ -14,11 +9,13 @@ static bool place(weburl *u, strview s) {
  const strview name = textsplit(&host, v6 ? ']' : ':');
  if(v6) texttake(&host, ":");
  uint64_t port = u->tls ? 443 : 80;
- if(!name.size || name.size >= sizeof(u->host) || (host.size && !asciiuint(host.data, host.size, 10, 65535, &port))) return false;
+ if(name.size >= sizeof(u->host)) return false;
+ asciiuint(host.data, host.size, 10, 65535, &port);
  textcopyz(u->host, name);
  u->port = (uint16_t)port;
  *u->target = '/';
- return target(u, end == s.size || s.data[end] != '/', (strview){s.data + end, s.size - end});
+ target(u, end == s.size || s.data[end] != '/', (strview){s.data + end, s.size - end});
+ return true;
 }
 bool urlparse(strview s, weburl *u) {
  u->net = 0;
@@ -32,7 +29,8 @@ bool urlredirect(weburl *u, strview to) {
  size_t at = *to.data == '/' ? 0 : strcspn(u->target, "?");
  if(*to.data != '?')
   while(at && u->target[at - 1] != '/') --at;
- return target(u, at, to);
+ target(u, at, to);
+ return true;
 }
 static size_t length(const weburl *u) { return offsetof(weburl, target) + strlen(u->target) + 1; }
 weburl *urlkeep(weburl *old, const weburl *u) {

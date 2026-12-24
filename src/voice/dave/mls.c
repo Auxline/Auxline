@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "bytes.h"
+#include "grow.h"
 #include "mls.h"
 #include <stddefer.h>
 #include <stdlib.h>
@@ -29,10 +30,7 @@ static bin get(bin *in) {
 }
 static bool same(bin a, const uint8_t *b, size_t n) { return a.len == n && !memcmp(a.data, b, n); }
 static uint8_t *more(blob *b, size_t n) {
- if(b->len + n > b->cap) {
-  b->cap = (b->len + n) * 2;
-  b->buf = realloc(b->buf, b->cap);
- }
+ if(b->len + n > b->cap) b->buf = growarray(b->buf, &b->cap, b->len + n, 256, 1);
  b->len += n;
  return b->buf + b->len - n;
 }
@@ -161,7 +159,7 @@ static bin packed(bin package) {
 static size_t readtree(bin in, bin nodes[nodecap]) {
  size_t n = 0;
  memset(nodes, 0, nodecap * sizeof(*nodes));
- for(; in.len && n < nodecap; ++n) {
+ for(; in.len; ++n) {
   if(!take(&in, 1)) continue;
   cut(&in, 1);
   nodes[n] = in;
@@ -190,10 +188,7 @@ static void writetree(blob *out, const bin *nodes, size_t count, const bool *joi
   bool late[leafcap] = {};
   uint8_t list[4 * leafcap];
   size_t n = 0;
-  while(old.len) {
-   const uint64_t l = take(&old, 4);
-   if(l < leafcap) late[l] = true;
-  }
+  while(old.len) late[take(&old, 4)] = true;
   for(uint32_t l = 0; l < leafcap; ++l) {
    if(!late[l] && (!joins[l] || !below(2 * l, i))) continue;
    writebe32(list + n, l);
@@ -223,14 +218,14 @@ static size_t resolve(const bin *nodes, const bool *joins, size_t i, uint8_t to[
  const size_t half = span(i) / 2;
  bin node = nodes[i];
  if(!node.len) return half ? resolve(nodes, joins, i + half, to, resolve(nodes, joins, i - half, to, n)) : n;
- if(n < nodecap && (half || !joins[i / 2])) to[n++] = (uint8_t)i;
+ if(half || !joins[i / 2]) to[n++] = (uint8_t)i;
  if(!half) return n;
  get(&node);
  get(&node);
  bin late = get(&node);
- while(late.len && n < nodecap) {
+ while(late.len) {
   const uint64_t l = take(&late, 4);
-  if(l < leafcap && !joins[l]) to[n++] = (uint8_t)(2 * l);
+  if(!joins[l]) to[n++] = (uint8_t)(2 * l);
  }
  return n;
 }
@@ -269,7 +264,7 @@ static size_t change(mlsprop *queue, bin refs, bin nodes[nodecap], const mlsgrou
  size_t count = readtree(view(&now->tree), nodes);
  for(bin left = refs; left.len;) {
   const mlsprop *p = find(queue, &left);
-  if(!p || p->package.len || p->leaf >= leafcap) continue;
+  if(!p || p->package.len) continue;
   climb(nodes, 2 * p->leaf, nullptr);
   nodes[2 * p->leaf] = (bin){};
  }
@@ -278,8 +273,7 @@ static size_t change(mlsprop *queue, bin refs, bin nodes[nodecap], const mlsgrou
   mlsprop *p = find(queue, &left);
   if(!p || !p->package.len) continue;
   uint32_t at = 0;
-  while(at < leafcap && nodes[2 * at].len) ++at;
-  if(at == leafcap) break;
+  while(nodes[2 * at].len) ++at;
   nodes[2 * at] = packed(p->package);
   joins[at] = true;
   p->leaf = at;
@@ -556,7 +550,7 @@ mlsgroup *mlsapply(const mlskeys *me, const mlsgroup *now, mlsprop *queue, bin i
  cut(&in, 1);
  const size_t count = change(queue, get(&in), nodes, now, joins, tree);
  const bool path = take(&in, 1);
- if(path && who < leafcap) {
+ if(path) {
   const size_t at = meet(2 * s->self, 2 * who);
   n = climb(nodes, 2 * who, steps);
   nodes[2 * who] = leaf(&in);
@@ -631,7 +625,7 @@ mlsgroup *mlsjoin(const mlskeys *me, bin in) {
  }
  const bin tag = get(&info);
  const size_t who = take(&info, 4);
- if(last.len != 32 || who >= leafcap) goto bad;
+ if(last.len != 32) goto bad;
  memcpy(s->confirmed, last.data, 32);
  derive(s, me, joiner.data);
  if(!same(tag, s->tag + 1, 32)) goto bad;

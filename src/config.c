@@ -54,8 +54,8 @@ static bool set(config *c, strview key, strview value, const char **error) {
  static const char *const levels[] = {"debug", "info", "warn", "error"}, *const keys[] = {"host", "password", "playback", "sources", "clients", "token", "arl", "dzkey"};
  for(size_t i = 0; i < _Countof(keys); ++i)
   if(textis(key, keys[i])) return ((const char **)c)[i] = value.data, true;
- static const char *const nums[] = {"port", "search_limit", "playlist_limit", "bitrate", "filter_ramp", "seek_ramp", "pause_ramp"}, *const flags[] = {"oauth", "lyrics"};
- static const unsigned caps[] = {65535, 50, -1U, opusbps, -1U, -1U, -1U};
+ static const char *const nums[] = {"port", "search", "playlist", "bitrate", "fade"}, *const flags[] = {"oauth", "lyrics"};
+ static const unsigned caps[] = {65535, 50, -1U, opusbps, -1U};
  for(size_t i = 0; i < _Countof(nums); ++i)
   if(textis(key, nums[i])) return number(value, caps[i], &c->port + i, error);
  for(size_t i = 0; i < _Countof(flags); ++i)
@@ -80,9 +80,7 @@ bool readconf(config *c, const char **error) {
                .opusbitrate = 128000,
                .searchlimit = 20,
                .listlimit = 100,
-               .filterramp = 250,
-               .seekramp = 250,
-               .pauseramp = 250,
+               .fade = 250,
                .filters = (1U << filtercount) - 1,
                .level = loginfo};
  strview rest = {text, readfile(text)};

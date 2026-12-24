@@ -53,7 +53,7 @@ static mediastatus tooearly(const mediapipe *p, const char **why) {
  return p->length_ms > 2000 && p->pos < at_ms(p->length_ms - 2000) ? blame(why, nonetwork, "media ended too early") : mediaok;
 }
 static mediastatus readerror(const char **why, mediastatus status) {
- return blame(why, status, status == nonetwork || status == timedout ? "media read failed" : "bad media data");
+ return blame(why, status, status == noaccess ? "source refused the audio" : status == nonetwork || status == timedout ? "media read failed" : "bad media data");
 }
 static void droptapes(mediapipe *p) {
  free(p->tapes);
@@ -145,12 +145,12 @@ static float *nextpcm(const mediapipe *p) {
  pad(p->have);
  return frame;
 }
-static mediastatus decode(mediapipe *p, const packetview *packet, const char **why) {
+static void decode(mediapipe *p, const packetview *packet) {
  const uint32_t channels = p->info->channels;
  const size_t frames = packet->frames;
  const float *samples = packet->data;
  if(p->info->codec == codecopus) {
-  if(opusdecode(p->decoder, packet->data, (int)packet->opusbytes, work, (int)frames) < 0) return blame(why, baddecode, "bad opus packet");
+  opusdecode(p->decoder, packet->data, (int)packet->opusbytes, work);
   samples = work;
  }
  if(channels == 1) {
@@ -166,7 +166,6 @@ static mediastatus decode(mediapipe *p, const packetview *packet, const char **w
   p->eof = p->cut = true;
  }
  if(from < to) push(p, samples + from * 2, (size_t)(to - from));
- return mediaok;
 }
 static mediastatus fill(mediapipe *p, size_t want, const char **why) {
  while(p->have < want && !p->eof) {
@@ -175,14 +174,13 @@ static mediastatus fill(mediapipe *p, size_t want, const char **why) {
    break;
   }
   packetview packet;
-  mediastatus status = demuxnext(p->demuxer, &packet);
+  const mediastatus status = demuxnext(p->demuxer, &packet);
   if(status == mediaeof) {
    p->eof = true;
    break;
   }
   if(status != mediaok) return readerror(why, status);
-  status = decode(p, &packet, why);
-  if(status != mediaok) return status;
+  decode(p, &packet);
  }
  return p->eof && !p->have && !p->cut ? tooearly(p, why) : mediaok;
 }
@@ -220,7 +218,8 @@ mediastatus pipeopen(const pipeopts *o, mediain *input, mediapipe **out, const c
  p->fx.volume = 100;
  mediastatus status = demuxopen(input, o->track->length_ms, &p->demuxer);
  if(status != mediaok) {
-  blame(why, status, "unsupported media format");
+  if(status == nosource) *why = "unsupported media format";
+  else readerror(why, status);
  } else {
   p->info = demuxinfo(p->demuxer);
   p->length_ms = p->info->duration_ms ? p->info->duration_ms : o->track->length_ms;
@@ -413,7 +412,6 @@ mediastatus pipenext(mediapipe *p, frameview *out, const char **why) {
  runramp(&p->ramps[seekfade], pcm);
  runramp(&p->ramps[pausefade], pcm);
  const int size = opusencode(p->encoder, pcm, p->spare->packet);
- if(size < 0) return blame(why, badencode, "opus encoder failed");
  meterpush(&p->meter, pcm);
  *out = (frameview){.data = p->spare->packet, .size = (size_t)size, .samplepos = pos};
  if(stretched) return mediaok;

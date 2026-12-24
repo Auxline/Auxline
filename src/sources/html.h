@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "jval.h"
 #include "text.h"
 [[nodiscard]] static inline const char *htmlfind(strview text, const char *needle) { return memmem(text.data, text.size, needle, strlen(needle)); }
 static inline strview after(strview text, const char *mark) {
@@ -36,9 +37,7 @@ static inline strview htmldecode(strview in, char *out, size_t cap) {
    continue;
   }
   i = (size_t)(end - in.data);
-  const int more = code < 0x80 ? 0 : code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
-  out[n++] = (char)(more ? (0xff00 >> (more + 1) & 0xff) | code >> more * 6 : code);
-  for(int k = more - 1; k >= 0; --k) out[n++] = (char)(0x80 | (code >> k * 6 & 63));
+  n = (size_t)(utf8(out + n, (uint32_t)code) - out);
  }
  return (strview){out, n};
 }

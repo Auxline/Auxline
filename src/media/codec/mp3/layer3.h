@@ -2,11 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-typedef struct l3frame {
- int framebytes;
- int channels;
- int hz;
-} l3frame;
+typedef struct l3frame { int framebytes, channels, hz; } l3frame;
 typedef struct mp3layer {
  float mdctoverlap[2][9 * 32];
  float qmfstate[32][15 * 2];
@@ -15,10 +11,7 @@ typedef struct mp3layer {
  unsigned char reservbuf[511];
 } mp3layer;
 typedef struct l3head {
- uint32_t framebytes;
- uint32_t samplerate;
- uint32_t channels;
- uint32_t sidebytes;
+ uint32_t framebytes, samplerate, channels, sidebytes;
  bool crc;
 } l3head;
 [[nodiscard]] const uint8_t *l3find(const uint8_t *input, int size, l3head *header);

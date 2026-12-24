@@ -23,7 +23,7 @@ void metricplay(strview source) { tick(&plays[sourceindex(source)]); }
 void metricend(unsigned reason) { tick(&ends[reason]); }
 void metricdrop(void) { tick(&drops); }
 void metricfault(mediastatus why) {
- const bool media = why == badmedia || why == baddecode, source = why == nonetwork || why == noaccess || why == timedout || why == nosource || why == nomatch;
+ const bool media = why == badmedia, source = why == nonetwork || why == noaccess || why == timedout || why == nosource || why == nomatch;
  tick(&faults[media ? 1 : source ? 0 : 2]);
 }
 void metrictime(enum metricphase phase, int64_t ms) {

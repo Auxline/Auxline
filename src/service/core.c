@@ -17,13 +17,8 @@ bool idvalid(strview id) {
  return asciiuint(id.data, id.size, 10, UINT64_MAX, &value) && value;
 }
 bool querytext(strview query, const char *key, char *out, size_t cap, strview *value) {
- while(query.size) {
-  strview raw = textsplit(&query, '&');
-  if(!textis(textsplit(&raw, '='), key)) continue;
-  value->data = out;
-  return urldecode(raw, out, cap, &value->size, true) && value->size;
- }
- return false;
+ value->data = out;
+ return urldecode(param(query, key), out, cap, &value->size, true) && value->size;
 }
 void replyerror(wsreply *reply, unsigned status, const char *message, strview path) {
  json b = {};
@@ -35,7 +30,7 @@ void replyerror(wsreply *reply, unsigned status, const char *message, strview pa
  free(b.data);
 }
 void replyjson(wsreply *reply, json *b) {
- replysend(reply, b->data ? 200 : 500, "application/json", jsonview(b));
+ replysend(reply, 200, "application/json", jsonview(b));
  free(b->data);
 }
 static void count(const Service *s, size_t *players, size_t *playing) {
@@ -102,8 +97,8 @@ static void oninfo(Service *s, wsreply *reply) {
  json b = {};
  add(&b,
      "{\"version\":{\"semver\":\"" appver "\",\"major\":%lu,\"minor\":%lu,\"patch\":%lu,\"preRelease\":null,\"build\":null},\"buildTime\":%llu,\"git\":{\"branch\":\"" gitbranch
-     "\",\"commit\":\"" git_rev "\",\"commitTime\":%llu},\"jvm\":\"not-applicable\",\"lavaplayer\":\"not-applicable\",\"plugins\":[],",
-     version_major, version_minor, version_patch, build_ms, commit_ms);
+     "\",\"commit\":\"" gitrev "\",\"commitTime\":%llu},\"jvm\":\"not-applicable\",\"lavaplayer\":\"not-applicable\",\"plugins\":[],",
+     vernum, buildms, commitms);
  list(&b, "sourceManagers", sources, catalognames(sources));
  add(&b, ",");
  list(&b, "filters", filters, on);
@@ -229,7 +224,6 @@ static void onplayer(Service *s, sess *c, strview guild, strview tail, const wsr
 void servicehttp(Service *s, const wsreq *req, wsreply *reply) {
  strview path = req->path;
  const bool get = textis(req->method, "GET");
- sessprune(s, mono_ms());
  if(get && textis(path, "/version")) {
   replysend(reply, 200, "text/plain; charset=utf-8", textfrom(appver));
   return;

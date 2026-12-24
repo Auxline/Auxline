@@ -43,12 +43,9 @@ void addplayer(json *b, const plr *p) {
  add(b, ",\"voice\":{\"channelId\":");
  if(p->voice) quote(b, v->channel);
  else add(b, "null");
- add(b, ",\"endpoint\":");
- quote(b, v->endpoint);
- add(b, ",\"sessionId\":");
- quote(b, v->session);
- add(b, ",\"token\":");
- quote(b, v->token);
+ pair(b, "endpoint", v->endpoint);
+ pair(b, "sessionId", v->session);
+ pair(b, "token", v->token);
  add(b, "},\"volume\":%d}", p->volume);
 }
 static void pushstate(Service *s, const player *p, int64_t sentat) {
@@ -241,10 +238,7 @@ static void addlevels(json *b, const deckevent *e) {
  addvalues(b, "right", m->freqprobes[1], meterbands);
  add(b, "}}");
 }
-static const char *howbad(const deckevent *e) {
- if(e->code == nosource || e->code == badmedia) return "suspicious";
- return e->code == baddecode || e->code == badencode || e->code == nomemory ? "fault" : "common";
-}
+static const char *howbad(const deckevent *e) { return e->code == nosource || e->code == badmedia ? "suspicious" : "common"; }
 static void onstate(Service *s, player *p, const deckevent *e, bool current, int64_t now) {
  const plr *who = e->who;
  plr *live = p->now;

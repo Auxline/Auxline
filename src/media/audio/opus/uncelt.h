@@ -5,4 +5,4 @@ struct nocelt;
 struct nocelt *wbcreate(void);
 void wbreset(struct nocelt *s);
 struct nopacket;
-int wbdecode48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels);
+void wbdecode48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels);

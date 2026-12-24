@@ -22,7 +22,7 @@ int64_t ytclock(strview text);
 bool ytfinite(jval *node);
 bool ytvideo(jval *node, song *t);
 bool ytlockup(jval *node, song *t);
-bool ytadd(src *s, const song *t);
+void ytadd(src *s, const song *t);
 jval *ytfind(jval *node, const char *key);
 jval *yttab(jval *tabs);
 bool ytrow(jval *node, song *t);

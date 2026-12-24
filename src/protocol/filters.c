@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "filters.h"
-#include <float.h>
 typedef struct field {
  const char *name;
  size_t at;
@@ -31,7 +30,7 @@ static const field fields[filtercount][9] = {
 static float *slot(const filterset *v, const field *f) { return (float *)((char *)(uintptr_t)v + f->at); }
 static bool number(const jval *value, double min, double max, float *out) {
  const double n = jnum(value);
- const bool ok = jisnum(value) && fabs(n) <= (double)FLT_MAX && (min >= max || (n >= min && n <= max));
+ const bool ok = jisnum(value) && (min >= max || (n >= min && n <= max));
  if(ok) *out = (float)n;
  return ok;
 }

@@ -24,14 +24,15 @@ static mediastatus stopwhy(const hlssource *s) {
 static bool halted(const void *s) { return stopwhy(s) != mediaok; }
 static mediastatus fetch(hlssource *s, weburl *url, httpreply **out) {
  const webcheck check = {halted, s};
- webrc rc = webget(&s->conn, url, webfields, &check, 8000);
+ webrc rc = webget(&s->conn, url, webfields, &check);
  if(rc == wcheaders && s->conn->head.status == 200) rc = webbody(s->conn, &check, out);
  return rc == wcdone ? mediaok : weberror(stopwhy(s), rc);
 }
 static mediastatus getsegment(hlssource *s, size_t index, httpreply **out) {
  weburl url;
  urlcopy(&url, s->base);
- return urlredirect(&url, index == SIZE_MAX ? s->init : s->segments[index]) ? fetch(s, &url, out) : nosource;
+ urlredirect(&url, index == SIZE_MAX ? s->init : s->segments[index]);
+ return fetch(s, &url, out);
 }
 static mediastatus readmpd(hlssource *s) {
  weburl url;
@@ -48,7 +49,6 @@ static mediastatus readmpd(hlssource *s) {
  uint64_t end = 0;
  while(rest.size) {
   strview line = textsplit(&rest, '\n');
-  if(line.size && line.data[line.size - 1] == '\r') --line.size;
   if(texttake(&line, "#EXT-X-MAP:URI=\"")) s->init = textsplit(&line, '"');
   else if(texttake(&line, "#EXTINF:")) end += (uint64_t)llrint(strtod(line.data, nullptr) * 1e6);
   else if(line.size && *line.data != '#') {

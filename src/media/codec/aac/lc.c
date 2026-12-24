@@ -27,7 +27,6 @@ static struct {
 typedef struct bitpos {
  const uint8_t *data;
  size_t size, at;
- bool bad;
 } bitpos;
 typedef struct shape {
  uint32_t sequence, window, bands, windows, groups, length[8], all, limit;
@@ -62,16 +61,10 @@ struct aacdecoder {
  if(byte < size) memcpy(tail, b->data + byte, size - byte);
  return readbe(tail, 8) << (b->at & 7);
 }
-static bool skip(bitpos *b, size_t n) {
- b->at += n;
- if(b->at <= b->size) return true;
- b->at = b->size;
- b->bad = true;
- return false;
-}
 static uint32_t take(bitpos *b, uint32_t n) {
  const uint32_t value = (uint32_t)(peek(b) >> (64 - n));
- return skip(b, n) ? value : 0;
+ b->at += n;
+ return value;
 }
 static int32_t delta(bitpos *b) {
  const uint64_t bits = peek(b);
@@ -79,7 +72,8 @@ static int32_t delta(bitpos *b) {
  int32_t node = p.next;
  uint32_t n = p.bits;
  while(node >= 0) node = aacsftree[node * 2 + (int32_t)((bits << n++) >> 63)];
- return skip(b, n) ? -node - 61 : 0;
+ b->at += n;
+ return -node - 61;
 }
 static double bessel(double x) {
  double sum = 1, term = 1;
@@ -274,7 +268,7 @@ static void filterbank(const chan *ch, past *p, float *out) {
   p->overlap[i] = frame[1024 + i];
  }
 }
-static bool readshape(bitpos *b, uint32_t rate, shape *s) {
+static void readshape(bitpos *b, uint32_t rate, shape *s) {
  take(b, 1);
  *s = (shape){.sequence = take(b, 2), .windows = 1, .groups = 1, .length = {1}};
  s->window = take(b, 1);
@@ -283,7 +277,8 @@ static bool readshape(bitpos *b, uint32_t rate, shape *s) {
   s->all = swbslong[rate];
   s->edge = swblong[rate];
   s->limit = tnslong[rate];
-  return !take(b, 1) && !b->bad && s->bands <= s->all;
+  take(b, 1);
+  return;
  }
  s->bands = take(b, 4);
  for(uint32_t left = 7, joined = take(b, 7); left--;) {
@@ -294,23 +289,20 @@ static bool readshape(bitpos *b, uint32_t rate, shape *s) {
  s->all = swbsshort[rate];
  s->edge = swbshort[rate];
  s->limit = tnsshort[rate];
- return !b->bad && s->bands <= s->all;
 }
-static bool readbooks(bitpos *b, chan *ch) {
+static void readbooks(bitpos *b, chan *ch) {
  const uint32_t width = ch->shape.sequence == eight ? 3 : 5, more = (1U << width) - 1;
  for(uint32_t g = 0; g < ch->shape.groups; ++g)
   for(uint32_t band = 0; band < ch->shape.bands;) {
    const uint32_t book = take(b, 4);
    uint32_t n = 0, part;
    do n += part = take(b, width);
-   while(part == more && n < 64);
-   if(b->bad || book == 12 || band + n > ch->shape.bands) return false;
+   while(part == more);
    memset(ch->book[g] + band, (int)book, n);
    band += n;
   }
- return true;
 }
-static bool readscales(bitpos *b, chan *ch, int32_t gain) {
+static void readscales(bitpos *b, chan *ch, int32_t gain) {
  int32_t hiss = gain - 90, balance = 0;
  bool first = true;
  for(uint32_t g = 0; g < ch->shape.groups; ++g)
@@ -322,14 +314,12 @@ static bool readscales(bitpos *b, chan *ch, int32_t gain) {
    else if(book < noise) *scale = gain += delta(b);
    else *scale = hiss += first ? (int32_t)take(b, 9) - 256 : delta(b);
    first &= book != noise;
-   if(b->bad || gain < 0 || gain > 255) return false;
   }
- return true;
 }
-static bool readtns(bitpos *b, chan *ch) {
+static void readtns(bitpos *b, chan *ch) {
  const bool brief = ch->shape.sequence == eight;
  memset(ch->filters, 0, sizeof(ch->filters));
- if(!take(b, 1)) return true;
+ if(!take(b, 1)) return;
  for(uint32_t w = 0; w < ch->shape.windows; ++w) {
   ch->filters[w] = take(b, brief ? 1 : 2);
   if(!ch->filters[w]) continue;
@@ -337,7 +327,6 @@ static bool readtns(bitpos *b, chan *ch) {
   for(tns *t = ch->tns[w]; t < ch->tns[w] + ch->filters[w]; ++t) {
    t->length = take(b, brief ? 4 : 6);
    t->order = take(b, brief ? 3 : 5);
-   if(t->order > _Countof(t->coef)) return false;
    if(!t->order) continue;
    t->back = take(b, 1);
    const uint32_t bits = resolution - take(b, 1);
@@ -353,9 +342,8 @@ static bool readtns(bitpos *b, chan *ch) {
    for(uint32_t i = 0; i < t->order; ++i) t->coef[i] = (float)lpc[i];
   }
  }
- return !b->bad;
 }
-[[gnu::always_inline]] static inline bool readband(bitpos *b, float *to, uint32_t first, uint32_t width, float gain, uint8_t book, spikes *s, uint32_t count, bool plain) {
+[[gnu::always_inline]] static inline void readband(bitpos *b, float *to, uint32_t first, uint32_t width, float gain, uint8_t book, spikes *s, uint32_t count, bool plain) {
  const int16_t *tree = aactrees[book - 1];
  const prefix *starts = tables.huffman[book];
  const int8_t (*unpacked)[4] = tables.unpacked[book - 1];
@@ -400,7 +388,6 @@ static bool readtns(bitpos *b, chan *ch) {
     if(abs(values[k]) != 16) continue;
     const uint64_t escape = peek(b);
     const uint32_t ones = (uint32_t)__builtin_clzll(~escape | 1);
-    if(ones > 8) return false;
     const int32_t value = (int32_t)((16U << ones) + (uint32_t)((escape << (ones + 1)) >> (60 - ones)));
     values[k] = values[k] < 0 ? -value : value;
     b->at += 2 * ones + 5;
@@ -415,9 +402,8 @@ static bool readtns(bitpos *b, chan *ch) {
   }
  }
  b->at += used;
- return b->at <= b->size;
 }
-static bool readcoefs(bitpos *b, chan *ch, spikes *s) {
+static void readcoefs(bitpos *b, chan *ch, spikes *s) {
  memset(ch->coef, 0, sizeof(ch->coef));
  for(uint32_t g = 0, start = 0; g < ch->shape.groups; start += ch->shape.length[g++])
   for(uint32_t band = 0; band < ch->shape.bands; ++band) {
@@ -427,16 +413,13 @@ static bool readcoefs(bitpos *b, chan *ch, spikes *s) {
    const float gain = tables.gain[ch->scale[g][band]];
    for(uint32_t w = start; w < start + ch->shape.length[g]; ++w) {
     float *to = ch->coef + w * 128 + first;
-    bool ok;
-    if(book <= 2) ok = readband(b, to, first, width, gain, book, s, 4, false);
-    else if(book <= 4) ok = readband(b, to, first, width, gain, book, s, 4, true);
-    else if(book <= 6) ok = readband(b, to, first, width, gain, book, s, 2, false);
-    else if(book <= 10) ok = readband(b, to, first, width, gain, book, s, 2, true);
-    else ok = readband(b, to, first, width, gain, 11, s, 2, true);
-    if(!ok) return false;
+    if(book <= 2) readband(b, to, first, width, gain, book, s, 4, false);
+    else if(book <= 4) readband(b, to, first, width, gain, book, s, 4, true);
+    else if(book <= 6) readband(b, to, first, width, gain, book, s, 2, false);
+    else if(book <= 10) readband(b, to, first, width, gain, book, s, 2, true);
+    else readband(b, to, first, width, gain, 11, s, 2, true);
    }
   }
- return true;
 }
 static void addnoise(aacdecoder *d, chan *ch) {
  for(uint32_t g = 0, start = 0; g < ch->shape.groups; start += ch->shape.length[g++])
@@ -453,20 +436,23 @@ static void addnoise(aacdecoder *d, chan *ch) {
     for(uint32_t i = first; i < end; ++i) coef[i] *= gain;
    }
 }
-static bool readchannel(aacdecoder *d, bitpos *b, chan *ch, bool shaped) {
+static void readchannel(aacdecoder *d, bitpos *b, chan *ch, bool shaped) {
  const int32_t gain = (int32_t)take(b, 8);
  spikes s = {};
- if((!shaped && !readshape(b, d->rate, &ch->shape)) || !readbooks(b, ch) || !readscales(b, ch, gain)) return false;
+ if(!shaped) readshape(b, d->rate, &ch->shape);
+ readbooks(b, ch);
+ readscales(b, ch, gain);
  if(take(b, 1)) {
   s.count = take(b, 2) + 1;
   const uint32_t band = take(b, 6);
-  if(ch->shape.sequence == eight || band >= ch->shape.all) return false;
   for(uint32_t i = 0, at = ch->shape.edge[band]; i < s.count; ++i) {
    s.at[i] = at += take(b, 5);
    s.amp[i] = take(b, 4);
   }
  }
- return readtns(b, ch) && !take(b, 1) && !b->bad && readcoefs(b, ch, &s);
+ readtns(b, ch);
+ take(b, 1);
+ readcoefs(b, ch, &s);
 }
 static void unmix(chan *left, chan *right, uint32_t mode, const uint64_t mid[8]) {
  const shape *s = &right->shape;
@@ -488,25 +474,24 @@ static void unmix(chan *left, chan *right, uint32_t mode, const uint64_t mid[8])
     }
   }
 }
-static bool readpair(aacdecoder *d, bitpos *b, chan *left, chan *right) {
+static void readpair(aacdecoder *d, bitpos *b, chan *left, chan *right) {
  const bool shared = take(b, 1);
  uint32_t mode = 0;
  uint64_t mid[8] = {};
  if(shared) {
-  if(!readshape(b, d->rate, &left->shape)) return false;
+  readshape(b, d->rate, &left->shape);
   right->shape = left->shape;
   mode = take(b, 2);
-  if(mode == 3) return false;
   for(uint32_t g = 0; mode && g < left->shape.groups; ++g) {
    mid[g] = mode == 2 ? UINT64_MAX : peek(b);
-   if(mode == 1) skip(b, left->shape.bands);
+   if(mode == 1) b->at += left->shape.bands;
   }
  }
- if(!readchannel(d, b, left, shared) || !readchannel(d, b, right, shared)) return false;
+ readchannel(d, b, left, shared);
+ readchannel(d, b, right, shared);
  addnoise(d, left);
  addnoise(d, right);
  if(shared) unmix(left, right, mode, mid);
- return true;
 }
 static void filter(chan *ch) {
  const shape *s = &ch->shape;
@@ -530,45 +515,41 @@ aacdecoder *aacnew(uint32_t rateindex, uint32_t channels) {
  *d = (aacdecoder){.rate = rateindex, .channels = channels, .seed = 0x1f2e3d4c};
  return d;
 }
-static bool skipconfig(bitpos *b) {
+static void skipconfig(bitpos *b) {
  take(b, 10);
  const uint32_t front = take(b, 4), side = take(b, 4), back = take(b, 4), low = take(b, 2), data = take(b, 3), coupled = take(b, 4);
  for(uint32_t i = 0; i < 3; ++i)
   if(take(b, 1)) take(b, i == 2 ? 3 : 4);
- skip(b, (front + side + back + coupled) * 5 + (low + data) * 4);
+ b->at += (front + side + back + coupled) * 5 + (low + data) * 4;
  b->at = (b->at + 7) & ~(size_t)7;
- return skip(b, take(b, 8) * 8);
+ const uint32_t text = take(b, 8);
+ b->at += text * 8;
 }
-bool aacdecode(aacdecoder *d, const uint8_t *data, size_t size, float *pcm) {
+void aacdecode(aacdecoder *d, const uint8_t *data, size_t size, float *pcm) {
  bitpos b = {.data = data, .size = size * 8};
- bool got = false;
- for(uint32_t id; (id = take(&b, 3)) != last;) {
-  bool ok = !b.bad;
+ for(uint32_t id; b.at < b.size && (id = take(&b, 3)) != last;) {
   if(id <= pair) {
-   if(got || id != d->channels - 1) return false;
-   got = true;
    take(&b, 4);
-   ok = id == pair ? readpair(d, &b, work, work + 1) : readchannel(d, &b, work, false);
-   if(ok && id == single) addnoise(d, work);
+   if(id == pair) readpair(d, &b, work, work + 1);
+   else {
+    readchannel(d, &b, work, false);
+    addnoise(d, work);
+   }
   } else if(id == extra) {
    take(&b, 4);
    const bool align = take(&b, 1);
    uint32_t count = take(&b, 8);
    if(count == 255) count += take(&b, 8);
    if(align) b.at = (b.at + 7) & ~(size_t)7;
-   ok = skip(&b, count * 8);
+   b.at += count * 8;
   } else if(id == config) {
-   ok = skipconfig(&b);
+   skipconfig(&b);
   } else if(id == filler) {
    uint32_t count = take(&b, 4);
    if(count == 15) count += take(&b, 8) - 1;
-   ok = !count || (peek(&b) >> 61 != 6 && skip(&b, count * 8));
-  } else {
-   return false;
+   b.at += count * 8;
   }
-  if(!ok || b.bad) return false;
  }
- if(!got) return false;
  float frame[2][1024];
  for(uint32_t ch = 0; ch < d->channels; ++ch) {
   filter(&work[ch]);
@@ -580,5 +561,4 @@ bool aacdecode(aacdecoder *d, const uint8_t *data, size_t size, float *pcm) {
    pcm[2 * i] = frame[0][i];
    pcm[2 * i + 1] = frame[1][i];
   }
- return true;
 }

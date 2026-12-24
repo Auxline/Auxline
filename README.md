@@ -89,7 +89,7 @@ lavalink v4 only, clients that still send old stuff like `encodedTrack` won't wo
 
 without an `auxline.conf` auxline runs with the defaults from [`auxline.example.conf`](auxline.example.conf). to change them copy it to `auxline.conf`. most keys explain themselves, the ones that don't:
 
-- `filter_ramp`, `seek_ramp`, `pause_ramp`: fade length in ms, default `250`, max `1000`, `0` disables
+- `fade`: fade length in ms for filters, seek and pause, default `250`, `0` disables
 - `clients`: youtube clients to try in order
 - `oauth = true` with an empty `token`: asks you to sign in on startup and saves the token
 - `playback`: where mirrored tracks play from, in order, next tried if one fails. deezer needs `arl` + `dzkey` to play direct, without both it's skipped there

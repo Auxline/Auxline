@@ -62,7 +62,7 @@ static void load(Deck *d) {
  const trackref *track = &p->track->view;
  const config *config = d->service->config;
  const pipeopts options = {
- .track = track, .start_ms = d->start_ms, .end_ms = p->end_ms, .bitrate = (int)config->opusbitrate, .fadeframes = (config->filterramp + frame_ms - 1) / frame_ms};
+ .track = track, .start_ms = d->start_ms, .end_ms = p->end_ms, .bitrate = (int)config->opusbitrate, .fadeframes = (config->fade + frame_ms - 1) / frame_ms};
  if(p->end_ms && d->start_ms >= p->end_ms) {
   d->eof = true;
   return;
@@ -90,7 +90,7 @@ static void seek(Deck *d) {
  const int64_t from = d->pos, to = d->seek_ms;
  const char *why = "unable to seek";
  mediastatus rc = mediaok;
- if(d->seeking && d->pipe) piperamp(d->pipe, seekfade, rampof(p->seekfade, d->service->config->seekramp), true);
+ if(d->seeking && d->pipe) piperamp(d->pipe, seekfade, rampof(p->seekfade, d->service->config->fade), true);
  d->seeking = false;
  d->lost_ms = -1;
  seekat(d, to);
@@ -151,7 +151,7 @@ void deckapply(Deck *d, plr *next) {
  if(rewired) rewire(d);
  if(d->pipe) tune(d, old);
  if(sought) {
-  const unsigned ramp = rampof(next->seekfade, config->seekramp);
+  const unsigned ramp = rampof(next->seekfade, config->fade);
   d->seek_ms = next->seekto;
   if(ramp && d->pipe && !d->eof && d->status.ready && !next->paused && !rewired && d->seek_ms != next->track->view.length_ms) {
    if(!d->seeking) {
@@ -168,7 +168,7 @@ void deckapply(Deck *d, plr *next) {
  if(trimmed && d->pipe) trim(d);
  const bool jumped = swapped || rewired || sought || trimmed;
  if(toggled || (jumped && d->pausing)) {
-  const unsigned ramp = rampof(next->pausefade, config->pauseramp);
+  const unsigned ramp = rampof(next->pausefade, config->fade);
   const bool fade = ramp && !jumped && d->pipe && !d->eof && d->status.ready;
   if(!next->paused) {
    d->pausing = false;

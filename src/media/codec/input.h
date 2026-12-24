@@ -15,7 +15,6 @@ struct mediain {
  const inops *ops;
  stopflag *cancel;
  uint64_t position;
- int64_t deadline_ns;
 };
 mediastatus iocheck(const mediain *input);
 mediastatus ioexact(mediain *input, uint8_t *buffer, size_t count);

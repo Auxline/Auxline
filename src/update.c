@@ -21,10 +21,10 @@ static void newdev(char told[8]) {
  httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/commits/dev", "Accept: application/vnd.github.sha");
  if(!body) return;
  const strview latest = replytext(body);
- const bool fresh = latest.size >= 7 && !textstarts(latest, git_rev) && !textstarts(latest, *told ? told : git_rev);
+ const bool fresh = latest.size >= 7 && !textstarts(latest, gitrev) && !textstarts(latest, *told ? told : gitrev);
  if(fresh) memcpy(told, latest.data, 7);
  replyfree(body);
- if(fresh) logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", git_rev, told, git_rev, told);
+ if(fresh) logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", gitrev, told, gitrev, told);
 }
 static void newtag(unsigned long told[3]) {
  httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/releases/latest", "Accept: application/vnd.github+json");
@@ -35,7 +35,7 @@ static void newtag(unsigned long told[3]) {
  const bool ok = tag && sscanf(tag, "v%lu.%lu.%lu", &latest[0], &latest[1], &latest[2]) == 3;
  jfree(doc);
  if(!ok) return;
- const unsigned long now[3] = {version_major, version_minor, version_patch};
+ const unsigned long now[3] = {vernum};
  size_t part = 0;
  while(part < 2 && latest[part] == now[part]) ++part;
  if(latest[part] <= now[part] || !memcmp(latest, told, sizeof(latest))) return;

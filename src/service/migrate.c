@@ -17,7 +17,6 @@ typedef struct migration {
  uint64_t rev, voicegen, seekgen;
  int64_t until, position;
 } migration;
-static bool stopping(const void *s) { return atomic_load_explicit(&((const Service *)s)->stopping, memory_order_relaxed); }
 static unsigned remote(migration *m, bool patch, httpreply **out, int64_t until) {
  const strview password = textfrom(m->password);
  const webreq req = {.url = &m->url,
@@ -75,10 +74,7 @@ void migrateend(Service *s, unsigned status, const char *text) {
 static void addsettings(json *b, const plr *p) {
  add(b, "{\"track\":{\"encoded\":");
  quote(b, p->track->encoded);
- if(p->track->dub.size) {
-  add(b, ",\"audioTrackId\":");
-  quote(b, p->track->dub);
- }
+ if(p->track->dub.size) { pair(b, "audioTrackId", p->track->dub); }
  if(p->userdata.size) {
   add(b, ",\"userData\":");
   raw(b, p->userdata);
@@ -101,12 +97,9 @@ static void addsettings(json *b, const plr *p) {
 static void addstart(json *b, const plr *p) {
  add(b, "{\"paused\":false,\"position\":%" PRId64 ",\"voice\":{\"token\":", p->position_ms);
  quote(b, p->voice->token);
- add(b, ",\"endpoint\":");
- quote(b, p->voice->endpoint);
- add(b, ",\"sessionId\":");
- quote(b, p->voice->session);
- add(b, ",\"channelId\":");
- quote(b, p->voice->channel);
+ pair(b, "endpoint", p->voice->endpoint);
+ pair(b, "sessionId", p->voice->session);
+ pair(b, "channelId", p->voice->channel);
  add(b, "}}");
 }
 static void change(Service *s, player *p, bool hangup) {

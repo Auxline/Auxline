@@ -61,10 +61,7 @@ static void openudp(voiceconn *v, jval *d, int64_t now) {
  v->udp = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
  setsockopt(v->udp, SOL_SOCKET, SO_RCVBUF, &(int){0}, sizeof(int));
  inet_pton(AF_INET, ip, &to.sin_addr);
- if(connect(v->udp, (const struct sockaddr *)&to, sizeof(to))) {
-  v->fault = "udp transport";
-  return;
- }
+ connect(v->udp, (const struct sockaddr *)&to, sizeof(to));
  voicewatch(v->udp, EPOLLIN, v);
  v->probing = true;
  v->nextprobe = now;
@@ -126,7 +123,7 @@ static void onjson(voiceconn *v, strview text, int64_t now) {
 }
 static void onmessage(voiceconn *v, uint8_t opcode, strview data, int64_t now) {
  if(opcode == 1) onjson(v, data, now);
- else if(data.size >= 3) {
+ else {
   const uint8_t *p = (const uint8_t *)data.data;
   v->seq = readbe16(p);
   daveread(v->dave, p[2], p + 3, data.size - 3);
@@ -179,7 +176,7 @@ void gwstep(voiceconn *v, int64_t now) {
   strview data;
   const webrc r = wsread(v->ws, &opcode, &data);
   if(r == wcmessage) onmessage(v, opcode, data, now);
-  else if(r == wcreading || r == wcwriting) v->io = false;
+  else if(r == wcreading) v->io = false;
   else if(r != wcpong) {
    if(r == wcclose && data.size >= 2) v->closecode = readbe16((const uint8_t *)data.data);
    v->dead = voicedead(v->closecode);

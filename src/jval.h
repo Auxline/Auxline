@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 typedef enum : uint8_t { jnull, jfalse, jtrue, juint, jsint, jreal, jstr, jarr, jobj } jtag;
 typedef struct jval {
@@ -22,9 +23,8 @@ typedef struct jdoc {
 void jfree(jdoc *doc);
 [[nodiscard]] char *jwrite(const jval *value, size_t *size);
 void jraw(const jval *v);
-double jrawnum(const jval *v);
+char *utf8(char *out, uint32_t cp);
 static inline jval *jroot(const jdoc *doc) { return doc ? doc->root : nullptr; }
-static inline jtag jkind(const jval *v) { return v ? (jtag)(v->tag & 15) : jnull; }
 static inline size_t jlen(const jval *v) {
  if(v && (v->tag & 16) && (v->tag & 15) == jstr) jraw(v);
  return v ? (size_t)(v->tag >> 8 & 0xffffff) : 0;
@@ -53,7 +53,7 @@ static inline int64_t jintv(const jval *v) {
  return (int64_t)(neg ? 0 - n : n);
 }
 static inline int jinti(const jval *v) { return (int)jintv(v); }
-static inline double jnum(const jval *v) { return jisnum(v) ? jrawnum(v) : 0; }
+static inline double jnum(const jval *v) { return jisnum(v) ? strtod(v->s, nullptr) : 0; }
 static inline const char *jstrv(const jval *v) {
  if(jisstr(v) && v->tag & 16) jraw(v);
  return jisstr(v) ? v->s : nullptr;
@@ -86,5 +86,3 @@ static inline jval *jget(const jval *v, const char *key) {
 }
 static inline bool jeq(const jval *a, const jval *b) { return jlen(a) == jlen(b) && !memcmp(a->s, b->s, jlen(a)); }
 #define jarr_foreach(arr, idx, max, val) for((idx) = 0, (max) = jarrsize(arr), (val) = jfirst(arr); (idx) < (max); ++(idx), (val) = jnext(val))
-#define jobj_foreach(obj, idx, max, key, val) \
- for((idx) = 0, (max) = jobjsize(obj), (key) = jfirst(obj), (val) = (key) ? (key) + 1 : nullptr; (idx) < (max); ++(idx), (key) = jnext(val), (val) = (key) ? (key) + 1 : nullptr)

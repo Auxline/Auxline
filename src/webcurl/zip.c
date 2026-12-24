@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "webcurl.h"
 #include <string.h>
-enum { literal = 64, over = 128, wordbits = 10, offsetbits = 8, sizebits = 7 };
+enum { literal = 64, over = 128, wordbits = 10, offsetbits = 8 };
 enum { magic, header, block, plain, sizes, lengths, symbols, ended };
 static uint32_t entry(unsigned kind, unsigned s, unsigned bits) {
  unsigned more = 0;
  if(kind == wordbits && s > 255) {
   s -= 257;
-  if(s > 28) return s + 1 ? 0 : over | bits << 8 | bits;
+  if(s > 28) return over | bits << 8 | bits;
   if(s == 28) s = 258;
   else {
    if(s > 7) {
@@ -17,7 +17,6 @@ static uint32_t entry(unsigned kind, unsigned s, unsigned bits) {
    s += 3;
   }
  } else if(kind == offsetbits) {
-  if(s > 29) return 0;
   if(s > 3) {
    more = (s >> 1) - 1;
    s = (2 + (s & 1)) << more;
@@ -59,11 +58,10 @@ static void build(codes *c, uint32_t *fast, unsigned kind, const uint8_t *size, 
  return 0;
 }
 static inline unsigned extra(uint32_t e, uint64_t bits) { return (e >> 16) + (unsigned)((bits & ((1ULL << (e & 63)) - 1)) >> (e >> 8 & 15)); }
-webrc unzip(zip *z, strview part, httpreply *r) {
+void unzip(zip *z, strview part, httpreply *r) {
  const uint8_t *in = (const uint8_t *)part.data, *end = in + part.size;
  uint64_t bits = z->bits;
  unsigned n = z->n;
- webrc rc = wcbody;
 #define fill() \
  if(end - in >= 8) { \
   uint64_t word; \
@@ -81,32 +79,13 @@ webrc unzip(zip *z, strview part, httpreply *r) {
   switch(z->stage) {
   case magic:
    need(32);
-   z->flags = (uint8_t)(bits >> 24);
-   z->left = 6;
    take(32);
    z->stage = header;
    break;
   case header:
-   if(z->left) {
-    need(8);
-    --z->left;
-    take(8);
-   } else if(z->flags & 4) {
-    need(16);
-    z->left = bits & 65535;
-    z->flags ^= 4;
-    take(16);
-   } else if(z->flags & 24) {
-    need(8);
-    if(!(bits & 255)) z->flags ^= z->flags & 8 ? 8 : 16;
-    take(8);
-   } else {
-    if(z->flags & 2) {
-     need(16);
-     take(16);
-    }
-    z->stage = block;
-   }
+   need(48);
+   take(48);
+   z->stage = block;
    break;
   case block: {
    if(z->last) {
@@ -118,7 +97,6 @@ webrc unzip(zip *z, strview part, httpreply *r) {
    z->last = bits & 1;
    z->left = 0;
    take(3);
-   if(kind == 3) goto bad;
    z->stage = (uint8_t[]){plain, symbols, sizes}[kind];
    if(kind == 1) {
     for(unsigned i = 0; i < 320; ++i) z->size[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : i < 288 ? 8 : 5;
@@ -168,19 +146,16 @@ webrc unzip(zip *z, strview part, httpreply *r) {
     z->size[(const uint8_t[]){16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}[z->at]] = bits & 7;
     take(3);
    }
-   build(&z->offsets, z->fastoffsets, sizebits, z->size, 19);
+   build(&z->offsets, z->fastoffsets, 7, z->size, 19);
    z->at = 0;
    z->stage = lengths;
    break;
   case lengths:
    while(z->at < z->total) {
     fill();
-    const uint32_t e = z->fastoffsets[bits & ((1 << sizebits) - 1)];
+    const uint32_t e = z->fastoffsets[bits & 127];
     const unsigned used = e & 15, size = e >> 16;
-    if(!e || used > n) {
-     need(14);
-     goto bad;
-    }
+    if(!e || used > n) goto done;
     if(size < 16) {
      z->size[z->at++] = (uint8_t)size;
      take(used);
@@ -188,7 +163,6 @@ webrc unzip(zip *z, strview part, httpreply *r) {
     }
     const unsigned more = size == 16 ? 2 : size == 17 ? 3 : 7, count = (size == 18 ? 11 : 3) + (unsigned)(bits >> used & ((1U << more) - 1));
     need(used + more);
-    if(z->at + count > z->total || (size == 16 && !z->at)) goto bad;
     memset(z->size + z->at, size == 16 ? z->size[z->at - 1] : 0, count);
     z->at += count;
     take(used + more);
@@ -227,10 +201,7 @@ webrc unzip(zip *z, strview part, httpreply *r) {
     if(!e) e = slow(&z->words, wordbits, bits);
     const unsigned used = e & (e & literal ? 15 : 63);
     r->size = (size_t)(to - r->data);
-    if(!e || used > n) {
-     need(20);
-     goto bad;
-    }
+    if(!e || used > n) goto done;
     if(e & literal) {
      *to++ = (uint8_t)(e >> 16);
      take(used);
@@ -245,14 +216,10 @@ webrc unzip(zip *z, strview part, httpreply *r) {
     uint32_t o = z->fastoffsets[rest & ((1 << offsetbits) - 1)];
     if(!o) o = slow(&z->offsets, offsetbits, rest);
     const unsigned both = used + (o & 63);
-    if(!o || both > n) {
-     need(48);
-     goto bad;
-    }
+    if(!o || both > n) goto done;
     size_t back = extra(o, rest);
     uint8_t *stop = to + extra(e, bits);
     take(both);
-    if(back > r->size) goto bad;
     const uint8_t *from = to - back;
     for(; back < 16 && to < stop; back *= 2) {
      uint8_t some[16];
@@ -268,10 +235,7 @@ webrc unzip(zip *z, strview part, httpreply *r) {
   default: goto done;
   }
  }
-bad:
- rc = wcinvalid;
 done:
  z->bits = bits;
  z->n = n;
- return rc;
 }
