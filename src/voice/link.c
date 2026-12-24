@@ -91,22 +91,17 @@ static int loop(void *) {
 void voicepoke(voiceconn *v) {
  if(!atomic_exchange_explicit(&v->woken, true, memory_order_acq_rel)) eventfd_write(bell, 1);
 }
-static bool boot(void) {
- static bool up;
- if(!poller) {
-  poller = epoll_create1(EPOLL_CLOEXEC);
-  bell = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  voicewatch(bell, EPOLLIN, nullptr);
- }
+static void boot(void) {
  thrd_t thread;
- if(up) return true;
- if(thrd_create(&thread, loop, nullptr) != thrd_success) return false;
+ if(poller) return;
+ poller = epoll_create1(EPOLL_CLOEXEC);
+ bell = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+ voicewatch(bell, EPOLLIN, nullptr);
+ thrd_create(&thread, loop, nullptr);
  thrd_detach(thread);
- return up = true;
 }
 voiceconn *voiceopen(wake *w) {
  voiceconn *v = calloc(1, sizeof(*v));
- if(!v) return nullptr;
  v->wake = w;
  v->udp = -1;
  v->end_ms = -1;
@@ -115,15 +110,11 @@ voiceconn *voiceopen(wake *w) {
  randbytes((uint8_t *)&v->sequence, sizeof(v->sequence));
  randbytes((uint8_t *)&v->timestamp, sizeof(v->timestamp));
  mtx_lock(&lock);
- const bool up = boot();
- if(up) {
-  v->next = joining;
-  joining = v;
- }
+ boot();
+ v->next = joining;
+ joining = v;
  mtx_unlock(&lock);
- if(up) return v;
- free(v);
- return nullptr;
+ return v;
 }
 static void redial(voiceconn *v, char *identify) {
  free(v->identify);
@@ -134,24 +125,15 @@ static void redial(voiceconn *v, char *identify) {
  mtx_unlock(&v->lock);
  voicepoke(v);
 }
-bool voicedial(voiceconn *v, const voicecreds *c) {
- uint64_t user, channel;
- weburl url;
- char text[sizeof(v->url)];
- snprintf(text, sizeof(text), "https://%.*s/?v=8", (int)c->endpoint.size, c->endpoint.data);
- if(!asciiuint(c->user.data, c->user.size, 10, UINT64_MAX, &user) || !asciiuint(c->channel.data, c->channel.size, 10, UINT64_MAX, &channel) || !urlparse(textfrom(text), &url))
-  return false;
- char *identify = nullptr;
- if(asprintf(&identify, "{\"op\":0,\"d\":{\"max_dave_protocol_version\":1,\"server_id\":\"%.*s\",\"user_id\":\"%.*s\",\"session_id\":\"%.*s\",\"token\":\"%.*s\"}}",
-             (int)c->guild.size, c->guild.data, (int)c->user.size, c->user.data, (int)c->session.size, c->session.data, (int)c->token.size, c->token.data) < 0)
-  identify = nullptr;
- if(!identify) return false;
+void voicedial(voiceconn *v, const voicecreds *c) {
+ char *identify;
+ asprintf(&identify, "{\"op\":0,\"d\":{\"max_dave_protocol_version\":1,\"server_id\":\"%.*s\",\"user_id\":\"%.*s\",\"session_id\":\"%.*s\",\"token\":\"%.*s\"}}",
+          (int)c->guild.size, c->guild.data, (int)c->user.size, c->user.data, (int)c->session.size, c->session.data, (int)c->token.size, c->token.data);
  mtx_lock(&v->lock);
- memcpy(v->url, text, sizeof(text));
- v->user = user;
- v->channel = channel;
+ snprintf(v->url, sizeof(v->url), "https://%.*s/?v=8", (int)c->endpoint.size, c->endpoint.data);
+ asciiuint(c->user.data, c->user.size, 10, UINT64_MAX, &v->user);
+ asciiuint(c->channel.data, c->channel.size, 10, UINT64_MAX, &v->channel);
  redial(v, identify);
- return true;
 }
 void voicehangup(voiceconn *v) {
  mtx_lock(&v->lock);

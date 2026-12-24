@@ -43,7 +43,7 @@ stutterlog stuttered(voiceconn *v) {
  return report;
 }
 static bool packet(voiceconn *v, const char *opus, size_t size, int64_t at) {
- uint8_t p[12 + opusmost + 64], nonce[24] = {};
+ uint8_t p[12 + opusmost + 64], nonce[12] = {};
  const int64_t gap = v->rtpclock ? at - v->rtpclock : 0;
  if(gap >= slot_ns * 2) v->timestamp += ((uint32_t)((gap + slot_ns / 2) / slot_ns) - 1) * framesamples;
  v->rtpclock = at;

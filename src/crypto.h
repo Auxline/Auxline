@@ -21,17 +21,15 @@ void hmac256(uint8_t out[32], const uint8_t key[32], const uint8_t *data, size_t
 void hkdf(uint8_t *out, size_t n, const uint8_t secret[32], const uint8_t *info, size_t infolen);
 size_t base64enc(uint8_t *out, const uint8_t *data, size_t n);
 void base64dec(uint8_t *out, size_t *outlen, const uint8_t *data, size_t n);
-enum { aesgcm, xchacha };
 typedef uint8_t b16 [[gnu::vector_size(16)]];
 typedef uint64_t two [[gnu::vector_size(16)]];
 typedef struct {
- b16 rk[11];
+ b16 rk[15];
  two h[4];
- uint8_t key[32];
- int kind;
+ int rounds;
  size_t tag;
 } aead;
-void aeadinit(aead *a, int kind, const uint8_t *key, size_t tag);
+void aeadinit(aead *a, const uint8_t *key, size_t size, size_t tag);
 size_t aeadseal(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n, const uint8_t *ad, size_t adlen);
 size_t aeadopen(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n);
 typedef struct {

@@ -32,7 +32,7 @@ typedef struct voicestat {
 typedef struct packettotals { uint64_t sent, lost; } packettotals;
 packettotals voicetotals(void);
 [[nodiscard]] voiceconn *voiceopen(wake *w);
-bool voicedial(voiceconn *v, const voicecreds *c);
+void voicedial(voiceconn *v, const voicecreds *c);
 void voicehangup(voiceconn *v);
 bool voiceclosed(voiceconn *v);
 void voicefree(voiceconn *v);

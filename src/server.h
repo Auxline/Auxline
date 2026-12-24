@@ -10,7 +10,7 @@ typedef struct wsreq {
 } wsreq;
 void replysend(wsreply *reply, unsigned status, const char *mime, strview body);
 void replyabort(wsreply *reply, void (*abort)(void *data), void *data);
-bool wssend(wsserver *s, uint64_t id, strview text);
+void wssend(wsserver *s, uint64_t id, strview text);
 void wswake(wsserver *s);
 [[nodiscard]] wsserver *servernew(const char *host, unsigned port, struct Service *service);
 void serverrun(wsserver *s);

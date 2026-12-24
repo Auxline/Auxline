@@ -54,6 +54,6 @@ static int check(void *) {
 }
 void updatecheck(void) {
  thrd_t thread;
- if(thrd_create(&thread, check, nullptr) != thrd_success) return;
+ thrd_create(&thread, check, nullptr);
  thrd_detach(thread);
 }

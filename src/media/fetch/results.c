@@ -12,47 +12,37 @@ static void *room(results *r, size_t size) {
  if(!b || size > b->cap - b->used) {
   const size_t cap = size > 4096 ? size : 4096;
   b = malloc(sizeof(*b) + cap);
-  if(!b) return nullptr;
   *b = (block){.next = r->blocks, .cap = cap};
   r->blocks = b;
  }
  b->used += size;
  return b->data + b->used - size;
 }
-static bool keep(results *r, strview *text) {
- char *copy = text->size ? room(r, text->size + 1) : nullptr;
- if(text->size && !copy) return false;
- *text = copy ? textcopyz(copy, *text) : (strview){};
- return true;
-}
+static void keep(results *r, strview *text) { *text = text->size ? textcopyz(room(r, text->size + 1), *text) : (strview){}; }
 results *resultsnew(loadkind type) {
  results *r = malloc(sizeof(*r));
- if(r) *r = (results){.type = type, .selected = -1};
+ *r = (results){.type = type, .selected = -1};
  return r;
 }
-bool setlist(results *r, const listinfo *list) {
+void setlist(results *r, const listinfo *list) {
  listinfo *c = &r->list;
  *c = *list;
- return keep(r, &c->name) && keep(r, &c->identifier) && keep(r, &c->uri) && keep(r, &c->artworkurl) && keep(r, &c->author) && keep(r, &c->authorurl);
+ strview *texts[] = {&c->name, &c->identifier, &c->uri, &c->artworkurl, &c->author, &c->authorurl};
+ for(size_t i = 0; i < _Countof(texts); ++i) keep(r, texts[i]);
 }
-bool addtrack(results *r, const trackref *track) {
- if(r->count == r->cap) {
-  trackref *tracks = growarray(r->tracks, &r->cap, r->count + 1, 8, sizeof(*tracks));
-  if(!tracks) return false;
-  r->tracks = tracks;
- }
- trackref *t = &r->tracks[r->count];
+void addtrack(results *r, const trackref *track) {
+ if(r->count == r->cap) r->tracks = growarray(r->tracks, &r->cap, r->count + 1, 8, sizeof(*r->tracks));
+ trackref *t = &r->tracks[r->count++];
  *t = *track;
- if(!keep(r, &t->title) || !keep(r, &t->author) || !keep(r, &t->identifier) || !keep(r, &t->uri) || !keep(r, &t->artworkurl) || !keep(r, &t->isrc)) return false;
+ strview *texts[] = {&t->title, &t->author, &t->identifier, &t->uri, &t->artworkurl, &t->isrc};
+ for(size_t i = 0; i < _Countof(texts); ++i) keep(r, texts[i]);
  trackopt *options = room(r, track->trackcount * sizeof(*options));
- if(!options) return false;
  for(size_t i = 0; i < track->trackcount; ++i) {
   options[i] = track->audiotracks[i];
-  if(!keep(r, &options[i].id) || !keep(r, &options[i].name)) return false;
+  keep(r, &options[i].id);
+  keep(r, &options[i].name);
  }
  t->audiotracks = options;
- ++r->count;
- return true;
 }
 bool hasid(const results *r, strview id) {
  size_t i = 0;

@@ -64,7 +64,7 @@ static void rekey(tls *t, bool in) {
  uint8_t key[16];
  expand(in ? t->secretin : t->secretout, "key", nullptr, 0, key, 16);
  expand(in ? t->secretin : t->secretout, "iv", nullptr, 0, in ? t->ivin : t->ivout, 12);
- aeadinit(in ? &t->in : &t->out, aesgcm, key, 16);
+ aeadinit(in ? &t->in : &t->out, key, 16, 16);
  if(in) t->seqin = 0;
  else t->seqout = 0;
 }

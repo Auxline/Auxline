@@ -118,17 +118,16 @@ void loadtracks(Service *s, const wsreq *req, wsreply *reply) {
   replyerror(reply, 400, "missing or invalid identifier", req->path);
   return;
  }
- const bool known = cataloghit(id, &source);
- loadjob *l = known ? malloc(sizeof(*l) + id.size + 1) : nullptr;
- if(!l) {
+ if(!cataloghit(id, &source)) {
   json b = {};
-  s->rejected += !known;
+  ++s->rejected;
   addload(&b, nullptr);
   replyjson(reply, &b);
   return;
  }
+ loadjob *l = malloc(sizeof(*l) + id.size + 1);
  *l =
- (loadjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .source = source, .status = cancelled, .why = "out of memory", .begun = mono_ms(), .size = id.size};
+ (loadjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .source = source, .status = cancelled, .why = "load failed", .begun = mono_ms(), .size = id.size};
  textcopyz(l->id, id);
  ++s->accepted;
  replyabort(reply, gone, l);

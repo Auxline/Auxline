@@ -66,14 +66,7 @@ static double real(webm *d, const ebml *e) {
  return e->end - e->data == 4 ? (double)narrow : wide;
 }
 static void note(webm *d, uint64_t time, uint64_t at) {
- if(d->count == d->cap) {
-  cue *cues = growarray(d->cues, &d->cap, d->count + 1, 16, sizeof(*cues));
-  if(!cues) {
-   d->fail = nomemory;
-   return;
-  }
-  d->cues = cues;
- }
+ if(d->count == d->cap) d->cues = growarray(d->cues, &d->cap, d->count + 1, 16, sizeof(*d->cues));
  d->cues[d->count++] = (cue){time, at};
 }
 static bool opushead(webm *d, const uint8_t *h, size_t n, mediainfo *info) {
@@ -128,10 +121,8 @@ static mediastatus webmnext(void *state, packetview *packet) {
   if(!data || left < n) {
    if(n > d->room) {
     free(d->block);
-    d->block = malloc(n);
-    d->room = d->block ? n : 0;
+    d->block = malloc(d->room = n);
    }
-   if(!d->room) return nomemory;
    take(d, d->block, n);
    data = d->block;
   }

@@ -36,7 +36,7 @@ static bool parseid(strview id, uint64_t *band, uint64_t *track) {
 static jdoc *attribute(strview html, const char *open) {
  const strview raw = between(html, open, "\"");
  char *text = malloc(raw.size + 8);
- jdoc *doc = text ? jsonparse(htmldecode(raw, text, raw.size + 8)) : nullptr;
+ jdoc *doc = jsonparse(htmldecode(raw, text, raw.size + 8));
  free(text);
  return doc;
 }

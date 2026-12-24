@@ -86,7 +86,7 @@ int piperamping(const mediapipe *p, enum rampkind kind);
 void pipevolume(mediapipe *p, int volume);
 void pipebitrate(mediapipe *p, int bitrate);
 void pipesmooth(mediapipe *p, unsigned frames);
-bool pipefilters(mediapipe *p, const filterset *v);
+void pipefilters(mediapipe *p, const filterset *v);
 void levelson(mediapipe *p, bool on);
 [[nodiscard]] const metersnap *levelstake(mediapipe *p);
 void pipefree(mediapipe *p);

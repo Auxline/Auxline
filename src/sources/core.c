@@ -74,7 +74,7 @@ jdoc *pulljson(src *s, fetchreq q, long *code) {
 }
 bool begin(src *s, loadkind kind) {
  s->list = resultsnew(kind);
- return s->list || lose(s, nomemory, "out of memory");
+ return true;
 }
 bool addsong(src *s, trackref t) {
  if(!t.identifier.size || !t.title.size || !t.author.size || t.length_ms <= 0) return true;
@@ -83,14 +83,16 @@ bool addsong(src *s, trackref t) {
  t.seekable = true;
  if(t.isrc.size != 12) t.isrc = (strview){};
  if(!textstarts(t.artworkurl, "https://")) t.artworkurl = (strview){};
- return addtrack(s->list, &t) || lose(s, nomemory, "out of memory");
+ addtrack(s->list, &t);
+ return true;
 }
 bool addlist(src *s, strview name, listinfo c, bool partial) {
  c.name = name;
  c.sourcename = s->entry->name;
  if(!textstarts(c.artworkurl, "https://")) c.artworkurl = (strview){};
  s->list->partial = partial;
- return setlist(s->list, &c) || lose(s, nomemory, "out of memory");
+ setlist(s->list, &c);
+ return true;
 }
 int64_t clock_ms(strview text) {
  int64_t total = 0, n = 0;
@@ -125,9 +127,8 @@ strview biggest(jval *images, const char *width) {
  return best;
 }
 bool publish(src *s, strview url, bool hls) {
- char *copy = url.size ? malloc(url.size + 1) : nullptr;
- if(!copy) return url.size ? lose(s, nomemory, "out of memory") : unsupported(s, "no public stream");
- s->media->url = textcopyz(copy, url);
+ if(!url.size) return unsupported(s, "no public stream");
+ s->media->url = textcopyz(malloc(url.size + 1), url);
  s->media->hls = hls;
  return true;
 }
@@ -164,14 +165,13 @@ void pullall(src *s, size_t count, void (*run)(src *s, size_t i, void *data), vo
  lane lanes[8];
  thrd_t threads[8];
  const size_t n = count < 8 ? count : 8;
- size_t started = 0;
  for(size_t i = 0; i < n; ++i) {
   lanes[i] = (lane){.s = *s, .at = i, .step = n, .count = count, .run = run, .data = data};
   lanes[i].s.why = &lanes[i].why;
-  if(i + 1 == n || thrd_create(&threads[started], drive, &lanes[i]) != thrd_success) drive(&lanes[i]);
-  else ++started;
+  if(i + 1 < n) thrd_create(&threads[i], drive, &lanes[i]);
+  else drive(&lanes[i]);
  }
- for(size_t i = 0; i < started; ++i) thrd_join(threads[i], nullptr);
+ for(size_t i = 0; i + 1 < n; ++i) thrd_join(threads[i], nullptr);
 }
 static mediastatus finish(const src *s, bool ok) {
  if(ok) return mediaok;

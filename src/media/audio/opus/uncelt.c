@@ -8,7 +8,7 @@ void wbreset(struct nocelt *s) {
 }
 struct nocelt *wbcreate(void) {
  struct nocelt *s = malloc(sizeof *s);
- if(s) wbreset(s);
+ wbreset(s);
  return s;
 }
 [[gnu::noinline]] static bool tomono(struct nocelt *s, const uint8_t *packet, const struct nopacket *parsed, float *output, int n) {

@@ -58,16 +58,12 @@ static int earlier(const void *a, const void *b) {
  const lyricsline *l = a, *r = b;
  return l->time != r->time ? (l->time > r->time) - (l->time < r->time) : (l->text > r->text) - (l->text < r->text);
 }
-static bool split(lyrics *out, const char *text, int64_t length_ms) {
+static void split(lyrics *out, const char *text, int64_t length_ms) {
  size_t cap = 0;
  while(*text) {
   const size_t first = out->count;
   for(int64_t time; stamp(&text, &time);) {
-   if(out->count == cap) {
-    lyricsline *lines = growarray(out->lines, &cap, cap + 1, 32, sizeof(*lines));
-    if(!lines) return false;
-    out->lines = lines;
-   }
+   if(out->count == cap) out->lines = growarray(out->lines, &cap, cap + 1, 32, sizeof(*out->lines));
    out->lines[out->count++] = (lyricsline){.time = time};
   }
   text += strspn(text, " ");
@@ -81,12 +77,12 @@ static bool split(lyrics *out, const char *text, int64_t length_ms) {
  }
  qsort(out->lines, out->count, sizeof(*out->lines), earlier);
  while(out->count && out->lines[out->count - 1].time > length_ms) --out->count;
- return true;
 }
 static unsigned format(lyrics *out, jval *root, int64_t length_ms) {
  jval *plain = jget(root, "plainLyrics");
  const char *synced = jstrv(jget(root, "syncedLyrics"));
- if(!jisobj(root) || (synced && !split(out, synced, length_ms))) return 502;
+ if(!jisobj(root)) return 502;
+ if(synced) split(out, synced, length_ms);
  if(jistrue(jget(root, "instrumental")) || (!out->count && !jlen(plain))) return 204;
  json *b = &out->body;
  add(b, "{\"sourceName\":\"lrclib\",\"provider\":\"lrclib\",\"text\":");
@@ -103,7 +99,7 @@ static unsigned format(lyrics *out, jval *root, int64_t length_ms) {
   l->size = b->size - l->at;
  }
  add(b, "],\"plugin\":{}}");
- return b->data ? 200 : 502;
+ return 200;
 }
 static bool stopping(void *s) { return atomic_load_explicit(&((Service *)s)->stopping, memory_order_relaxed); }
 static void work(job *j) {
@@ -159,9 +155,9 @@ static void done(job *j) {
  free(l);
 }
 static unsigned start(Service *s, const trackref *t, wsreply *reply, uint64_t *id) {
- if(t->stream || !t->title.size || !t->author.size || t->length_ms < 1000 || t->length_ms > 3'600'000) return 204;
- lyricsjob *l = mono_ms() < s->lyricswait ? nullptr : malloc(sizeof(*l));
- if(!l) return 503;
+ if(!t->title.size || !t->author.size || t->length_ms < 1000 || t->length_ms > 3'600'000) return 204;
+ if(mono_ms() < s->lyricswait) return 503;
+ lyricsjob *l = malloc(sizeof(*l));
  *l = (lyricsjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .id = *id = ++s->lyricsids, .length_ms = t->length_ms, .status = 503};
  size_t n = (size_t)snprintf(l->url, sizeof(l->url), "https://lrclib.net/api/get?duration=%" PRId64 "&track_name=", (t->length_ms + 500) / 1000);
  const bool ok = urlencode(l->url, sizeof(l->url) - 16, &n, t->title);
@@ -184,7 +180,7 @@ void lyricsload(Service *s, const wsreq *req, wsreply *reply) {
  if(status != 200) answer(reply, status, nullptr);
  free(track);
 }
-unsigned lyricssub(Service *s, player *p, bool on) {
+void lyricssub(Service *s, player *p, bool on) {
  if(!on) {
   lyricsfree(p->lyrics);
   p->lyrics = nullptr;
@@ -193,7 +189,6 @@ unsigned lyricssub(Service *s, player *p, bool on) {
   p->lyrics = calloc(1, sizeof(*p->lyrics));
   servicewake(s);
  }
- return !on || p->lyrics ? 204 : 500;
 }
 static size_t lineat(const lyrics *l, int64_t position) {
  size_t n = 0;

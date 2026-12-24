@@ -5,11 +5,9 @@
 #include "webcurl.h"
 wslink *wsopen(webconn *c) {
  wslink *l = malloc(sizeof(*l));
- if(l) {
-  *l = (wslink){.stream = c->stream, .client = !c->server, .in = c->buf, .incap = c->cap, .pos = c->pos, .len = c->len};
-  c->stream = nullptr;
-  c->buf = nullptr;
- }
+ *l = (wslink){.stream = c->stream, .client = !c->server, .in = c->buf, .incap = c->cap, .pos = c->pos, .len = c->len};
+ c->stream = nullptr;
+ c->buf = nullptr;
  httpfree(c);
  return l;
 }
@@ -24,16 +22,14 @@ static void mask(uint8_t *data, size_t n) {
  const uint8_t *key = data - 4;
  for(size_t i = 0; i < n; ++i) data[i] ^= key[i & 3];
 }
-bool wsput(wslink *l, uint8_t opcode, const void *data, size_t n) {
- if(l->closing) return true;
+void wsput(wslink *l, uint8_t opcode, const void *data, size_t n) {
+ if(l->closing) return;
  const size_t wide = n < 126 ? 0 : n < 65536 ? 2 : 8, need = 2 + wide + (l->client ? 4 : 0) + n;
  if(l->tail + need > l->outcap) {
   l->tail -= l->head;
   memmove(l->out, l->out + l->head, l->tail);
   l->head = 0;
-  uint8_t *out = growarray(l->out, &l->outcap, l->tail + need, 512, 1);
-  if(!out) return false;
-  l->out = out;
+  l->out = growarray(l->out, &l->outcap, l->tail + need, 512, 1);
  }
  uint8_t *p = l->out + l->tail;
  l->tail += need;
@@ -47,7 +43,6 @@ bool wsput(wslink *l, uint8_t opcode, const void *data, size_t n) {
  memcpy(p, data, n);
  if(l->client) mask(p, n);
  l->closing = opcode == 8;
- return true;
 }
 webrc wsflush(wslink *l) {
  while(l->head < l->tail) {
@@ -104,11 +99,7 @@ webrc wsread(wslink *l, uint8_t *opcode, strview *data) {
   memmove(l->in + l->msg, h, have);
   l->pos = l->msg;
   l->len = l->msg + have;
-  if(l->pos + need > l->incap) {
-   uint8_t *in = growarray(l->in, &l->incap, l->pos + need, 1024, 1);
-   if(!in) return wcnomem;
-   l->in = in;
-  }
+  if(l->pos + need > l->incap) l->in = growarray(l->in, &l->incap, l->pos + need, 1024, 1);
   size_t n;
   const webrc r = streamread(l->stream, l->in + l->len, l->incap - l->len, &n);
   if(r != wcok) {

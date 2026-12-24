@@ -17,9 +17,8 @@ static size_t readfile(char *out) {
  FILE *file = fopen("auxline.conf", "r");
  if(!file) return errno == ENOENT ? 0 : most;
  const size_t size = fread(out, 1, most - 1, file);
- const bool bad = ferror(file);
  fclose(file);
- return bad ? most : size;
+ return size;
 }
 static bool setfilters(config *c, strview list, const char **error) {
  c->filters = 0;
@@ -55,12 +54,12 @@ static bool set(config *c, strview key, strview value, const char **error) {
  static const char *const levels[] = {"debug", "info", "warn", "error"}, *const keys[] = {"host", "password", "playback", "sources", "clients", "token", "arl", "dzkey"};
  for(size_t i = 0; i < _Countof(keys); ++i)
   if(textis(key, keys[i])) return ((const char **)c)[i] = value.data, true;
- static const char *const nums[] = {"port", "search_limit", "playlist_limit", "bitrate", "filter_ramp", "seek_ramp", "pause_ramp"}, *const flags[] = {"http", "oauth", "lyrics"};
+ static const char *const nums[] = {"port", "search_limit", "playlist_limit", "bitrate", "filter_ramp", "seek_ramp", "pause_ramp"}, *const flags[] = {"oauth", "lyrics"};
  static const unsigned caps[] = {65535, 50, -1U, opusbps, -1U, -1U, -1U};
  for(size_t i = 0; i < _Countof(nums); ++i)
   if(textis(key, nums[i])) return number(value, caps[i], &c->port + i, error);
  for(size_t i = 0; i < _Countof(flags); ++i)
-  if(textis(key, flags[i])) return (&c->http)[i] = textis(value, "true"), true;
+  if(textis(key, flags[i])) return (&c->oauth)[i] = textis(value, "true"), true;
  if(textis(key, "ipv6")) return setblock(c, value, error);
  if(textis(key, "filters")) return setfilters(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");

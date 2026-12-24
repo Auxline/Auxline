@@ -55,7 +55,7 @@ static void tune(Deck *d, const plr *old) {
  pipevolume(d->pipe, p->volume);
  if(p->bitrate) pipebitrate(d->pipe, p->bitrate);
  levelson(d->pipe, p->audiolevels);
- if((!old || memcmp(&old->filters, &p->filters, sizeof(p->filters))) && !pipefilters(d->pipe, &p->filters)) fail(d, nomemory, "could not apply filters");
+ if(!old || memcmp(&old->filters, &p->filters, sizeof(p->filters))) pipefilters(d->pipe, &p->filters);
 }
 static void load(Deck *d) {
  const plr *p = d->now;
@@ -68,7 +68,7 @@ static void load(Deck *d) {
   return;
  }
  uint32_t format = 0;
- for(int left = textis(track->sourcename, "http") ? 1 : 3; !d->pipe;) {
+ for(int left = 3; !d->pipe;) {
   const char *why = "could not load the source";
   mediain *input;
   mediastatus rc = d->pick ? mediaok : pickplay(track, nomatch, &d->cancel, &d->pick, &why);
@@ -78,8 +78,7 @@ static void load(Deck *d) {
    ++format;
   }
   if(gaveup(&d->cancel)) return;
-  if(rc != mediaok && (!--left || rc != nonetwork) &&
-     (!d->pick || track->stream || textis(track->sourcename, "http") || (rc = pickplay(track, rc, &d->cancel, &d->pick, &why), format = 0, left = 3, rc != mediaok)))
+  if(rc != mediaok && (!--left || rc != nonetwork) && (!d->pick || (rc = pickplay(track, rc, &d->cancel, &d->pick, &why), format = 0, left = 3, rc != mediaok)))
    return fail(d, rc, why);
  }
  d->report_ms = mono_ms();
@@ -124,11 +123,10 @@ static void rewire(Deck *d) {
  const plr *p = d->now;
  const voicestate *v = p->voice;
  d->status = (voicestatus){.ping_ms = -1};
- if(v && voicedial(d->voice,
-                   &(voicecreds){.user = textfrom(d->user), .guild = textfrom(p->guild), .channel = v->channel, .session = v->session, .token = v->token, .endpoint = v->endpoint}))
-  return;
- voicehangup(d->voice);
- if(v) deckemit(d, &(deckevent){.kind = trackerror, .position_ms = d->pos, .fromvoice = true, .code = badmedia, .why = "could not connect voice"});
+ if(v)
+  voicedial(d->voice,
+            &(voicecreds){.user = textfrom(d->user), .guild = textfrom(p->guild), .channel = v->channel, .session = v->session, .token = v->token, .endpoint = v->endpoint});
+ else voicehangup(d->voice);
 }
 void deckapply(Deck *d, plr *next) {
  plr *old = d->now;

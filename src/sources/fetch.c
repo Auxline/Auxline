@@ -47,7 +47,8 @@ static webrc receive(const fetchreq *q, webconn *conn, const webcheck *check, in
  for(;;) {
   strview part;
   webrc rc = webstep(conn, check, until, &part);
-  if(rc == wcbody) rc = packed ? unzip(&z, part, r) : replyadd(r, part) ? wcbody : wcnomem;
+  if(rc == wcbody && packed) rc = unzip(&z, part, r);
+  else if(rc == wcbody) replyadd(r, part);
   if(rc != wcbody) return rc;
   if(conn->head.status == 200 && enough(q, replytext(r), seen)) return wcdone;
  }
@@ -67,7 +68,6 @@ mediastatus grab(const fetchreq *q, httpreply **body, long *httpstatus, const ch
  const webcheck check = {stopped, q};
  const int64_t now = mono_ms(), wait = q->timeout_ms ? q->timeout_ms : 10000;
  httpreply *reply = calloc(1, sizeof(*reply));
- if(!reply) return blame(why, nomemory, "out of memory");
  webconn *conn = nullptr;
  defer webpark(&conn);
  webrc rc = webask(&conn, &ask, &check, now + (wait < 5000 ? wait : 5000), now + wait);
@@ -80,6 +80,5 @@ mediastatus grab(const fetchreq *q, httpreply **body, long *httpstatus, const ch
  replyfree(reply);
  if(stopped(q)) return blame(why, cancelled, "cancelled");
  if(rc == wctimeout) return blame(why, timedout, "source timed out");
- if(rc == wcnomem) return blame(why, nomemory, "out of memory");
  return blame(why, nonetwork, "source request failed");
 }

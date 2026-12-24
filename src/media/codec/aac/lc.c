@@ -527,7 +527,7 @@ aacdecoder *aacnew(uint32_t rateindex, uint32_t channels) {
  static once_flag once = ONCE_FLAG_INIT;
  call_once(&once, prepare);
  aacdecoder *d = calloc(1, sizeof(*d) + channels * sizeof(*d->past));
- if(d) *d = (aacdecoder){.rate = rateindex, .channels = channels, .seed = 0x1f2e3d4c};
+ *d = (aacdecoder){.rate = rateindex, .channels = channels, .seed = 0x1f2e3d4c};
  return d;
 }
 static bool skipconfig(bitpos *b) {

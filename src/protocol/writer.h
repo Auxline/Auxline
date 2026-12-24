@@ -5,7 +5,6 @@
 typedef struct json {
  char *data;
  size_t size, cap;
- bool bad;
 } json;
 static inline strview jsonview(const json *b) { return (strview){b->data, b->size}; }
 static inline const char *yes(bool value) { return value ? "true" : "false"; }

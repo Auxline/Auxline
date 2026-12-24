@@ -64,10 +64,6 @@ static bool readtag(const uint8_t *p, size_t n, const l3head *h, uint64_t *frame
  size_t at = 4U + (h->crc ? 2 : 0) + h->sidebytes;
  *delay = 0;
  *trim = 529;
- if(n >= 54 && !memcmp(p + 36, "VBRI", 4)) {
-  *frames = readbe32(p + 50);
-  return true;
- }
  if(n < at + 144 || (memcmp(p + at, "Xing", 4) && memcmp(p + at, "Info", 4))) return false;
  const uint32_t flags = readbe32(p + at + 4);
  at += 8;
@@ -87,17 +83,7 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
  mediastatus status = fill(m, 10);
  const uint8_t *p = m->input;
  uint64_t tag = !memcmp(p, "ID3", 3) ? 10 + ((p[6] & 127U) << 21 | (p[7] & 127U) << 14 | (p[8] & 127U) << 7 | (p[9] & 127U)) + (p[5] & 16 ? 10 : 0) : 0;
- if(status == mediaok && tag && m->size) {
-  status = go(m, tag);
-  tag = 0;
- }
- while(status == mediaok && tag) {
-  const size_t n = tag < m->have - m->used ? (size_t)tag : m->have - m->used;
-  m->used += n;
-  tag -= n;
-  if(!n) return nosource;
-  status = fill(m, 1);
- }
+ if(status == mediaok && tag) status = go(m, tag);
  l3head h;
  const uint8_t *frame = nullptr;
  for(size_t wanted = 4096; status == mediaok && !frame && wanted <= sizeof(m->input); wanted *= 4) {
@@ -109,7 +95,6 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
  m->used = (size_t)(frame - m->input);
  m->pcm = (pcmfeed){.rate = h.samplerate, .channels = h.channels, .most = step * 2, .jump = mp3jump, .more = mp3more};
  l3init(&m->layer3);
- if(!m->size) return pcmlive(&m->pcm, info);
  uint64_t frames = 0, delay = 0, trim = 0;
  m->begin = m->io->position - (m->have - m->used);
  if(readtag(frame, m->have - m->used, &h, &frames, &delay, &trim)) {

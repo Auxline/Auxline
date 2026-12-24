@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "webcurl.h"
-static bool clean(strview s) {
- for(size_t i = 0; i < s.size; ++i)
-  if(s.data[i] <= 32 || s.data[i] == 127 || s.data[i] == '\\') return false;
- return s.size;
-}
 static bool target(weburl *u, size_t at, strview path) {
  path = textsplit(&path, '#');
  if(at + path.size >= sizeof(u->target)) return false;
@@ -26,13 +21,12 @@ static bool place(weburl *u, strview s) {
  return target(u, end == s.size || s.data[end] != '/', (strview){s.data + end, s.size - end});
 }
 bool urlparse(strview s, weburl *u) {
- if(!clean(s)) return false;
  u->net = 0;
  u->tls = takeci(&s, "https://");
  return (u->tls || takeci(&s, "http://")) && place(u, s);
 }
 bool urlredirect(weburl *u, strview to) {
- if(!clean(to)) return false;
+ if(!to.size) return false;
  if(startsci(to, "http://") || startsci(to, "https://")) return urlparse(to, u);
  if(texttake(&to, "//")) return place(u, to);
  size_t at = *to.data == '/' ? 0 : strcspn(u->target, "?");
@@ -43,7 +37,7 @@ bool urlredirect(weburl *u, strview to) {
 static size_t length(const weburl *u) { return offsetof(weburl, target) + strlen(u->target) + 1; }
 weburl *urlkeep(weburl *old, const weburl *u) {
  weburl *kept = realloc(old, length(u));
- if(kept) memcpy(kept, u, length(u));
+ memcpy(kept, u, length(u));
  return kept;
 }
 weburl *urlnew(strview text) {

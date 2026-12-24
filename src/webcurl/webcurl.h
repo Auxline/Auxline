@@ -2,7 +2,7 @@
 #pragma once
 #include "clock.h"
 #include "text.h"
-typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcinvalid, wcnomem, wcbroken, wctimeout } webrc;
+typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcinvalid, wcbroken, wctimeout } webrc;
 typedef struct weburl {
  uint64_t net;
  uint16_t port;
@@ -29,7 +29,7 @@ typedef struct webhead {
  strview method, target, fields;
  uint64_t length;
  unsigned status;
- bool sized, chunked, icy;
+ bool sized, chunked;
 } webhead;
 strview httpfind(const webhead *h, const char *name);
 bool httphas(const webhead *h, const char *name, const char *token);
@@ -74,8 +74,8 @@ typedef struct httpreply {
  size_t size, cap;
 } httpreply;
 static inline strview replytext(const httpreply *r) { return (strview){(const char *)r->data, r->size}; }
-bool replyroom(httpreply *r, size_t more);
-bool replyadd(httpreply *r, strview data);
+void replyroom(httpreply *r, size_t more);
+void replyadd(httpreply *r, strview data);
 void replyfree(httpreply *r);
 typedef struct codes {
  uint32_t limit[16];
@@ -103,6 +103,6 @@ typedef struct wslink {
 } wslink;
 [[nodiscard]] wslink *wsopen(webconn *c);
 void wsfree(wslink *l);
-bool wsput(wslink *l, uint8_t opcode, const void *data, size_t n);
+void wsput(wslink *l, uint8_t opcode, const void *data, size_t n);
 webrc wsflush(wslink *l);
 webrc wsread(wslink *l, uint8_t *opcode, strview *data);

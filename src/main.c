@@ -35,7 +35,7 @@ int main(void) {
  signal(SIGINT, quit);
  signal(SIGTERM, quit);
  char version[16] = appver, clients[64] = "";
- strview names[sourceslen + 1];
+ strview names[sourceslen];
  if(!relflag) snprintf(version, sizeof(version), "dev (%.7s)", git_rev);
  logline(loginfo, "server", "auxline %s · listening on %s:%u", version, config.host, config.port);
  logline(loginfo, "server", "sources %zu · filters %d · lyrics %s", catalognames(names), __builtin_popcount(config.filters), config.lyrics ? "on" : "off");

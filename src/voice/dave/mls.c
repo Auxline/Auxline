@@ -120,7 +120,7 @@ static void sealedbox(blob *out, const uint8_t joiner[32], bin in, bool sealing)
  mlsexpand(key, 16, secret, "key", (bin){});
  mlsexpand(nonce, 12, secret, "nonce", (bin){});
  aead ctx;
- aeadinit(&ctx, aesgcm, key, 16);
+ aeadinit(&ctx, key, 16, 16);
  out->len = sealing ? aeadseal(&ctx, to, nonce, in.data, in.len, nullptr, 0) : aeadopen(&ctx, to, nonce, in.data, in.len);
 }
 static unsigned level(size_t i) {

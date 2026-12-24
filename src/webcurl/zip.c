@@ -136,7 +136,7 @@ webrc unzip(zip *z, strview part, httpreply *r) {
     z->left = (bits & 65535) + 1;
     take(32);
    }
-   if(!replyroom(r, z->left)) goto full;
+   replyroom(r, z->left);
    for(; z->left > 1 && n; --z->left) {
     r->data[r->size++] = (uint8_t)bits;
     take(8);
@@ -202,7 +202,7 @@ webrc unzip(zip *z, strview part, httpreply *r) {
    for(;;) {
     if(most - to < 300) {
      r->size = (size_t)(to - r->data);
-     if(!replyroom(r, 16384)) goto full;
+     replyroom(r, 16384);
      to = r->data + r->size;
      most = r->data + r->cap;
     }
@@ -270,9 +270,6 @@ webrc unzip(zip *z, strview part, httpreply *r) {
  }
 bad:
  rc = wcinvalid;
- goto done;
-full:
- rc = wcnomem;
 done:
  z->bits = bits;
  z->n = n;

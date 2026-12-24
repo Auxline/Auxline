@@ -39,7 +39,7 @@ struct mediapipe {
  int bitrate;
  uint64_t target, pos, end;
  int64_t length_ms, decoded, passed, offset;
- bool queued, primed, draining, eof, cut, seekable, pass, passing, blocked;
+ bool queued, primed, draining, eof, cut, pass, passing, blocked;
 };
 static thread_local float frame[mixsamples], work[5760 * 2];
 static uint64_t at_ms(int64_t ms) { return (uint64_t)ms * (pcmrate / 1000); }
@@ -111,19 +111,16 @@ static void releasepcm(mediapipe *p) {
  p->pending = nullptr;
  p->cap = 0;
 }
-static mediastatus pcmzero(mediapipe *p) {
+static void pcmzero(mediapipe *p) {
  const mediainfo *info = p->info;
  if(p->spare) {
   if(p->decoder) opusrewind(p->decoder);
   opusreset(p->encoder);
-  return mediaok;
+  return;
  }
  p->decoder = info->codec == codecopus ? opusdec((uint8_t)info->channels, info->gain) : nullptr;
  p->encoder = opusenc(p->bitrate);
  p->spare = malloc(sizeof(*p->spare));
- if(p->encoder && p->spare && (p->decoder || info->codec != codecopus)) return mediaok;
- releasepcm(p);
- return nomemory;
 }
 static void eat(mediapipe *p, size_t frames) {
  if(frames > p->have) frames = p->have;
@@ -131,19 +128,14 @@ static void eat(mediapipe *p, size_t frames) {
  p->have -= frames;
  if(!p->have) p->at = 0;
 }
-static bool push(mediapipe *p, const float *samples, size_t frames) {
+static void push(mediapipe *p, const float *samples, size_t frames) {
  if((p->at + p->have + frames) * 2 > p->cap) {
   if(p->at) memmove(p->pending, p->pending + p->at * 2, p->have * 2 * sizeof(float));
   p->at = 0;
-  if((p->have + frames) * 2 > p->cap) {
-   float *pending = growarray(p->pending, &p->cap, (p->have + frames) * 2, 2048, sizeof(float));
-   if(!pending) return false;
-   p->pending = pending;
-  }
+  if((p->have + frames) * 2 > p->cap) p->pending = growarray(p->pending, &p->cap, (p->have + frames) * 2, 2048, sizeof(float));
  }
  memcpy(p->pending + (p->at + p->have) * 2, samples, frames * 2 * sizeof(float));
  p->have += frames;
- return true;
 }
 static void pad(size_t frames) { memset(frame + frames * 2, 0, (framesamples - frames) * 2 * sizeof(float)); }
 static float *nextpcm(const mediapipe *p) {
@@ -173,7 +165,8 @@ static mediastatus decode(mediapipe *p, const packetview *packet, const char **w
   to = (int64_t)p->end - start;
   p->eof = p->cut = true;
  }
- return from >= to || push(p, samples + from * 2, (size_t)(to - from)) ? mediaok : nomemory;
+ if(from < to) push(p, samples + from * 2, (size_t)(to - from));
+ return mediaok;
 }
 static mediastatus fill(mediapipe *p, size_t want, const char **why) {
  while(p->have < want && !p->eof) {
@@ -194,14 +187,13 @@ static mediastatus fill(mediapipe *p, size_t want, const char **why) {
  return p->eof && !p->have && !p->cut ? tooearly(p, why) : mediaok;
 }
 static mediastatus move(mediapipe *p, uint64_t sample, bool pass, uint64_t lead, const char **why) {
- mediastatus status = demuxseek(p->demuxer, sample);
+ const mediastatus status = demuxseek(p->demuxer, sample);
  if(status != mediaok) return blame(why, status, "media seek failed");
  p->pass = pass && canpass(p) && dry(p);
  p->passing = false;
  if(pass) p->blocked = false;
  if(p->pass) releasepcm(p);
- else status = pcmzero(p);
- if(status != mediaok) return status;
+ else pcmzero(p);
  p->at = p->have = 0;
  p->target = p->pos = sample + lead;
  p->offset = 0;
@@ -221,12 +213,7 @@ void pipefree(mediapipe *p) {
 }
 mediastatus pipeopen(const pipeopts *o, mediain *input, mediapipe **out, const char **why) {
  mediapipe *p = calloc(1, sizeof(*p));
- if(!p) {
-  inputfree(input);
-  return nomemory;
- }
  p->input = input;
- p->seekable = input->ops->size || input->ops->segments;
  p->bitrate = o->bitrate;
  p->fade = o->fadeframes;
  p->end = at_ms(o->end_ms);
@@ -237,7 +224,7 @@ mediastatus pipeopen(const pipeopts *o, mediain *input, mediapipe **out, const c
  } else {
   p->info = demuxinfo(p->demuxer);
   p->length_ms = p->info->duration_ms ? p->info->duration_ms : o->track->length_ms;
-  status = move(p, p->seekable ? at_ms(o->start_ms) : 0, true, 0, why);
+  status = move(p, at_ms(o->start_ms), true, 0, why);
  }
  if(status == mediaok) *out = p;
  else pipefree(p);
@@ -257,7 +244,7 @@ mediastatus pipeend(mediapipe *p, int64_t end_ms, int64_t resume_ms, bool *more,
  *more = !end || resume < end;
  p->end = end;
  if(!*more) return mediaok;
- if(p->seekable && (p->pass || p->eof || resume != p->pos || (end && end < queued))) return move(p, resume, true, 0, why);
+ if(p->pass || p->eof || resume != p->pos || (end && end < queued)) return move(p, resume, true, 0, why);
  if(end && end <= queued) {
   p->have = end > p->pos ? (size_t)(end - p->pos) : 0;
   p->eof = p->cut = true;
@@ -267,7 +254,7 @@ mediastatus pipeend(mediapipe *p, int64_t end_ms, int64_t resume_ms, bool *more,
 }
 static mediastatus stoppass(mediapipe *p, const char **why) {
  p->pass = false;
- if(!p->passing) return pcmzero(p);
+ if(!p->passing) return pcmzero(p), mediaok;
  const uint64_t pos = p->pos, next = (uint64_t)p->passed;
  const bool warm = next > framesamples;
  const uint64_t from = warm ? next - framesamples : 0, lead = next - from + 120;
@@ -449,13 +436,12 @@ void pipesmooth(mediapipe *p, unsigned frames) {
  p->fade = frames;
  if(p->glide > frames) p->glide = frames ? frames : 1;
 }
-static bool setspeed(mediapipe *p, fxtime t) {
+static void setspeed(mediapipe *p, fxtime t) {
  const double step = (double)t.pitch * (double)t.rate, tempo = (double)t.speed / (double)t.pitch;
  const bool plain = step == 1 && tempo == 1;
- if(!p->stretch && plain) return true;
+ if(!p->stretch && plain) return;
  if(!p->stretch) {
   p->stretch = calloc(1, sizeof(*p->stretch));
-  if(!p->stretch) return false;
   p->stretch->step = p->stretch->tempo = 1;
   stretchzero(p->stretch);
  }
@@ -463,19 +449,17 @@ static bool setspeed(mediapipe *p, fxtime t) {
  p->tempo = tempo;
  p->glide = p->primed && (p->stretch->step != step || p->stretch->tempo != tempo) ? p->fade : 0;
  p->draining = plain && !p->glide;
- if(p->glide) return true;
+ if(p->glide) return;
  p->stretch->step = step;
  p->stretch->tempo = tempo;
- return true;
 }
-bool pipefilters(mediapipe *p, const filterset *v) {
+void pipefilters(mediapipe *p, const filterset *v) {
  static const fxdistort clean = {0, 1, 0, 1, 0, 1, 0, 1};
  static const stereomix plain = {1, 0, 0, 1};
  const unsigned on = v->present;
  effects *fx = &p->fx;
  if(on & 1U << verbfilter && !p->tapes) {
   p->tapes = calloc(3, sizeof(*p->tapes));
-  if(!p->tapes) return false;
   fx->reverb.tape = p->tapes;
   p->from.reverb.tape = p->tapes + 1;
  }
@@ -499,7 +483,7 @@ bool pipefilters(mediapipe *p, const filterset *v) {
  fx->vibrato.hz = v->vibrato.frequency;
  fx->vibrato.depth = v->vibrato.depth;
  eqset(&fx->eq, v->gains);
- return setspeed(p, on & 1U << timefilter ? v->timescale : (fxtime){1, 1, 1});
+ setspeed(p, on & 1U << timefilter ? v->timescale : (fxtime){1, 1, 1});
 }
 void levelson(mediapipe *p, bool on) {
  if(p->meter.on != on) meterzero(p);

@@ -27,14 +27,7 @@ static const uint8_t *peek(aac *a, uint64_t at, size_t n) {
   fail(a, badmedia);
   return nullptr;
  }
- if(n > a->cap) {
-  uint8_t *buf = growarray(a->buf, &a->cap, n, 1024, 1);
-  if(!buf) {
-   fail(a, nomemory);
-   return nullptr;
-  }
-  a->buf = buf;
- }
+ if(n > a->cap) a->buf = growarray(a->buf, &a->cap, n, 1024, 1);
  mediastatus status = ioseek(a->io, at);
  if(status == mediaok) status = ioexact(a->io, a->buf, n);
  if(status == mediaok) return a->buf;
@@ -76,14 +69,9 @@ static bool find(aac *a, uint64_t *at, uint64_t end, const char *type, uint32_t 
  }
  return fail(a, nosource);
 }
-static bool push(aac *a, uint64_t offset, uint32_t size) {
- if(a->unitcount == a->unitcap) {
-  unit *units = growarray(a->units, &a->unitcap, a->unitcount + 1, 256, sizeof(*units));
-  if(!units) return fail(a, nomemory);
-  a->units = units;
- }
+static void push(aac *a, uint64_t offset, uint32_t size) {
+ if(a->unitcount == a->unitcap) a->units = growarray(a->units, &a->unitcap, a->unitcount + 1, 256, sizeof(*a->units));
  a->units[a->unitcount++] = (unit){offset, size};
- return true;
 }
 static bool openmoov(aac *a, uint64_t *at, uint64_t end) {
  uint32_t size;
@@ -98,12 +86,11 @@ static bool openmoov(aac *a, uint64_t *at, uint64_t end) {
  *at += size;
  return (bits >> 11 == 2 && !(bits & 7) && a->rateindex < _Countof(aacrates) && a->channels && a->channels <= 2) || fail(a, nosource);
 }
-static bool reserve(aac *a, size_t count) {
+static void reserve(aac *a, size_t count) {
  a->count = count;
  a->loaded = SIZE_MAX;
  a->ends = malloc((2 * count + 1) * sizeof(*a->ends));
- a->offsets = a->ends ? a->ends + count : nullptr;
- return a->ends || fail(a, nomemory);
+ a->offsets = a->ends + count;
 }
 static void opendash(aac *a, uint64_t end) {
  uint64_t at = 0;
@@ -116,7 +103,7 @@ static void opendash(aac *a, uint64_t end) {
   fail(a, nosource);
   return;
  }
- if(!reserve(a, count)) return;
+ reserve(a, count);
  s = cut(s, *body ? 32 : 24);
  *a->offsets = at + size + gap;
  for(size_t i = 0; i < count; ++i, s = cut(s, 12)) {
@@ -130,7 +117,8 @@ static void openhls(aac *a) {
  size_t count;
  a->fail = a->io->ops->segments(a->io, &ends, &count);
  if(a->fail == mediaok) a->fail = a->io->ops->segment(a->io, SIZE_MAX, &a->data, &a->size);
- if(a->fail != mediaok || !openmoov(a, &at, a->size) || !reserve(a, count)) return;
+ if(a->fail != mediaok || !openmoov(a, &at, a->size)) return;
+ reserve(a, count);
  for(size_t i = 0; i < count; ++i) {
   const uint64_t samples = (ends[i] * aacrates[a->rateindex] + 500'000) / 1'000'000;
   a->ends[i] = i + 1 < count ? (samples + aacframe / 2) / aacframe * aacframe : samples;
@@ -157,7 +145,7 @@ static bool load(aac *a, size_t segment) {
  uint64_t offset = 0;
  for(uint32_t i = 0; i < count && rows.size >= stride; ++i, rows = cut(rows, stride)) {
   const uint32_t bytes = word(rows, flags & 0x100 ? 4 : 0);
-  if(!push(a, offset, bytes)) return false;
+  push(a, offset, bytes);
   offset += bytes;
  }
  at += size;
@@ -178,7 +166,6 @@ static mediastatus aacmore(void *state, float *out, int64_t *at, size_t *frames)
  const uint8_t *payload = peek(a, a->base + a->units[i].offset, a->units[i].size);
  if(!payload) return a->fail;
  if(!a->decoder) a->decoder = aacnew(a->rateindex, a->channels);
- if(!a->decoder) return nomemory;
  if(!aacdecode(a->decoder, payload, a->units[i].size, out)) return baddecode;
  if(a->io->ops->segments && k + 1 < a->count && a->ends[k] - sample <= UINT64_C(3) * a->pcm.rate) a->io->ops->prefetch(a->io, k + 1);
  *at = (int64_t)(a->frame++ * aacframe) - (int64_t)a->lead;

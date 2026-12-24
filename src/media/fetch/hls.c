@@ -38,16 +38,13 @@ static mediastatus readmpd(hlssource *s) {
  urlcopy(&url, s->base);
  mediastatus status = fetch(s, &url, &s->manifest);
  if(status != mediaok) return status;
- weburl *kept = urlkeep(s->base, &url);
- if(!kept) return nomemory;
- s->base = kept;
- if(!replyadd(s->manifest, (strview){"\n", 2})) return nomemory;
+ s->base = urlkeep(s->base, &url);
+ replyadd(s->manifest, (strview){"\n", 2});
  strview rest = {(const char *)s->manifest->data, s->manifest->size - 1};
  size_t lines = 0;
  for(size_t i = 0; i < rest.size; ++i) lines += rest.data[i] == '\n';
  s->segments = malloc(lines * sizeof(*s->segments));
  s->ends = malloc(lines * sizeof(*s->ends));
- if(!s->segments || !s->ends) return nomemory;
  uint64_t end = 0;
  while(rest.size) {
   strview line = textsplit(&rest, '\n');
@@ -92,9 +89,7 @@ static void hlsprefetch(void *self, size_t index) {
  drop(s);
  s->index = index;
  atomic_store_explicit(&s->state, ahead, memory_order_relaxed);
- if(thrd_create(&s->thread, worker, s) == thrd_success) return;
- atomic_store_explicit(&s->state, landed, memory_order_relaxed);
- s->index = SIZE_MAX;
+ thrd_create(&s->thread, worker, s);
 }
 static mediastatus hlssegment(void *self, size_t index, const uint8_t **data, size_t *size) {
  hlssource *s = self;
@@ -128,7 +123,6 @@ static void hlsfree(void *self) {
 mediastatus hlsstart(strview url, mediain **out) {
  static const inops ops = {.destroy = hlsfree, .segments = hlssegments, .segment = hlssegment, .prefetch = hlsprefetch};
  hlssource *s = calloc(1, sizeof(*s));
- if(!s) return nomemory;
  s->index = SIZE_MAX;
  s->input.ops = &ops;
  *out = &s->input;

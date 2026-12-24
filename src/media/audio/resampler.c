@@ -37,11 +37,9 @@ const resamp *resamplerat(unsigned rate) {
    b = rest;
   }
   r = aligned_alloc(64, sizeof(*r) + pcmrate / a * sizeof(*r->weights));
-  if(r) {
-   *r = (resamp){.rate = rate, .step = rate / a, .phases = pcmrate / a, .next = tables};
-   fill(r);
-   tables = r;
-  }
+  *r = (resamp){.rate = rate, .step = rate / a, .phases = pcmrate / a, .next = tables};
+  fill(r);
+  tables = r;
  }
  mtx_unlock(&lock);
  return r;

@@ -19,7 +19,7 @@ struct opusdecoder {
 opusencoder *opusenc(int bitrate) {
  call_once(&init, noinit);
  opusencoder *s = calloc(1, sizeof *s);
- if(s) opusrate(s, bitrate);
+ opusrate(s, bitrate);
  return s;
 }
 void opusrate(opusencoder *s, int bitrate) { s->bytes = (bitrate + 200) / 400; }
@@ -28,7 +28,6 @@ int opusencode(opusencoder *s, const float *in, uint8_t *out) { return stereopac
 opusdecoder *opusdec(uint8_t channels, int16_t gainq8) {
  call_once(&init, noinit);
  opusdecoder *s = calloc(1, sizeof *s);
- if(!s) return nullptr;
  s->channels = channels;
  s->gain = powf(10.f, (float)gainq8 / (20 * 256));
  return s;
@@ -43,7 +42,6 @@ void opusrewind(opusdecoder *s) {
 }
 static int decode(struct nocelt **state, const uint8_t *data, const struct nopacket *parsed, float *out, int channels, float gain) {
  if(!*state) *state = wbcreate();
- if(!*state) return -1;
  const int n = wbdecode48(*state, data, parsed, out, channels);
  if(gain != 1)
   for(int i = 0; i < n * channels; i++) out[i] *= gain;

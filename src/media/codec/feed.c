@@ -11,9 +11,8 @@ static void setlength(pcmfeed *p, uint64_t length) {
 static mediastatus start(pcmfeed *p, mediainfo *info) {
  info->codec = codecpcm;
  info->channels = p->channels;
- if(p->rate == pcmrate) return mediaok;
- p->resampler = resamplerat(p->rate);
- return p->resampler ? mediaok : nomemory;
+ if(p->rate != pcmrate) p->resampler = resamplerat(p->rate);
+ return mediaok;
 }
 mediastatus pcmopen(pcmfeed *p, uint64_t length, mediainfo *info) {
  setlength(p, length);
@@ -35,11 +34,7 @@ static mediastatus feed(pcmfeed *p, uint64_t first) {
  p->frames -= played;
  if(played) memmove(p->cache, p->cache + played * p->channels, p->frames * p->channels * sizeof(float));
  const size_t used = p->frames * p->channels, needed = used + p->most;
- if(needed > p->cap) {
-  float *cache = growarray(p->cache, &p->cap, needed, 1024, sizeof(float));
-  if(!cache) return nomemory;
-  p->cache = cache;
- }
+ if(needed > p->cap) p->cache = growarray(p->cache, &p->cap, needed, 1024, sizeof(float));
  float *out = p->cache + used;
  const int64_t from = (int64_t)(p->start + p->frames);
  int64_t at;

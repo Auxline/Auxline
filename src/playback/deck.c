@@ -7,12 +7,11 @@ static deckline hot, cold;
 static unsigned workers, running, queued, lazy;
 static int64_t pressure;
 static int worker(void *);
-static bool hire(void) {
+static void hire(void) {
  thrd_t thread;
- if(thrd_create(&thread, worker, nullptr) != thrd_success) return false;
+ thrd_create(&thread, worker, nullptr);
  thrd_detach(thread);
  ++workers;
- return true;
 }
 static void staff(void) {
  const unsigned demand = queued - lazy + running;
@@ -118,10 +117,9 @@ static int worker(void *) {
 }
 Deck *deckcreate(Service *service, strview user, plr *first) {
  mtx_lock(&pool);
- const bool up = workers || hire();
+ if(!workers) hire();
  mtx_unlock(&pool);
- Deck *d = up ? calloc(1, sizeof(*d)) : nullptr;
- if(!d) return nullptr;
+ Deck *d = calloc(1, sizeof(*d));
  d->signal.ready = nudge;
  d->service = service;
  d->tail = &d->events;
@@ -129,10 +127,6 @@ Deck *deckcreate(Service *service, strview user, plr *first) {
  textcopyz(d->user, user);
  atomic_init(&d->lyrics_ms, INT64_MAX);
  d->voice = voiceopen(&d->signal);
- if(!d->voice) {
-  free(d);
-  return nullptr;
- }
  atomic_init(&d->pending, first);
  wakenotify(&d->signal, true);
  return d;
@@ -166,7 +160,6 @@ void deckfree(Deck *d) {
 }
 void deckemit(Deck *d, const deckevent *e) {
  deckevent *event = malloc(sizeof(*event));
- if(!event) return;
  *event = *e;
  mtx_lock(&d->lock);
  event->who = d->now;

@@ -8,4 +8,3 @@ webrc webget(webconn **conn, weburl *url, const char *fields, const webcheck *ch
 mediastatus openhttp(strview url, mediain **out);
 mediastatus wrapstripe(mediain **io, strview id, const char *master);
 mediastatus hlsstart(strview url, mediain **out);
-mediastatus openlive(strview url, stopflag *cancel, int64_t deadline_ns, mediain **out);

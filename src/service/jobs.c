@@ -34,7 +34,8 @@ void jobadd(Service *s, job *j) {
  else s->todo = j;
  s->last = j;
  thrd_t thread;
- if(++s->queued > s->idle && s->threads < 64 && thrd_create(&thread, worker, s) == thrd_success) {
+ if(++s->queued > s->idle && s->threads < 64) {
+  thrd_create(&thread, worker, s);
   thrd_detach(thread);
   ++s->threads;
  }

@@ -26,7 +26,7 @@ static void ratchet(sender *s) {
  writebe32(round, s->next >> 24);
  mlsexpand(key, 16, s->secret, "key", (bin){round, 4});
  mlsexpand(s->secret, 32, s->secret, "secret", (bin){round, 4});
- aeadinit(&s->aead, aesgcm, key, 8);
+ aeadinit(&s->aead, key, 16, 8);
  s->ready = true;
 }
 static void settle(davectx *c, mlsgroup *group) {

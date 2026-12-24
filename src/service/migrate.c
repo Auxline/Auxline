@@ -109,9 +109,8 @@ static void addstart(json *b, const plr *p) {
  quote(b, p->voice->channel);
  add(b, "}}");
 }
-static bool change(Service *s, player *p, bool hangup) {
+static void change(Service *s, player *p, bool hangup) {
  plr *next = plrclone(p->now);
- if(!next) return false;
  if(hangup) {
   plrvoice(next, nullptr);
   next->voicegen = ++s->voicegens;
@@ -119,7 +118,7 @@ static bool change(Service *s, player *p, bool hangup) {
   next->paused = true;
   ++next->pausegen;
  }
- return commitplayer(s, p->owner, p, next);
+ commitplayer(s, p->owner, p, next);
 }
 void migratetick(Service *s, int64_t now) {
  migration *m = s->migration;
@@ -141,7 +140,7 @@ void migratetick(Service *s, int64_t now) {
  case staging:
   m->phase = pausing;
   m->until = now + 3000;
-  if(!change(s, p, false)) migrateend(s, 500, "{}");
+  change(s, p, false);
   return;
  case pausing:
   if(live->playing && now < m->until) return;
@@ -151,7 +150,8 @@ void migratetick(Service *s, int64_t now) {
   m->phase = detaching;
   m->until = now + 3000;
   addstart(&m->body, live);
-  if(live->playing || !change(s, p, true)) migrateend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
+  if(live->playing) migrateend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
+  else change(s, p, true);
   return;
  case detaching:
   if(deckhangup(p->deck)) launch(m, starting);

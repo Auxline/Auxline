@@ -41,7 +41,9 @@ static void respond(conn *c, unsigned status, const char *mime, strview body) {
  char text[256];
  size_t n = (size_t)snprintf(text, sizeof(text), "HTTP/1.1 %u %s\r\nConnection: %s\r\n", status, httpreason(status), c->http->keep ? "keep-alive" : "close");
  if(!bare) n += (size_t)snprintf(text + n, sizeof(text) - n, "Content-Type: %s\r\nContent-Length: %zu\r\n", mime, body.size);
- c->gone |= !replyadd(&c->out, (strview){text, n}) || !replyadd(&c->out, textfrom("\r\n")) || (!bare && !head && !replyadd(&c->out, body));
+ replyadd(&c->out, (strview){text, n});
+ replyadd(&c->out, textfrom("\r\n"));
+ if(!bare && !head) replyadd(&c->out, body);
  c->until = c->gone ? 0 : in(30'000);
 }
 void replysend(wsreply *reply, unsigned status, const char *mime, strview body) {
@@ -64,17 +66,17 @@ static void shut(conn *c, uint16_t code, const char *reason) {
  c->ping = INT64_MAX;
  c->until = in(15'000);
 }
-static bool upgrade(wsserver *s, conn *c, const wsreq *req) {
+static void upgrade(wsserver *s, conn *c, const wsreq *req) {
  const char *body;
  const unsigned status = servicews(s->service, req, &body);
  if(status) {
   c->http->keep = false;
   respond(c, status, "application/json", textfrom(body));
-  return true;
+  return;
  }
  c->ws = wsopen(c->http);
  c->http = nullptr;
- if(!c->ws || !(c->ws->out = malloc(512))) return false;
+ c->ws->out = malloc(512);
  const strview key = httpfind(req->head, "Sec-WebSocket-Key");
  uint8_t sha[20], accept[32];
  sha1(sha, key.data, key.size, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 36);
@@ -85,9 +87,7 @@ static bool upgrade(wsserver *s, conn *c, const wsreq *req) {
  c->id = ++s->lastid;
  c->ping = in(30'000);
  c->until = INT64_MAX;
- const uint16_t code = serviceopen(s->service, c->id, req);
- if(code) shut(c, code, "could not start session");
- return true;
+ serviceopen(s->service, c->id, req);
 }
 static bool dispatch(wsserver *s, conn *c) {
  const webhead head = c->http->head;
@@ -97,9 +97,8 @@ static bool dispatch(wsserver *s, conn *c) {
  size_t size;
  if(!urldecode(raw, path, sizeof(path), &size, false)) return false;
  const wsreq req = {.method = head.method, .path = {path, size}, .query = query, .body = replytext(&c->body), .head = &head};
- if(httphas(&head, "Upgrade", "websocket")) return upgrade(s, c, &req);
+ if(httphas(&head, "Upgrade", "websocket")) return upgrade(s, c, &req), true;
  wsreply *reply = malloc(sizeof(*reply));
- if(!reply) return false;
  *reply = (wsreply){.conn = c};
  c->reply = reply;
  c->until = INT64_MAX;
@@ -130,7 +129,8 @@ static bool serve(wsserver *s, conn *c) {
   const webrc r = httpread(c->http, &body);
   if(r == wcreading) c->io = false;
   else c->until = in(30'000);
-  if(r == wcbody ? !replyadd(&c->body, body) : r == wcdone ? !dispatch(s, c) : r != wcheaders && r != wcreading) return false;
+  if(r == wcbody) replyadd(&c->body, body);
+  else if(r == wcdone ? !dispatch(s, c) : r != wcheaders && r != wcreading) return false;
  }
  return true;
 }
@@ -172,22 +172,15 @@ static void watch(const wsserver *s, int fd, uint32_t events, void *data) { epol
 static void greet(wsserver *s) {
  int fd;
  while((fd = accept4(s->listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC)) >= 0) {
-  webstream *stream = streamnew(fd);
-  webconn *http = stream ? httpopen(stream, true) : nullptr;
-  conn *c = http ? malloc(sizeof(*c)) : nullptr;
-  if(!c) {
-   httpfree(http);
-   continue;
-  }
-  *c = (conn){.next = s->conns, .http = http, .until = in(30'000), .ping = INT64_MAX};
+  conn *c = malloc(sizeof(*c));
+  *c = (conn){.next = s->conns, .http = httpopen(streamnew(fd), true), .until = in(30'000), .ping = INT64_MAX};
   s->conns = c;
   watch(s, fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, c);
  }
 }
-bool wssend(wsserver *s, uint64_t id, strview text) {
+void wssend(wsserver *s, uint64_t id, strview text) {
  for(conn *c = s->conns; c; c = c->next)
-  if(c->id == id) return wsput(c->ws, 1, text.data, text.size);
- return false;
+  if(c->id == id) wsput(c->ws, 1, text.data, text.size);
 }
 void wswake(wsserver *s) { eventfd_write(s->bell, 1); }
 void serverstop(wsserver *s) {
@@ -249,10 +242,6 @@ wsserver *servernew(const char *host, unsigned port, struct Service *service) {
  const int listener = listenon(host, port);
  if(listener < 0) return nullptr;
  wsserver *s = malloc(sizeof(*s));
- if(!s) {
-  close(listener);
-  return nullptr;
- }
  *s = (wsserver){.service = service, .poller = epoll_create1(EPOLL_CLOEXEC), .listener = listener, .bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
  watch(s, listener, EPOLLIN, s);
  watch(s, s->bell, EPOLLIN, nullptr);

@@ -49,7 +49,6 @@ void gwspeak(voiceconn *v, bool on) {
 void davereply(voiceconn *v, int op, int id) { say(v, "{\"op\":%d,\"d\":{\"transition_id\":%d}}", op, id); }
 void davesend(voiceconn *v, uint8_t op, const uint8_t *data, size_t n) {
  uint8_t *message = malloc(n + 1);
- if(!message) return;
  *message = op;
  memcpy(message + 1, data, n);
  wsput(v->ws, 2, message, n + 1);
@@ -79,7 +78,7 @@ static void discover(voiceconn *v, int64_t now) {
   v->nextprobe = INT64_MAX;
   v->nextping = now + 5 * second;
   v->giveup = now + 15 * second;
-  say(v, "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%.64s\",\"port\":%u,\"mode\":\"aead_xchacha20_poly1305_rtpsize\"}}}", (const char *)p + 8,
+  say(v, "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%.64s\",\"port\":%u,\"mode\":\"aead_aes256_gcm_rtpsize\"}}}", (const char *)p + 8,
       (unsigned)readbe16(p + 72));
  } else if(now >= v->nextprobe) {
   uint8_t ask[74] = {0, 1, 0, 70};
@@ -92,9 +91,8 @@ static void usekey(voiceconn *v, jval *d) {
  uint8_t key[32] = {};
  size_t i, n;
  jval *item;
- jarr_foreach(jget(d, "secret_key"), i, n, item)
-  if(i < sizeof(key)) key[i] = (uint8_t)juintv(item);
- aeadinit(&v->aead, xchacha, key, 16);
+ jarr_foreach(jget(d, "secret_key"), i, n, item) key[i] = (uint8_t)juintv(item);
+ aeadinit(&v->aead, key, 32, 16);
  v->keyed = true;
  davesession(v->dave, (uint16_t)juintv(jget(d, "dave_protocol_version")));
 }
@@ -151,8 +149,7 @@ static void dial(voiceconn *v, int64_t now) {
  v->closecode = 0;
  v->giveup = now + 30 * second;
  v->dial = dialstart(&url, mono_ms() + 30'000, true);
- if(v->dial) voicewatch(dialfd(v->dial), EPOLLIN, v);
- else v->fault = "voice setup failed";
+ voicewatch(dialfd(v->dial), EPOLLIN, v);
 }
 static webconn *hang(voiceconn *v) {
  webdial *d = v->dial;
@@ -169,11 +166,8 @@ static void greet(voiceconn *v) {
   v->fault = "gateway connection";
   return;
  }
- uint8_t *in = realloc(v->ws->in, v->ws->len);
- if(in) {
-  v->ws->in = in;
-  v->ws->incap = v->ws->len;
- }
+ v->ws->in = realloc(v->ws->in, v->ws->len);
+ v->ws->incap = v->ws->len;
  voicewatch(v->ws->stream->fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, v);
  wsput(v->ws, 1, v->identify, strlen(v->identify));
 }

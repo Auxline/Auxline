@@ -109,7 +109,7 @@ times are in ms. `text` can be `null`, and `lines` is empty when there's no sync
 | `auxline_loads_total` | `source`, `result`: `track`, `playlist`, `search`, `empty`, `error`, `cancelled` |
 | `auxline_plays_total` | `source` |
 | `auxline_track_ends_total` | `reason`: `finished`, `replaced`, `stopped`, `failed` |
-| `auxline_playback_faults_total` | `stage`: `source`, `decode`, `voice`, `other` |
+| `auxline_playback_faults_total` | `stage`: `source`, `decode`, `other` |
 | `auxline_voice_drops_total` | |
 | `auxline_duration_seconds` | `phase`: `load`, `first_audio`, `seek` |
 

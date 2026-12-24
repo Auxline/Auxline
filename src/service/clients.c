@@ -25,12 +25,12 @@ static void release(Service *s, sess *c) {
  c->tail = &c->held;
 }
 void deliver(Service *s, sess *c, json *b) {
- held *h = c->connection ? nullptr : malloc(sizeof(*h));
- if(c->connection) wssend(s->server, c->connection, jsonview(b));
- if(!h) {
+ if(c->connection) {
+  wssend(s->server, c->connection, jsonview(b));
   free(b->data);
   return;
  }
+ held *h = malloc(sizeof(*h));
  *h = (held){.body = *b};
  *c->tail = h;
  c->tail = &h->next;
@@ -70,7 +70,6 @@ unsigned servicews(Service *s, const wsreq *req, const char **body) {
 static sess *join(Service *s, strview user) {
  uint8_t id[16];
  sess *c = malloc(sizeof(*c));
- if(!c) return nullptr;
  *c = (sess){.next = s->sessions, .timeout_s = 60, .tail = &c->held};
  randbytes(id, sizeof(id));
  for(size_t i = 0; i < sizeof(id); ++i) snprintf(c->id + i * 2, 3, "%02x", id[i]);
@@ -78,14 +77,13 @@ static sess *join(Service *s, strview user) {
  s->sessions = c;
  return c;
 }
-uint16_t serviceopen(Service *s, uint64_t id, const wsreq *req) {
+void serviceopen(Service *s, uint64_t id, const wsreq *req) {
  const int64_t now = mono_ms();
  const strview user = httpfind(req->head, "User-Id"), client = httpfind(req->head, "Client-Name");
  sessprune(s, now);
  sess *c = sessfind(s, httpfind(req->head, "Session-Id"));
  const bool resumed = c && textis(user, c->user);
  if(!resumed) c = join(s, user);
- if(!c) return 1011;
  c->connection = id;
  json b = {};
  add(&b, "{\"op\":\"ready\",\"resumed\":%s,\"sessionId\":\"%s\"}", yes(resumed), c->id);
@@ -97,7 +95,6 @@ uint16_t serviceopen(Service *s, uint64_t id, const wsreq *req) {
  wssend(s->server, id, jsonview(&b));
  free(b.data);
  logline(loginfo, "session", "%s · %.4s · bot %s%s%.*s", resumed ? "resumed" : "connected", c->id, c->user, client.size ? " · " : "", (int)client.size, client.data);
- return 0;
 }
 void serviceend(Service *s, uint64_t id) {
  sess *c = s->sessions;

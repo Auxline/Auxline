@@ -94,7 +94,7 @@ static void list(json *b, const char *key, const strview *names, size_t n) {
  add(b, "]");
 }
 static void oninfo(Service *s, wsreply *reply) {
- strview filters[filtercount], sources[sourceslen + 1];
+ strview filters[filtercount], sources[sourceslen];
  const strview features[] = {textfrom("audioLevels"), textfrom("health"), textfrom("lyrics")};
  size_t on = 0;
  for(size_t i = 0; i < filtercount; ++i)
@@ -205,10 +205,9 @@ static void onplayer(Service *s, sess *c, strview guild, strview tail, const wsr
   char text[8];
   strview keep = {};
   querytext(req->query, "noReplace", text, sizeof(text), &keep);
-  unsigned status = 500;
-  const char *error = playerpatch(s, c, guild, req->body, textis(keep, "true"), &status);
+  const char *error = playerpatch(s, c, guild, req->body, textis(keep, "true"));
   if(error) {
-   replyerror(reply, status, error, req->path);
+   replyerror(reply, 400, error, req->path);
    return;
   }
   p = playerfind(s, c, guild);
@@ -221,7 +220,8 @@ static void onplayer(Service *s, sess *c, strview guild, strview tail, const wsr
   if(p) playerdrop(p, true);
   replysend(reply, 204, nullptr, (strview){});
  } else if(p && s->config->lyrics && textis(tail, "lyrics/subscribe") && (post || remove)) {
-  replysend(reply, lyricssub(s, p, post), "application/json", (strview){});
+  lyricssub(s, p, post);
+  replysend(reply, 204, "application/json", (strview){});
  } else {
   replyerror(reply, 404, "player not found", req->path);
  }
@@ -275,8 +275,6 @@ void servicetick(Service *s) {
 }
 Service *servicenew(const config *config, const char **error) {
  Service *s = calloc(1, sizeof(*s));
- *error = "out of memory";
- if(!s) return nullptr;
  s->config = config;
  statssample();
  if(cataloginit(config, error)) {

@@ -18,7 +18,7 @@ typedef struct results {
  struct block *blocks;
 } results;
 [[nodiscard]] results *resultsnew(loadkind type);
-bool setlist(results *r, const listinfo *list);
-bool addtrack(results *r, const trackref *track);
+void setlist(results *r, const listinfo *list);
+void addtrack(results *r, const trackref *track);
 bool hasid(const results *r, strview id);
 void resultsfree(results *r);

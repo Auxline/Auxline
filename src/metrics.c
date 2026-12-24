@@ -8,30 +8,23 @@ static const char *const outcomes[] = {"empty", "track", "search", "playlist", "
 static const char *const reasons[] = {[endfinished] = "finished", [endreplaced] = "replaced", [endstopped] = "stopped", [endfailed] = "failed"};
 static const char *const phases[] = {"load", "first_audio", "seek"};
 static constexpr int64_t edges[] = {5, 20, 50, 100, 250, 500, 1000, 2500, 5000};
-static struct { atomic_uint_fast64_t ok, failed; } resolves[sourceslen + 1];
-static atomic_uint_fast64_t loads[sourceslen + 1][_Countof(outcomes)];
-static atomic_uint_fast64_t plays[sourceslen + 2], ends[_Countof(reasons)], faults[4], drops;
+static struct { atomic_uint_fast64_t ok, failed; } resolves[sourceslen];
+static atomic_uint_fast64_t loads[sourceslen][_Countof(outcomes)];
+static atomic_uint_fast64_t plays[sourceslen + 1], ends[_Countof(reasons)], faults[3], drops;
 static struct { atomic_uint_fast64_t bins[_Countof(edges) + 1], sum; } spans[_Countof(phases)];
 static void tick(atomic_uint_fast64_t *count) { atomic_fetch_add_explicit(count, 1, memory_order_relaxed); }
 static uint64_t readcount(const atomic_uint_fast64_t *count) { return atomic_load_explicit(count, memory_order_relaxed); }
-size_t metricsrc(strview name) {
- const size_t index = sourceindex(name);
- return index + (index == sourceslen && !textis(name, "http"));
-}
-static const char *sourcename(size_t source) {
- if(source < sourceslen) return allsources[source].name.data;
- return source == sourceslen ? "http" : "other";
-}
+static const char *sourcename(size_t source) { return source < sourceslen ? allsources[source].name.data : "other"; }
 void metricload(size_t source, mediastatus status, loadkind kind) {
  tick(status == mediaok ? &resolves[source].ok : &resolves[source].failed);
  tick(&loads[source][status == mediaok ? (int)kind : status == cancelled ? 5 : status == nomatch || status == nosource ? loadempty : 4]);
 }
-void metricplay(size_t source) { tick(&plays[source]); }
+void metricplay(strview source) { tick(&plays[sourceindex(source)]); }
 void metricend(unsigned reason) { tick(&ends[reason]); }
 void metricdrop(void) { tick(&drops); }
-void metricfault(bool voice, mediastatus why) {
+void metricfault(mediastatus why) {
  const bool media = why == badmedia || why == baddecode, source = why == nonetwork || why == noaccess || why == timedout || why == nosource || why == nomatch;
- tick(&faults[voice ? 2 : media ? 1 : source ? 0 : 3]);
+ tick(&faults[media ? 1 : source ? 0 : 2]);
 }
 void metrictime(enum metricphase phase, int64_t ms) {
  size_t bin = 0;
@@ -54,7 +47,7 @@ void putmetrics(json *b) {
  for(size_t i = 0; i < _Countof(ends); ++i) add(b, "auxline_track_ends_total{reason=\"%s\"} %" PRIu64 "\n", reasons[i], readcount(&ends[i]));
  head(b, "playback_faults_total", "counter");
  for(size_t i = 0; i < _Countof(faults); ++i)
-  add(b, "auxline_playback_faults_total{stage=\"%s\"} %" PRIu64 "\n", ((const char *const[]){"source", "decode", "voice", "other"})[i], readcount(&faults[i]));
+  add(b, "auxline_playback_faults_total{stage=\"%s\"} %" PRIu64 "\n", ((const char *const[]){"source", "decode", "other"})[i], readcount(&faults[i]));
  head(b, "voice_drops_total", "counter");
  add(b, "auxline_voice_drops_total %" PRIu64 "\n", readcount(&drops));
  head(b, "duration_seconds", "histogram");
