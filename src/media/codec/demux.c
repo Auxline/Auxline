@@ -10,7 +10,7 @@ struct mediademux {
 static const demuxops *pick(const uint8_t *head) {
  const uint32_t magic = readbe32(head);
  if(magic == 0x1a45dfa3) return &webmops;
- if(!memcmp(head + 4, "ftyp", 4) || (magic & 0xfff60000) == 0xfff00000) return &aacops;
+ if(!memcmp(head + 4, "ftyp", 4)) return &aacops;
  return magic >> 21 == 0x7ff || !memcmp(head, "ID3", 3) ? &mp3ops : nullptr;
 }
 mediastatus demuxopen(mediain *io, int64_t want_ms, mediademux **out) {

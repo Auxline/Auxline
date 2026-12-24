@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../layout.h"
 #include "../feed.h"
 #include "bytes.h"
 #include "grow.h"
@@ -101,7 +100,7 @@ static bool openmoov(aac *a, uint64_t *at, uint64_t end) {
  a->rateindex = bits >> 7 & 15;
  a->channels = bits >> 3 & 15;
  *at += size;
- return (bits >> 11 == 2 && !(bits & 7) && a->rateindex < _Countof(aacrates) && a->channels && a->channels <= aacchmax) || fail(a, nosource);
+ return (bits >> 11 == 2 && !(bits & 7) && a->rateindex < _Countof(aacrates) && a->channels && a->channels <= 2) || fail(a, nosource);
 }
 static bool reserve(aac *a, size_t count) {
  a->count = count;
@@ -140,27 +139,6 @@ static void openhls(aac *a) {
   const uint64_t samples = (ends[i] * aacrates[a->rateindex] + 500'000) / 1'000'000;
   a->ends[i] = i + 1 < count ? (samples + aacframe / 2) / aacframe * aacframe : samples;
  }
-}
-static void openadts(aac *a, uint64_t end) {
- for(uint64_t at = 0; end - at >= 7;) {
-  const uint8_t *h = peek(a, at, 7);
-  if(!h) return;
-  const uint32_t head = h[1] & 1 ? 7 : 9, size = (h[3] & 3U) << 11 | (uint32_t)h[4] << 3 | h[5] >> 5, rate = h[2] >> 2 & 15, channels = (h[2] & 1U) << 2 | h[3] >> 6;
-  if((readbe16(h) & 0xfff6) != 0xfff0 || size <= head || size > end - at) break;
-  if(!at) {
-   a->rateindex = rate;
-   a->channels = channels;
-  }
-  if(h[2] >> 6 != 1 || rate >= _Countof(aacrates) || rate != a->rateindex || !channels || channels > aacchmax || channels != a->channels) {
-   fail(a, nosource);
-   return;
-  }
-  if(!push(a, at + head, size - head)) return;
-  at += size;
- }
- if(!a->unitcount || !reserve(a, 1)) return;
- *a->ends = a->unitcount * aacframe;
- a->loaded = 0;
 }
 static bool load(aac *a, size_t segment) {
  uint64_t at = 0;
@@ -206,7 +184,6 @@ static mediastatus aacmore(void *state, float *out, int64_t *at, size_t *frames)
  if(!a->decoder) a->decoder = aacnew(a->rateindex, a->channels);
  if(!a->decoder) return nomemory;
  if(!aacdecode(a->decoder, payload, a->units[i].size, out)) return baddecode;
- if(a->channels > 2) downmix(out, aacframe, a->channels, true);
  if(a->io->ops->segments && k + 1 < a->count && a->ends[k] - sample <= UINT64_C(3) * a->pcm.rate) a->io->ops->prefetch(a->io, k + 1);
  *at = (int64_t)(a->frame++ * aacframe) - (int64_t)a->lead;
  *frames = aacframe;
@@ -225,12 +202,11 @@ static mediastatus aacopen(void *state, const demuxin *source, mediainfo *info) 
  aac *a = state;
  a->io = source->io;
  a->size = source->size;
- const uint8_t *head = a->io->ops->segments ? nullptr : peek(a, 0, 1);
  if(a->io->ops->segments) openhls(a);
- else if(head) *head == 0xff ? openadts(a, source->size) : opendash(a, source->size);
+ else opendash(a, source->size);
  if(a->fail != mediaok) return a->fail;
  if(!a->count || a->ends[a->count - 1] <= a->lead) return nosource;
- a->pcm = (pcmfeed){.rate = aacrates[a->rateindex], .channels = a->channels > 2 ? 2 : a->channels, .most = (size_t)aacframe * a->channels, .jump = aacjump, .more = aacmore};
+ a->pcm = (pcmfeed){.rate = aacrates[a->rateindex], .channels = a->channels, .most = (size_t)aacframe * a->channels, .jump = aacjump, .more = aacmore};
  return pcmopen(&a->pcm, a->ends[a->count - 1] - a->lead, info);
 }
 static void aacclose(void *state) {

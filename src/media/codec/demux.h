@@ -13,7 +13,6 @@ typedef struct mediainfo {
  uint32_t channels;
  int64_t duration_ms;
  int16_t gain;
- uint8_t family, streams, coupled, mapping[8];
 } mediainfo;
 typedef struct packetview {
  const void *data;

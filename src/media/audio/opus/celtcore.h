@@ -199,11 +199,11 @@ static int packetsize(const uint8_t **q, const uint8_t *end) {
  if(*q == end) return -1;
  return (int)(byte + 4u * (*(*q)++));
 }
-int packetparse(const uint8_t *packet, int length, struct nopacket *out, int *consumed) {
+int packetparse(const uint8_t *packet, int length, struct nopacket *out) {
  if(length < 1 || packet[0] < 128) return -1;
  unsigned toc = packet[0], config = toc >> 3, code = toc & 3;
  int samples = 120 << (config & 3);
- if(!out && !consumed && !code) return length <= 1 + 1275 ? samples : -2;
+ if(!out && !code) return length <= 1 + 1275 ? samples : -2;
  const uint8_t *q = packet + 1, *end = packet + length;
  int count = code == 0 ? 1 : 2, vbr = code == 2;
  if(code == 3) {
@@ -233,18 +233,8 @@ int packetparse(const uint8_t *packet, int length, struct nopacket *out, int *co
    total += n;
   }
  }
- int remain = (int)(end - q), last;
- if(consumed) {
-  last = packetsize(&q, end);
-  if(last < 0) return -2;
-  total = vbr ? total + last : count * last;
-  if(total > end - q) return -2;
-  *consumed = (int)(q - packet) + total + (int)((packet + length) - end);
- } else {
-  if(!vbr && remain % count) return -2;
-  last = vbr ? remain - total : remain / count;
-  if(last < 0 || last > 1275) return -2;
- }
+ int remain = (int)(end - q), last = vbr ? remain - total : remain / count;
+ if((!vbr && remain % count) || last < 0 || last > 1275) return -2;
  if(out)
   for(int i = vbr ? count - 1 : 0; i < count; i++) out->length[i] = (uint16_t)last;
  if(out) out->payloadoffset = (int)(q - packet);

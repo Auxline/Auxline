@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../codec/demux.h"
-#include "../codec/layout.h"
 #include "opus.h"
 #include "effects.h"
 #include "grow.h"
@@ -42,14 +41,14 @@ struct mediapipe {
  int64_t length_ms, decoded, passed, offset;
  bool queued, primed, draining, eof, cut, seekable, pass, passing, blocked;
 };
-static thread_local float frame[mixsamples], work[5760 * 8];
+static thread_local float frame[mixsamples], work[5760 * 2];
 static uint64_t at_ms(int64_t ms) { return (uint64_t)ms * (pcmrate / 1000); }
 static bool dry(const mediapipe *p) {
  const effects *fx = &p->fx;
  return fx->volume == 100 && !p->stretch && fx->reverb.mix == 0 && fx->low.smoothing <= 1 && fx->rotation.hz == 0 && !fx->distorted && !fx->vibrato.on && fx->tremolo.depth == 0 &&
         !fx->eq.on && !fx->mixed && !p->meter.on && !p->end && !p->fading && !p->ramps[seekfade].left && !p->ramps[pausefade].left;
 }
-static bool canpass(const mediapipe *p) { return p->info->codec == codecopus && p->info->channels == 2 && !p->info->gain && !p->info->family; }
+static bool canpass(const mediapipe *p) { return p->info->codec == codecopus && p->info->channels == 2 && !p->info->gain; }
 static mediastatus tooearly(const mediapipe *p, const char **why) {
  return p->length_ms > 2000 && p->pos < at_ms(p->length_ms - 2000) ? blame(why, nonetwork, "media ended too early") : mediaok;
 }
@@ -119,7 +118,7 @@ static mediastatus pcmzero(mediapipe *p) {
   opusreset(p->encoder);
   return mediaok;
  }
- p->decoder = info->codec == codecopus ? opusdec((uint8_t)info->channels, info->streams, info->coupled, info->mapping, info->gain) : nullptr;
+ p->decoder = info->codec == codecopus ? opusdec((uint8_t)info->channels, info->gain) : nullptr;
  p->encoder = opusenc(p->bitrate);
  p->spare = malloc(sizeof(*p->spare));
  if(p->encoder && p->spare && (p->decoder || info->codec != codecopus)) return mediaok;
@@ -160,7 +159,6 @@ static mediastatus decode(mediapipe *p, const packetview *packet, const char **w
  const float *samples = packet->data;
  if(p->info->codec == codecopus) {
   if(opusdecode(p->decoder, packet->data, (int)packet->opusbytes, work, (int)frames) < 0) return blame(why, baddecode, "bad opus packet");
-  if(channels > 2) downmix(work, frames, channels, false);
   samples = work;
  }
  if(channels == 1) {
@@ -233,7 +231,7 @@ mediastatus pipeopen(const pipeopts *o, mediain *input, mediapipe **out, const c
  p->fade = o->fadeframes;
  p->end = at_ms(o->end_ms);
  p->fx.volume = 100;
- mediastatus status = demuxopen(input, o->track->surelen ? o->track->length_ms : 0, &p->demuxer);
+ mediastatus status = demuxopen(input, o->track->length_ms, &p->demuxer);
  if(status != mediaok) {
   blame(why, status, "unsupported media format");
  } else {

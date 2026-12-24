@@ -7,20 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <threads.h>
-enum { single, pair, bass = 3, extra, config, filler, last };
+enum { single, pair, extra = 4, config, filler, last };
 enum { noise = 13, eight = 2, pows = 8192 + 4 * 15 };
 const uint32_t aacrates[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
-static const struct layout {
- uint8_t count, parts[4], order[aacchmax];
-} layouts[aacchmax + 1] = {
-{},
-{1, {single}, {0}},
-{1, {pair}, {0, 1}},
-{2, {single, pair}, {1, 0, 2}},
-{3, {single, pair, single}, {2, 0, 1, 3}},
-{3, {single, pair, pair}, {1, 0, 2, 3, 4}},
-{4, {single, pair, pair, bass}, {1, 0, 2, 3, 4, 5}},
-};
 typedef struct prefix {
  int16_t next;
  uint8_t bits, total;
@@ -61,7 +50,7 @@ typedef struct past {
  float overlap[1024];
  uint32_t window;
 } past;
-static thread_local chan work[aacchmax];
+static thread_local chan work[2];
 struct aacdecoder {
  uint32_t rate, channels, seed;
  past past[];
@@ -551,17 +540,16 @@ static bool skipconfig(bitpos *b) {
  return skip(b, take(b, 8) * 8);
 }
 bool aacdecode(aacdecoder *d, const uint8_t *data, size_t size, float *pcm) {
- const struct layout *layout = &layouts[d->channels];
  bitpos b = {.data = data, .size = size * 8};
- uint32_t part = 0, slot = 0;
+ bool got = false;
  for(uint32_t id; (id = take(&b, 3)) != last;) {
   bool ok = !b.bad;
-  if(id == single || id == bass || id == pair) {
-   if(part == layout->count || layout->parts[part++] != id) return false;
+  if(id <= pair) {
+   if(got || id != d->channels - 1) return false;
+   got = true;
    take(&b, 4);
-   ok = id == pair ? readpair(d, &b, &work[slot], &work[slot + 1]) : readchannel(d, &b, &work[slot], false);
-   if(ok && id != pair) addnoise(d, &work[slot]);
-   slot += id == pair ? 2 : 1;
+   ok = id == pair ? readpair(d, &b, work, work + 1) : readchannel(d, &b, work, false);
+   if(ok && id == single) addnoise(d, work);
   } else if(id == extra) {
    take(&b, 4);
    const bool align = take(&b, 1);
@@ -580,16 +568,17 @@ bool aacdecode(aacdecoder *d, const uint8_t *data, size_t size, float *pcm) {
   }
   if(!ok || b.bad) return false;
  }
- if(part != layout->count) return false;
+ if(!got) return false;
  float frame[2][1024];
  for(uint32_t ch = 0; ch < d->channels; ++ch) {
   filter(&work[ch]);
-  filterbank(&work[ch], &d->past[ch], frame[ch & 1]);
-  for(uint32_t i = 0; d->channels != 2 && i < aacframe; ++i) pcm[i * d->channels + layout->order[ch]] = frame[ch & 1][i];
+  filterbank(&work[ch], &d->past[ch], frame[ch]);
  }
- for(uint32_t i = 0; d->channels == 2 && i < aacframe; ++i) {
-  pcm[2 * i] = frame[0][i];
-  pcm[2 * i + 1] = frame[1][i];
- }
+ if(d->channels == 1) memcpy(pcm, frame[0], sizeof(frame[0]));
+ else
+  for(uint32_t i = 0; i < aacframe; ++i) {
+   pcm[2 * i] = frame[0][i];
+   pcm[2 * i + 1] = frame[1][i];
+  }
  return true;
 }

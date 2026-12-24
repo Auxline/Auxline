@@ -14,7 +14,7 @@ typedef struct webm {
  mediain *io;
  uint64_t size, segment, first, cuesat, cluster, time, scale, track;
  int64_t origin, from;
- uint32_t delay, streams;
+ uint32_t delay;
  mediastatus fail;
  bool started, looked;
  cue *cues;
@@ -77,18 +77,9 @@ static void note(webm *d, uint64_t time, uint64_t at) {
  d->cues[d->count++] = (cue){time, at};
 }
 static bool opushead(webm *d, const uint8_t *h, size_t n, mediainfo *info) {
- const uint8_t channels = h[9], family = h[18], streams = h[19], coupled = h[20];
- if(n < 19 || !channels || channels > (family ? 8 : 2) || family > 1) return false;
- *info = (mediainfo){.codec = codecopus, .channels = channels, .family = family, .gain = (int16_t)(h[16] | h[17] << 8)};
- if(family) {
-  if(n < 21U + channels || !streams || coupled > streams || streams + coupled > channels) return false;
-  for(size_t i = 0; i < channels; ++i)
-   if(h[21 + i] != 255 && h[21 + i] >= streams + coupled) return false;
-  info->streams = streams;
-  info->coupled = coupled;
-  memcpy(info->mapping, h + 21, channels);
- }
- d->streams = info->streams;
+ const uint8_t channels = h[9];
+ if(n < 19 || !channels || channels > 2 || h[18]) return false;
+ *info = (mediainfo){.codec = codecopus, .channels = channels, .gain = (int16_t)(h[16] | h[17] << 8)};
  d->delay = (uint32_t)(h[10] | h[11] << 8);
  return true;
 }
@@ -147,7 +138,7 @@ static mediastatus webmnext(void *state, packetview *packet) {
   }
   jump(d, after);
   if(d->fail != mediaok) break;
-  const int frames = opussamples(data, (int)n, d->streams);
+  const int frames = opussamples(data, (int)n);
   if(frames <= 0) return badmedia;
   const int64_t at = llrint((double)((int64_t)d->time + (int16_t)readbe16(h)) * (double)d->scale * 48e-6);
   if(!d->started) d->origin = at;
