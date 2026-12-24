@@ -50,7 +50,7 @@ static size_t unescape(char *start, size_t len) {
    uint32_t cp = hex4(p);
    p += 4;
    if(cp >= 0xd800 && cp < 0xdc00 && p[0] == '\\' && p[1] == 'u') cp = 0x10000 + ((cp - 0xd800) << 10) + (hex4(p + 2) - 0xdc00), p += 6;
-   out = utf8(out, cp);
+   out = utf8(out, cp >> 11 == 27 ? 0xfffd : cp);
    break;
   }
   default: *out++ = e; break;

@@ -145,7 +145,7 @@ static bool stream(src *s, size_t at, strview id) {
  jdoc *doc = (snprintf(body, sizeof(body), "{\"sng_ids\":[\"%.*s\"]}", (int)id.size, id.data), gw(s, at, "song.getListData", textfrom(body)));
  jval *song = jfirst(dig(jroot(doc), "results", "data"));
  const strview token = jsonfield(song, "TRACK_TOKEN"), fallback = jsonfield(jget(song, "FALLBACK"), "SNG_ID");
- if(!token.size) return jfree(doc), doc ? lose(s, nomatch, "deezer track has no stream") : false;
+ if(!token.size) return sessions[at].until = 0, jfree(doc), doc ? lose(s, nomatch, "deezer track has no stream") : false;
  snprintf(body, sizeof(body),
           "{\"license_token\":\"%s\",\"media\":[{\"type\":\"FULL\",\"formats\":[{\"cipher\":\"BF_CBC_STRIPE\",\"format\":\"MP3_320\"},{\"cipher\":\"BF_CBC_STRIPE\",\"format\":"
           "\"MP3_128\"},{\"cipher\":\"BF_CBC_STRIPE\",\"format\":\"MP3_64\"}]}],\"track_tokens\":[\"%.*s\"]}",

@@ -57,7 +57,7 @@ static void look(src *s, size_t i, void *data) {
  free(url.data);
 }
 static void playlist(src *s, jval *p) {
- batch batches[6] = {};
+ batch batches[10] = {};
  jval *items = jget(p, "tracks"), *item;
  const uint64_t have = jarrsize(items), told = juintv(jget(p, "track_count")), total = told > have ? told : have;
  size_t missing = 0, i, n;

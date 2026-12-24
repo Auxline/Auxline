@@ -8,6 +8,7 @@
 #include "update.h"
 #include <signal.h>
 #include <stdio.h>
+#include <sys/resource.h>
 static wsserver *server;
 static void quit(int) { serverstop(server); }
 int main(void) {
@@ -19,6 +20,10 @@ int main(void) {
  }
  logleast = config.level;
  signal(SIGPIPE, SIG_IGN);
+ struct rlimit files;
+ getrlimit(RLIMIT_NOFILE, &files);
+ files.rlim_cur = files.rlim_max;
+ setrlimit(RLIMIT_NOFILE, &files);
  if(config.oauth && !*config.token) {
   config.token = ytlogin();
   if(!config.token) return 1;
