@@ -38,10 +38,10 @@ if you want the newest commits clone the `dev` branch and run `docker compose up
 
 #### building
 
-needs clang 23 with lld, cmake 4.3+, ninja, static boringssl and yyjson
+needs clang 23 with lld, cmake 4.3+ and ninja
 
 ```sh
-CC=clang-23 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=/path/to/boringssl
+CC=clang-23 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 

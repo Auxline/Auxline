@@ -90,29 +90,28 @@ bool commitplayer(Service *s, sess *c, player *p, plr *next) {
  if(!p->deck) plrfree(copy);
  return p->deck;
 }
-static bool ranged(yyjson_val *root, const char *key, int min, int max, int *out) {
- yyjson_val *value = yyjson_obj_get(root, key);
+static bool ranged(jval *root, const char *key, int min, int max, int *out) {
+ jval *value = jget(root, key);
  if(!value) return true;
- *out = yyjson_get_int(value);
- return yyjson_is_int(value) && *out >= min && *out <= max;
+ *out = jinti(value);
+ return jisint(value) && *out >= min && *out <= max;
 }
-static bool flag(yyjson_val *root, const char *key, bool *out) {
- yyjson_val *value = yyjson_obj_get(root, key);
- if(value) *out = yyjson_get_bool(value);
- return !value || yyjson_is_bool(value);
+static bool flag(jval *root, const char *key, bool *out) {
+ jval *value = jget(root, key);
+ if(value) *out = jistrue(value);
+ return !value || jisbool(value);
 }
-static bool settrack(plr *p, yyjson_val *track) {
+static bool settrack(plr *p, jval *track) {
  const strview encoded = jsonfield(track, "encoded");
  trackref *view = trackdecode(encoded);
  defer free(view);
  return view && plrtrack(p, view, encoded, jsonfield(track, "audioTrackId"));
 }
-static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, int64_t now) {
+static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_t now) {
  static const char bad[] = "invalid player patch";
- yyjson_val *track = yyjson_obj_get(root, "track"), *encoded = yyjson_obj_get(track, "encoded"), *next = yyjson_obj_get(root, "nextTrack"), *voice = yyjson_obj_get(root, "voice");
- yyjson_val *position = yyjson_obj_get(root, "position"), *end = yyjson_obj_get(root, "endTime"), *userdata = yyjson_obj_get(track, "userData"),
-            *filters = yyjson_obj_get(root, "filters");
- const bool halt = yyjson_is_null(track) || yyjson_is_null(encoded), swap = halt || encoded, waspaused = p->paused;
+ jval *track = jget(root, "track"), *encoded = jget(track, "encoded"), *next = jget(root, "nextTrack"), *voice = jget(root, "voice");
+ jval *position = jget(root, "position"), *end = jget(root, "endTime"), *userdata = jget(track, "userData"), *filters = jget(root, "filters");
+ const bool halt = jisnull(track) || jisnull(encoded), swap = halt || encoded, waspaused = p->paused;
  if(!ranged(root, "volume", 0, 1000, &p->volume) || !ranged(root, "bitrate", 32000, opusbps, &p->bitrate) || !ranged(root, "filterRamp", 0, 1000, &p->filterfade) ||
     !ranged(root, "seekRamp", 0, 1000, &p->seekfade) || !ranged(root, "pauseRamp", 0, 1000, &p->pausefade) || !flag(root, "audioLevels", &p->audiolevels))
   return bad;
@@ -121,15 +120,15 @@ static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, 
  if(next) {
   const strview text = jsonfield(next, "encoded");
   trackref *view = trackdecode(text);
-  const bool ok = view || yyjson_is_null(next);
+  const bool ok = view || jisnull(next);
   free(view);
   if(!ok || !plrtext(&p->next, text)) return bad;
  }
  if(voice) {
   const voicestate state = {
   .token = jsonfield(voice, "token"), .session = jsonfield(voice, "sessionId"), .endpoint = jsonfield(voice, "endpoint"), .channel = jsonfield(voice, "channelId")};
-  if(!yyjson_is_null(voice) && (!state.token.size || !state.session.size || !state.endpoint.size || !state.channel.size)) return bad;
-  if(!plrvoice(p, yyjson_is_null(voice) ? nullptr : &state)) return bad;
+  if(!jisnull(voice) && (!state.token.size || !state.session.size || !state.endpoint.size || !state.channel.size)) return bad;
+  if(!plrvoice(p, jisnull(voice) ? nullptr : &state)) return bad;
  }
  if(swap && keep && p->track) return nullptr;
  if(halt) {
@@ -140,18 +139,18 @@ static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, 
  }
  if(!flag(root, "paused", &p->paused)) return bad;
  p->pausegen += p->paused != waspaused;
- if(yyjson_is_obj(userdata) && p->track) {
+ if(jisobj(userdata) && p->track) {
   size_t size;
-  char *text = yyjson_val_write(userdata, 0, &size);
+  char *text = jwrite(userdata, &size);
   textfree(p->userdata);
   p->userdata = (strview){text, size};
  }
- if(p->track && end) p->end_ms = yyjson_get_sint(end);
+ if(p->track && end) p->end_ms = jintv(end);
  if(swap) p->seek_ms = 0;
  if(position && (p->track || !swap)) {
   const trackref *t = p->track ? &p->track->view : nullptr;
-  const int64_t at = yyjson_get_sint(position);
-  if(!yyjson_is_int(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->length_ms > 0 && at > t->length_ms) : at > 0)) return "position is outside the track";
+  const int64_t at = jintv(position);
+  if(!jisint(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->length_ms > 0 && at > t->length_ms) : at > 0)) return "position is outside the track";
   if(t) {
    ++p->seekgen;
    p->seekto = p->position_ms = at;
@@ -161,9 +160,9 @@ static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, 
  return nullptr;
 }
 const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool keep, unsigned *status) {
- yyjson_doc *doc = yyjson_read(body.data, body.size, 0);
- defer yyjson_doc_free(doc);
- yyjson_val *root = yyjson_doc_get_root(doc);
+ jdoc *doc = jparse(body.data, body.size);
+ defer jfree(doc);
+ jval *root = jroot(doc);
  const int64_t now = mono_ms();
  player *p = playerfind(s, c, guild);
  const plr *old = p ? p->now : nullptr;
@@ -171,14 +170,14 @@ const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool k
  textcopyz(fresh.guild, guild);
  plr *next = plrclone(old ? old : &fresh);
  if(!next) return "out of memory";
- const char *error = yyjson_is_obj(root) ? apply(s, next, root, keep, now) : "invalid player patch";
+ const char *error = jisobj(root) ? apply(s, next, root, keep, now) : "invalid player patch";
  if(error) {
   plrfree(next);
   *status = 400;
   return error;
  }
  const trackdata *before = old ? old->track : nullptr;
- const bool swapped = next->track != before, rewired = yyjson_obj_get(root, "voice"), sought = next->seekgen != (old ? old->seekgen : 0);
+ const bool swapped = next->track != before, rewired = jget(root, "voice"), sought = next->seekgen != (old ? old->seekgen : 0);
  if(swapped || (before && (rewired || sought))) {
   next->trackgen = ++s->trackgens;
   next->playing = false;

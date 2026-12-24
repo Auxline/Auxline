@@ -29,9 +29,9 @@ static const field fields[filtercount][9] = {
 [timefilter] = {{"speed", is(timescale.speed), .normal = 1}, {"pitch", is(timescale.pitch), .normal = 1}, {"rate", is(timescale.rate), .normal = 1}},
 };
 static float *slot(const filterset *v, const field *f) { return (float *)((char *)(uintptr_t)v + f->at); }
-static bool number(const yyjson_val *value, double min, double max, float *out) {
- const double n = yyjson_get_num(value);
- const bool ok = yyjson_is_num(value) && fabs(n) <= (double)FLT_MAX && (min >= max || (n >= min && n <= max));
+static bool number(const jval *value, double min, double max, float *out) {
+ const double n = jnum(value);
+ const bool ok = jisnum(value) && fabs(n) <= (double)FLT_MAX && (min >= max || (n >= min && n <= max));
  if(ok) *out = (float)n;
  return ok;
 }
@@ -41,23 +41,23 @@ filterset filtersnone(void) {
   for(const field *f = fields[id]; f->name; ++f) *slot(&v, f) = f->normal;
  return v;
 }
-const char *readfilters(const yyjson_val *filters, unsigned allowed, filterset *out) {
+const char *readfilters(const jval *filters, unsigned allowed, filterset *out) {
  static const char bad[] = "invalid filters";
  *out = filtersnone();
- if(!yyjson_is_obj(filters)) return bad;
+ if(!jisobj(filters)) return bad;
  for(size_t id = 0; id < filtercount; ++id) {
-  const yyjson_val *value = yyjson_obj_get(filters, filternames[id]);
-  yyjson_val *entry;
+  const jval *value = jget(filters, filternames[id]);
+  jval *entry;
   size_t i, n;
   if(value && !(allowed & 1U << id)) return "player patch sets a disabled filter";
-  if(!value || yyjson_is_null(value)) continue;
-  if(id == eqfilter ? !yyjson_is_arr(value) : !yyjson_is_obj(value)) return bad;
-  yyjson_arr_foreach(value, i, n, entry) {
-   const yyjson_val *band = yyjson_obj_get(entry, "band"), *gain = yyjson_obj_get(entry, "gain");
-   if(!yyjson_is_uint(band) || yyjson_get_uint(band) >= eqbands || (gain && !number(gain, -0.25, 1, &out->gains[yyjson_get_uint(band)]))) return bad;
+  if(!value || jisnull(value)) continue;
+  if(id == eqfilter ? !jisarr(value) : !jisobj(value)) return bad;
+  jarr_foreach(value, i, n, entry) {
+   const jval *band = jget(entry, "band"), *gain = jget(entry, "gain");
+   if(!jisuint(band) || juintv(band) >= eqbands || (gain && !number(gain, -0.25, 1, &out->gains[juintv(band)]))) return bad;
   }
   for(const field *f = fields[id]; f->name; ++f) {
-   const yyjson_val *given = yyjson_obj_get(value, f->name);
+   const jval *given = jget(value, f->name);
    if(given && !number(given, f->min, f->max, slot(out, f))) return bad;
   }
   out->present |= 1U << id;

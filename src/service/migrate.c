@@ -31,10 +31,10 @@ static unsigned remote(migration *m, bool patch, httpreply **out, int64_t until)
  return webbody(m->conn, &check, out) == wcdone ? m->conn->head.status : 0;
 }
 static bool playing(const httpreply *reply, int64_t from) {
- yyjson_doc *doc = yyjson_read((const char *)reply->data, reply->size, 0);
- yyjson_val *root = yyjson_doc_get_root(doc), *state = yyjson_obj_get(root, "state");
- const bool ok = yyjson_is_obj(yyjson_obj_get(root, "track")) && yyjson_get_bool(yyjson_obj_get(state, "ready")) && yyjson_get_sint(yyjson_obj_get(state, "position")) > from;
- yyjson_doc_free(doc);
+ jdoc *doc = jparse((const char *)reply->data, reply->size);
+ jval *root = jroot(doc), *state = jget(root, "state");
+ const bool ok = jisobj(jget(root, "track")) && jistrue(jget(state, "ready")) && jintv(jget(state, "position")) > from;
+ jfree(doc);
  return ok;
 }
 static void work(job *j) {
@@ -182,13 +182,12 @@ void migratego(Service *s, sess *c, strview guild, const wsreq *req, wsreply *re
   replyerror(reply, live ? 409 : 404, live ? "player must be playing a seekable track" : "player not found", req->path);
   return;
  }
- yyjson_doc *doc = yyjson_read(req->body.data, req->body.size, 0);
- yyjson_val *root = yyjson_doc_get_root(doc);
- const char *node = yyjson_get_str(yyjson_obj_get(root, "node")), *target = yyjson_get_str(yyjson_obj_get(root, "sessionId")),
-            *password = yyjson_get_str(yyjson_obj_get(root, "password"));
+ jdoc *doc = jparse(req->body.data, req->body.size);
+ jval *root = jroot(doc);
+ const char *node = jstrv(jget(root, "node")), *target = jstrv(jget(root, "sessionId")), *password = jstrv(jget(root, "password"));
  migration *m = node && target && password ? calloc(1, sizeof(*m)) : nullptr;
  if(!m || !urlparse(textfrom(node), &m->url)) {
-  yyjson_doc_free(doc);
+  jfree(doc);
   free(m);
   replyerror(reply, 400, "expected a node, sessionId and password", req->path);
   return;
@@ -196,7 +195,7 @@ void migratego(Service *s, sess *c, strview guild, const wsreq *req, wsreply *re
  snprintf(m->node, sizeof(m->node), "%s", node);
  snprintf(m->target, sizeof(m->target), "%s", target);
  snprintf(m->password, sizeof(m->password), "Authorization: %s", password);
- yyjson_doc_free(doc);
+ jfree(doc);
  snprintf(m->url.target, sizeof(m->url.target), "%.3s/sessions/%s/players/%s", req->path.data, m->target, live->guild);
  memcpy(m->session, c->id, sizeof(c->id));
  memcpy(m->guild, live->guild, sizeof(m->guild));

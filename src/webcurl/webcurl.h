@@ -16,10 +16,9 @@ weburl *urlnew(strview text);
 void urlcopy(weburl *u, const weburl *kept);
 typedef struct webstream {
  int fd;
- struct ssl_st *ssl;
+ struct tls *tls;
 } webstream;
 extern bool just4;
-bool tlsinit(void);
 [[nodiscard]] webstream *streamnew(int fd);
 [[nodiscard]] webstream *streamdial(const weburl *url, int64_t until);
 void streamfree(webstream *s);

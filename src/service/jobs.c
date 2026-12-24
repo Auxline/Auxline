@@ -6,7 +6,7 @@ static int worker(void *data) {
  for(;;) {
   struct timespec until;
   timespec_get(&until, TIME_UTC);
-  until.tv_sec += 30;
+  until.tv_sec += 5;
   ++s->idle;
   while(!s->todo && !atomic_load_explicit(&s->stopping, memory_order_relaxed) && cnd_timedwait(&s->ready, &s->lock, &until) == thrd_success) {}
   --s->idle;

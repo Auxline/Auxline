@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "source.h"
+#include "crypto.h"
 #include "bytes.h"
-#include <openssl/md5.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -328,7 +328,7 @@ mediastatus wrapstripe(mediain **io, strview id, const char *master) {
  stripe *s = calloc(1, sizeof(*s));
  if(!s) return nomemory;
  uint8_t digest[16], key[16];
- MD5((const uint8_t *)id.data, id.size, digest);
+ md5(digest, id.data, id.size);
  for(size_t i = 0; i < 16; ++i)
   key[i] = (uint8_t)("0123456789abcdef"[digest[i / 2] >> (i % 2 ? 0 : 4) & 15] ^ "0123456789abcdef"[digest[8 + i / 2] >> (i % 2 ? 0 : 4) & 15] ^ master[i]);
  return bfinit(&s->key, key), s->input.ops = &ops, s->input.cancel = (*io)->cancel, s->input.deadline_ns = (*io)->deadline_ns, s->inner = *io, *io = &s->input, mediaok;

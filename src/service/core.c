@@ -143,18 +143,18 @@ static void ondecode(const wsreq *req, wsreply *reply) {
  else replyerror(reply, 400, "missing or invalid encodedTrack", req->path);
 }
 static void decodeall(const wsreq *req, wsreply *reply) {
- yyjson_doc *doc = yyjson_read(req->body.data, req->body.size, 0);
- yyjson_val *root = yyjson_doc_get_root(doc), *item;
- bool ok = yyjson_is_arr(root);
+ jdoc *doc = jparse(req->body.data, req->body.size);
+ jval *root = jroot(doc), *item;
+ bool ok = jisarr(root);
  json b = {};
  size_t i, n;
  add(&b, "[");
- yyjson_arr_foreach(root, i, n, item) {
+ jarr_foreach(root, i, n, item) {
   if(i) add(&b, ",");
   ok = ok && adddecoded(&b, jsontext(item));
  }
  add(&b, "]");
- yyjson_doc_free(doc);
+ jfree(doc);
  if(ok) {
   replyjson(reply, &b);
   return;
@@ -163,12 +163,12 @@ static void decodeall(const wsreq *req, wsreply *reply) {
  replyerror(reply, 400, "invalid encoded track", req->path);
 }
 static void onsession(sess *c, const wsreq *req, wsreply *reply) {
- yyjson_doc *doc = yyjson_read(req->body.data, req->body.size, 0);
- yyjson_val *root = yyjson_doc_get_root(doc), *resuming = yyjson_obj_get(root, "resuming"), *timeout = yyjson_obj_get(root, "timeout");
- const bool ok = yyjson_is_obj(root) && (!resuming || yyjson_is_bool(resuming)) && (!timeout || yyjson_is_uint(timeout));
- if(ok && resuming) c->resuming = yyjson_get_bool(resuming);
- if(ok && timeout) c->timeout_s = yyjson_get_sint(timeout);
- yyjson_doc_free(doc);
+ jdoc *doc = jparse(req->body.data, req->body.size);
+ jval *root = jroot(doc), *resuming = jget(root, "resuming"), *timeout = jget(root, "timeout");
+ const bool ok = jisobj(root) && (!resuming || jisbool(resuming)) && (!timeout || jisuint(timeout));
+ if(ok && resuming) c->resuming = jistrue(resuming);
+ if(ok && timeout) c->timeout_s = jintv(timeout);
+ jfree(doc);
  if(!ok) {
   replyerror(reply, 400, "invalid session settings", req->path);
   return;

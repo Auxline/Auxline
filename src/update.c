@@ -29,11 +29,11 @@ static void newdev(char told[8]) {
 static void newtag(unsigned long told[3]) {
  httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/releases/latest", "Accept: application/vnd.github+json");
  if(!body) return;
- yyjson_doc *doc = jsontake(body);
+ jdoc *doc = jsontake(body);
  unsigned long latest[3];
- const char *tag = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "tag_name"));
+ const char *tag = jstrv(jget(jroot(doc), "tag_name"));
  const bool ok = tag && sscanf(tag, "v%lu.%lu.%lu", &latest[0], &latest[1], &latest[2]) == 3;
- yyjson_doc_free(doc);
+ jfree(doc);
  if(!ok) return;
  const unsigned long now[3] = {version_major, version_minor, version_patch};
  size_t part = 0;

@@ -9,7 +9,7 @@
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <yyjson.h>
+#include "jval.h"
 static constexpr int64_t second = 1'000'000'000;
 bool voicedead(uint16_t code) { return code == 4004 || code == 4006 || code == 4014 || code == 4021 || code == 4022; }
 const char *voicewhy(uint16_t code) {
@@ -55,15 +55,10 @@ void davesend(voiceconn *v, uint8_t op, const uint8_t *data, size_t n) {
  wsput(v->ws, 2, message, n + 1);
  free(message);
 }
-static void openudp(voiceconn *v, yyjson_val *d, int64_t now) {
- size_t i, n;
- yyjson_val *mode;
- v->xchacha = true;
- yyjson_arr_foreach(yyjson_obj_get(d, "modes"), i, n, mode)
-  if(yyjson_equals_str(mode, "aead_aes256_gcm_rtpsize")) v->xchacha = false;
- const char *ip = yyjson_get_str(yyjson_obj_get(d, "ip"));
- struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)yyjson_get_uint(yyjson_obj_get(d, "port")))};
- v->ssrc = (uint32_t)yyjson_get_uint(yyjson_obj_get(d, "ssrc"));
+static void openudp(voiceconn *v, jval *d, int64_t now) {
+ const char *ip = jstrv(jget(d, "ip"));
+ struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)juintv(jget(d, "port")))};
+ v->ssrc = (uint32_t)juintv(jget(d, "ssrc"));
  v->udp = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
  setsockopt(v->udp, SOL_SOCKET, SO_RCVBUF, &(int){0}, sizeof(int));
  inet_pton(AF_INET, ip, &to.sin_addr);
@@ -84,8 +79,8 @@ static void discover(voiceconn *v, int64_t now) {
   v->nextprobe = INT64_MAX;
   v->nextping = now + 5 * second;
   v->giveup = now + 15 * second;
-  say(v, "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%.64s\",\"port\":%u,\"mode\":\"%s\"}}}", (const char *)p + 8, (unsigned)readbe16(p + 72),
-      v->xchacha ? "aead_xchacha20_poly1305_rtpsize" : "aead_aes256_gcm_rtpsize");
+  say(v, "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%.64s\",\"port\":%u,\"mode\":\"aead_xchacha20_poly1305_rtpsize\"}}}", (const char *)p + 8,
+      (unsigned)readbe16(p + 72));
  } else if(now >= v->nextprobe) {
   uint8_t ask[74] = {0, 1, 0, 70};
   writebe32(ask + 4, v->ssrc);
@@ -93,37 +88,33 @@ static void discover(voiceconn *v, int64_t now) {
   v->nextprobe = now + second / 2;
  }
 }
-static void usekey(voiceconn *v, yyjson_val *d) {
+static void usekey(voiceconn *v, jval *d) {
  uint8_t key[32] = {};
  size_t i, n;
- yyjson_val *item;
- yyjson_arr_foreach(yyjson_obj_get(d, "secret_key"), i, n, item)
-  if(i < sizeof(key)) key[i] = (uint8_t)yyjson_get_uint(item);
- EVP_AEAD_CTX_cleanup(&v->aead);
- if(!EVP_AEAD_CTX_init(&v->aead, v->xchacha ? EVP_aead_xchacha20_poly1305() : EVP_aead_aes_256_gcm(), key, sizeof(key), 16, nullptr)) {
-  v->fault = "encryption error";
-  return;
- }
+ jval *item;
+ jarr_foreach(jget(d, "secret_key"), i, n, item)
+  if(i < sizeof(key)) key[i] = (uint8_t)juintv(item);
+ aeadinit(&v->aead, xchacha, key, 16);
  v->keyed = true;
- davesession(v->dave, (uint16_t)yyjson_get_uint(yyjson_obj_get(d, "dave_protocol_version")));
+ davesession(v->dave, (uint16_t)juintv(jget(d, "dave_protocol_version")));
 }
 static void onjson(voiceconn *v, strview text, int64_t now) {
- yyjson_doc *doc = yyjson_read(text.data, text.size, 0);
- defer yyjson_doc_free(doc);
- yyjson_val *root = yyjson_doc_get_root(doc), *d = yyjson_obj_get(root, "d"), *seq = yyjson_obj_get(root, "seq");
- const int id = yyjson_get_int(yyjson_obj_get(d, "transition_id"));
- const uint16_t version = (uint16_t)yyjson_get_uint(yyjson_obj_get(d, "protocol_version"));
- if(seq) v->seq = yyjson_get_int(seq);
- switch(yyjson_get_int(yyjson_obj_get(root, "op"))) {
+ jdoc *doc = jparse(text.data, text.size);
+ defer jfree(doc);
+ jval *root = jroot(doc), *d = jget(root, "d"), *seq = jget(root, "seq");
+ const int id = jinti(jget(d, "transition_id"));
+ const uint16_t version = (uint16_t)juintv(jget(d, "protocol_version"));
+ if(seq) v->seq = jinti(seq);
+ switch(jinti(jget(root, "op"))) {
  case 2: openudp(v, d, now); break;
  case 4: usekey(v, d); break;
  case 6:
-  v->ping_ms = now / 1'000'000 - yyjson_get_sint(yyjson_obj_get(d, "t"));
+  v->ping_ms = now / 1'000'000 - jintv(jget(d, "t"));
   v->beats = 0;
   ++v->rev;
   break;
  case 8:
-  v->beat_ns = (int64_t)(yyjson_get_num(yyjson_obj_get(d, "heartbeat_interval")) * 1e6);
+  v->beat_ns = (int64_t)(jnum(jget(d, "heartbeat_interval")) * 1e6);
   v->nextbeat = now;
   break;
  case 12:
@@ -132,7 +123,7 @@ static void onjson(voiceconn *v, strview text, int64_t now) {
  case 21: daveprepare(v->dave, id, version); break;
  case 22: daveexecute(v->dave, id); break;
  case 24:
-  if(yyjson_get_int(yyjson_obj_get(d, "epoch")) == 1) davesession(v->dave, version);
+  if(jinti(jget(d, "epoch")) == 1) davesession(v->dave, version);
  }
 }
 static void onmessage(voiceconn *v, uint8_t opcode, strview data, int64_t now) {
@@ -174,7 +165,7 @@ static void greet(voiceconn *v) {
  webconn *c = hang(v);
  v->ws = c ? wsopen(c) : nullptr;
  v->dave = davenew(v->user, v->channel, v);
- if(!v->ws || !v->dave) {
+ if(!v->ws) {
   v->fault = "gateway connection";
   return;
  }
@@ -225,7 +216,6 @@ void gwclose(voiceconn *v) {
  v->dave = nullptr;
  if(v->udp >= 0) close(v->udp);
  v->udp = -1;
- EVP_AEAD_CTX_cleanup(&v->aead);
  stutterzero(v);
  v->rev += v->ready;
  v->io = v->ready = v->awaiting = v->probing = v->keyed = v->speaking = false;

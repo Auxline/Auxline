@@ -36,7 +36,7 @@ static void stuttersent(voiceconn *v, int64_t now, int64_t end_ms) {
 stutterlog stuttered(voiceconn *v) {
  mtx_lock(&v->lock);
  stutterzero(v);
- for(size_t i = 0; i < _Countof(v->frames); ++i) v->frames[i].watch = false;
+ for(size_t i = 0; i < v->count; ++i) v->frames[(v->head + i) % slots].watch = false;
  const stutterlog report = v->stutter;
  v->stutter.count = 0;
  mtx_unlock(&v->lock);
@@ -55,7 +55,7 @@ static bool packet(voiceconn *v, const char *opus, size_t size, int64_t at) {
  v->timestamp += framesamples;
  writebe32(nonce, ++v->nonce);
  size_t n = daveseal(v->dave, (const uint8_t *)opus, size, p + 12);
- EVP_AEAD_CTX_seal(&v->aead, p + 12, &n, n + 16, nonce, v->xchacha ? 24 : 12, p + 12, n, p, 12);
+ n = aeadseal(&v->aead, p + 12, nonce, p + 12, n, p, 12);
  memcpy(p + 12 + n, nonce, 4);
  if(send(v->udp, p, n + 16, 0) >= 0) return true;
  if(errno != EAGAIN && errno != ENOBUFS) v->fault = "udp transport";
@@ -81,10 +81,14 @@ int voiceplay(voiceconn *v, int64_t now) {
  if(sent) v->lastpacket = now;
  if(!media) {
   if(v->streak > 0) v->streak = 0;
-  if(sent && !--v->silence) gwspeak(v, false);
+  if(sent && !--v->silence) {
+   gwspeak(v, false);
+   free(v->frames);
+   v->frames = nullptr;
+  }
   return 2;
  }
- v->head = (v->head + 1) % _Countof(v->frames);
+ v->head = (v->head + 1) % slots;
  const size_t left = --v->count;
  v->end_ms = f->end_ms;
  if(sent && left && now - at < slot_ns) v->streak += v->streak < 16;
@@ -112,10 +116,11 @@ int64_t voicedue(const voiceconn *v) {
 }
 bool voicepush(voiceconn *v, strview opus, int64_t end_ms, bool watch) {
  mtx_lock(&v->lock);
- voiceframe *f = &v->frames[(v->head + v->count) % _Countof(v->frames)];
- const bool ok = v->ready && !v->paused && v->count < _Countof(v->frames);
+ const bool ok = v->ready && !v->paused && v->count < slots;
  bool tell = ok && !v->count;
  if(ok) {
+  if(!v->frames) v->frames = malloc(slots * sizeof(*v->frames));
+  voiceframe *f = &v->frames[(v->head + v->count) % slots];
   memcpy(f->data, opus.data, opus.size);
   f->size = (uint16_t)opus.size;
   f->end_ms = end_ms;

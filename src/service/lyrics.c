@@ -83,14 +83,14 @@ static bool split(lyrics *out, const char *text, int64_t length_ms) {
  while(out->count && out->lines[out->count - 1].time > length_ms) --out->count;
  return true;
 }
-static unsigned format(lyrics *out, yyjson_val *root, int64_t length_ms) {
- yyjson_val *plain = yyjson_obj_get(root, "plainLyrics");
- const char *synced = yyjson_get_str(yyjson_obj_get(root, "syncedLyrics"));
- if(!yyjson_is_obj(root) || (synced && !split(out, synced, length_ms))) return 502;
- if(yyjson_get_bool(yyjson_obj_get(root, "instrumental")) || (!out->count && !yyjson_get_len(plain))) return 204;
+static unsigned format(lyrics *out, jval *root, int64_t length_ms) {
+ jval *plain = jget(root, "plainLyrics");
+ const char *synced = jstrv(jget(root, "syncedLyrics"));
+ if(!jisobj(root) || (synced && !split(out, synced, length_ms))) return 502;
+ if(jistrue(jget(root, "instrumental")) || (!out->count && !jlen(plain))) return 204;
  json *b = &out->body;
  add(b, "{\"sourceName\":\"lrclib\",\"provider\":\"lrclib\",\"text\":");
- if(yyjson_is_str(plain)) quote(b, jsontext(plain));
+ if(jisstr(plain)) quote(b, jsontext(plain));
  else add(b, "null");
  add(b, ",\"lines\":[");
  for(size_t i = 0; i < out->count; ++i) {
@@ -133,9 +133,9 @@ static void work(job *j) {
   l->status = 503;
  }
  if(code == 200) {
-  yyjson_doc *doc = yyjson_read((const char *)body->data, body->size, 0);
-  l->status = format(&l->data, yyjson_doc_get_root(doc), l->length_ms);
-  yyjson_doc_free(doc);
+  jdoc *doc = jparse((const char *)body->data, body->size);
+  l->status = format(&l->data, jroot(doc), l->length_ms);
+  jfree(doc);
  }
  replyfree(body);
  if(l->status > 500) logline(logwarn, "lyrics", "lrclib · %s · failed · %s", l->song, log_ms(mono_ms() - begun).text);

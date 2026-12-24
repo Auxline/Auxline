@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "bytes.h"
+#include "crypto.h"
 #include "form.h"
 #include "status.h"
 #include "server.h"
 #include "service/service.h"
 #include "webcurl.h"
-#include <openssl/base64.h>
-#include <openssl/sha.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <sys/epoll.h>
@@ -77,13 +76,9 @@ static bool upgrade(wsserver *s, conn *c, const wsreq *req) {
  c->http = nullptr;
  if(!c->ws || !(c->ws->out = malloc(512))) return false;
  const strview key = httpfind(req->head, "Sec-WebSocket-Key");
- uint8_t sha[SHA_DIGEST_LENGTH], accept[32];
- SHA_CTX ctx;
- SHA1_Init(&ctx);
- SHA1_Update(&ctx, key.data, key.size);
- SHA1_Update(&ctx, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 36);
- SHA1_Final(sha, &ctx);
- EVP_EncodeBlock(accept, sha, sizeof(sha));
+ uint8_t sha[20], accept[32];
+ sha1(sha, key.data, key.size, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 36);
+ base64enc(accept, sha, sizeof(sha));
  c->ws->outcap = 512;
  c->ws->tail = (size_t)snprintf((char *)c->ws->out, 512, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s\r\n",
                                 (char *)accept, httphas(req->head, "Sec-WebSocket-Protocol", "lavalink") ? "Sec-WebSocket-Protocol: lavalink\r\n" : "");

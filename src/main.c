@@ -20,10 +20,6 @@ int main(void) {
  }
  logleast = config.level;
  signal(SIGPIPE, SIG_IGN);
- if(!tlsinit()) {
-  logline(logerror, "server", "startup failed · tls");
-  return 1;
- }
  if(config.oauth && !*config.token) {
   config.token = ytlogin();
   if(!config.token) return 1;

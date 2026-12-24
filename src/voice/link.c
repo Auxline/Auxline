@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ascii.h"
 #include "link.h"
-#include <openssl/rand.h>
 #include <stdio.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
-#include <yyjson.h>
 static mtx_t lock;
 static voiceconn *joining;
 static int poller, bell;
@@ -15,7 +13,7 @@ static void fail(voiceconn *v, int64_t now) {
  v->fault = nullptr;
  gwclose(v);
  uint32_t jitter;
- RAND_bytes((uint8_t *)&jitter, sizeof(jitter));
+ randbytes((uint8_t *)&jitter, sizeof(jitter));
  const uint32_t most = ((const uint8_t[]){3, 6, 12, 24, 30})[v->attempts];
  if(v->attempts < 4) ++v->attempts;
  if(!v->dead) v->nexttry = now + (most - jitter % (most / 4 + 1)) * INT64_C(1'000'000'000);
@@ -114,8 +112,8 @@ voiceconn *voiceopen(wake *w) {
  v->end_ms = -1;
  v->live = true;
  gwclose(v);
- RAND_bytes((uint8_t *)&v->sequence, sizeof(v->sequence));
- RAND_bytes((uint8_t *)&v->timestamp, sizeof(v->timestamp));
+ randbytes((uint8_t *)&v->sequence, sizeof(v->sequence));
+ randbytes((uint8_t *)&v->timestamp, sizeof(v->timestamp));
  mtx_lock(&lock);
  const bool up = boot();
  if(up) {
@@ -143,18 +141,10 @@ bool voicedial(voiceconn *v, const voicecreds *c) {
  snprintf(text, sizeof(text), "https://%.*s/?v=8", (int)c->endpoint.size, c->endpoint.data);
  if(!asciiuint(c->user.data, c->user.size, 10, UINT64_MAX, &user) || !asciiuint(c->channel.data, c->channel.size, 10, UINT64_MAX, &channel) || !urlparse(textfrom(text), &url))
   return false;
- yyjson_mut_doc *doc = yyjson_mut_doc_new(nullptr);
- yyjson_mut_val *root = yyjson_mut_obj(doc);
- yyjson_mut_doc_set_root(doc, root);
- yyjson_mut_obj_add_int(doc, root, "op", 0);
- yyjson_mut_val *d = yyjson_mut_obj_add_obj(doc, root, "d");
- yyjson_mut_obj_add_int(doc, d, "max_dave_protocol_version", 1);
- yyjson_mut_obj_add_strn(doc, d, "server_id", c->guild.data, c->guild.size);
- yyjson_mut_obj_add_strn(doc, d, "user_id", c->user.data, c->user.size);
- yyjson_mut_obj_add_strn(doc, d, "session_id", c->session.data, c->session.size);
- yyjson_mut_obj_add_strn(doc, d, "token", c->token.data, c->token.size);
- char *identify = yyjson_mut_write(doc, 0, nullptr);
- yyjson_mut_doc_free(doc);
+ char *identify = nullptr;
+ if(asprintf(&identify, "{\"op\":0,\"d\":{\"max_dave_protocol_version\":1,\"server_id\":\"%.*s\",\"user_id\":\"%.*s\",\"session_id\":\"%.*s\",\"token\":\"%.*s\"}}",
+             (int)c->guild.size, c->guild.data, (int)c->user.size, c->user.data, (int)c->session.size, c->session.data, (int)c->token.size, c->token.data) < 0)
+  identify = nullptr;
  if(!identify) return false;
  mtx_lock(&v->lock);
  memcpy(v->url, text, sizeof(text));
@@ -180,6 +170,7 @@ void voicefree(voiceconn *v) {
  while(v->live) cnd_wait(&v->gone, &v->lock);
  mtx_unlock(&v->lock);
  free(v->identify);
+ free(v->frames);
  free(v);
 }
 voicestat voicestats(voiceconn *v) {
@@ -195,7 +186,7 @@ voicestat voicestats(voiceconn *v) {
  .closecode = v->closecode,
  .ready = v->ready,
  .waitdave = v->awaiting,
- .full = v->count == _Countof(v->frames),
+ .full = v->count == slots,
  .stutter = v->stutter,
  };
  v->stutter.count = 0;

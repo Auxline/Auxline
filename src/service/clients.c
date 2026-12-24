@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "clock.h"
+#include "crypto.h"
 #include "log.h"
 #include "service.h"
 #include "webcurl.h"
-#include <openssl/rand.h>
 #include <stdio.h>
 typedef struct held {
  struct held *next;
@@ -72,7 +72,7 @@ static sess *join(Service *s, strview user) {
  sess *c = malloc(sizeof(*c));
  if(!c) return nullptr;
  *c = (sess){.next = s->sessions, .timeout_s = 60, .tail = &c->held};
- RAND_bytes(id, sizeof(id));
+ randbytes(id, sizeof(id));
  for(size_t i = 0; i < sizeof(id); ++i) snprintf(c->id + i * 2, 3, "%02x", id[i]);
  textcopyz(c->user, user);
  s->sessions = c;

@@ -6,7 +6,7 @@
 #include "stats.h"
 #include "server.h"
 #include <threads.h>
-#include <yyjson.h>
+#include "jval.h"
 typedef struct job {
  struct job *next;
  void (*work)(struct job *j);

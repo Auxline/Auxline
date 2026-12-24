@@ -46,7 +46,7 @@ void httpfree(webconn *c) {
 }
 static bool reserve(webconn *c, size_t size) {
  if(size <= c->cap) return true;
- uint8_t *buf = growarray(c->buf, &c->cap, size, 20480, 1);
+ uint8_t *buf = growarray(c->buf, &c->cap, size, 4096, 1);
  if(buf) c->buf = buf;
  return buf;
 }

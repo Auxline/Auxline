@@ -10,29 +10,29 @@ static bool find(src *s, char *out) {
  memcpy(out, "eyJ", 3);
  return true;
 }
-static yyjson_doc *ask(src *s, const char *url) {
+static jdoc *ask(src *s, const char *url) {
  char text[tokenmax + 1], header[tokenmax + 32];
  for(bool renew = false;; renew = true) {
   if(!tokenget(s, &bearer, renew, text, find)) return nullptr;
   snprintf(header, sizeof(header), "Authorization: Bearer %s", text);
   const strview headers[] = {textfrom(header), textfrom("Origin: https://music.apple.com")};
   long code = 0;
-  yyjson_doc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = headers, .headercount = 2, .v6 = true}, &code);
+  jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = headers, .headercount = 2, .v6 = true}, &code);
   if(doc || renew || (code != 401 && code != 403)) return doc;
  }
 }
-static strview artwork(yyjson_val *attributes, char out[1024]) {
- const strview url = jsonfield(yyjson_obj_get(attributes, "artwork"), "url"), tail = after(url, "{w}x{h}");
+static strview artwork(jval *attributes, char out[1024]) {
+ const strview url = jsonfield(jget(attributes, "artwork"), "url"), tail = after(url, "{w}x{h}");
  if(!tail.size) return (strview){};
  snprintf(out, 1024, "%.*s600x600%.*s", (int)(url.size - tail.size - 7), url.data, (int)tail.size, tail.data);
  return textfrom(out);
 }
-static bool songs(src *s, yyjson_val *items, size_t max) {
+static bool songs(src *s, jval *items, size_t max) {
  char art[1024];
  size_t i, n;
- yyjson_val *item;
- yyjson_arr_foreach(items, i, n, item) {
-  yyjson_val *a = yyjson_obj_get(item, "attributes");
+ jval *item;
+ jarr_foreach(items, i, n, item) {
+  jval *a = jget(item, "attributes");
   if(s->list->count == max) break;
   if(!addsong(s, (trackref){.identifier = jsonfield(item, "id"),
                             .uri = jsonfield(a, "url"),
@@ -58,24 +58,23 @@ bool appleload(src *s, strview id) {
  char url[1024], art[1024];
  snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/%.*s/%ss/%.*s%s", (int)store.size, store.data, type, (int)key.size, key.data,
           artist ? "?views=top-songs&limit[artists:top-songs]=50" : "");
- yyjson_doc *doc = ask(s, url);
- yyjson_val *data = yyjson_obj_get(yyjson_doc_get_root(doc), "data"), *item = yyjson_arr_get_first(data), *a = yyjson_obj_get(item, "attributes"),
-            *tracks = artist ? dig(item, "views", "top-songs") : dig(item, "relationships", "tracks");
- yyjson_val *items = yyjson_obj_get(tracks, "data"), *total = yyjson_obj_get(a, "trackCount");
+ jdoc *doc = ask(s, url);
+ jval *data = jget(jroot(doc), "data"), *item = jfirst(data), *a = jget(item, "attributes"),
+      *tracks = artist ? dig(item, "views", "top-songs") : dig(item, "relationships", "tracks");
+ jval *items = jget(tracks, "data"), *total = jget(a, "trackCount");
  const strview by = jsonfield(a, album ? "artistName" : artist ? "name" : "curatorName");
  bool ok = doc && begin(s, song ? loadtrack : loadlist) && songs(s, song ? data : items, listmax);
- const listinfo info = {
- .kind = type, .hastotal = total, .totaltracks = yyjson_get_uint(total), .identifier = key, .uri = jsonfield(a, "url"), .artworkurl = artwork(a, art), .author = by};
- ok = ok && (song || addlist(s, jsonfield(a, "name"), info, s->list->count < yyjson_arr_size(items) || yyjson_obj_get(tracks, "next")));
- yyjson_doc_free(doc);
+ const listinfo info = {.kind = type, .hastotal = total, .totaltracks = juintv(total), .identifier = key, .uri = jsonfield(a, "url"), .artworkurl = artwork(a, art), .author = by};
+ ok = ok && (song || addlist(s, jsonfield(a, "name"), info, s->list->count < jarrsize(items) || jget(tracks, "next")));
+ jfree(doc);
  return ok;
 }
 bool applesearch(src *s, strview query) {
  char url[2048];
  size_t n = (size_t)snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/us/search?types=songs&limit=%zu&term=", searchmax < 25 ? searchmax : 25);
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
- yyjson_doc *doc = ask(s, url);
- const bool ok = doc && songs(s, dig(yyjson_doc_get_root(doc), "results", "songs", "data"), searchmax);
- yyjson_doc_free(doc);
+ jdoc *doc = ask(s, url);
+ const bool ok = doc && songs(s, dig(jroot(doc), "results", "songs", "data"), searchmax);
+ jfree(doc);
  return ok;
 }

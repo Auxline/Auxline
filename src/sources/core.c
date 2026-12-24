@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "config.h"
+#include "crypto.h"
 #include "log.h"
 #include "media.h"
 #include "sources.h"
 #include "youtube/youtube.h"
-#include <openssl/rand.h>
 #include <stdatomic.h>
 size_t searchmax, listmax;
 static uint64_t nets;
@@ -40,7 +40,7 @@ static const char *badcode(long code) {
  }
 }
 static bool blocked(long code) { return !code || code == 403 || code == 429; }
-yyjson_doc *pulljson(src *s, fetchreq q, long *code) {
+jdoc *pulljson(src *s, fetchreq q, long *code) {
  long status;
  if(!code) code = &status;
  q.v6 = q.v6 && nets;
@@ -66,9 +66,9 @@ yyjson_doc *pulljson(src *s, fetchreq q, long *code) {
   reply = pull(s, q, code);
  }
  if(!reply) return nullptr;
- yyjson_doc *doc = jsontake(reply);
+ jdoc *doc = jsontake(reply);
  if(doc && *code == 200) return doc;
- yyjson_doc_free(doc);
+ jfree(doc);
  lose(s, *code == 404 ? nomatch : nonetwork, badcode(*code));
  return nullptr;
 }
@@ -112,12 +112,12 @@ void addname(char names[1024], size_t *used, strview name) {
  memcpy(names + *used + gap, name.data, name.size);
  *used += gap + name.size;
 }
-strview biggest(yyjson_val *images, const char *width) {
+strview biggest(jval *images, const char *width) {
  strview best = {};
  int64_t most = 0;
  size_t i, n;
- yyjson_val *image;
- yyjson_arr_foreach(images, i, n, image) {
+ jval *image;
+ jarr_foreach(images, i, n, image) {
   if(jsonint(image, width) <= most) continue;
   most = jsonint(image, width);
   best = jsonfield(image, "url");
@@ -197,7 +197,7 @@ bool sourcesinit(const config *cfg) {
  searchmax = cfg->searchlimit;
  listmax = cfg->listlimit;
  uint64_t start;
- RAND_bytes((uint8_t *)&start, sizeof(start));
+ randbytes((uint8_t *)&start, sizeof(start));
  nets = cfg->nets;
  just4 = nets;
  atomic_init(&net, (cfg->net & ~nets) | (start & nets));

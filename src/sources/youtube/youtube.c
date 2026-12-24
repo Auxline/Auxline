@@ -3,42 +3,42 @@
 #include "youtube.h"
 #include <stdio.h>
 static bool search(src *s, strview query) {
- yyjson_doc *doc = ytask(s, ytembedded, "search", "query", query, "EgIQAQ==", (strview){});
- yyjson_val *section, *item;
+ jdoc *doc = ytask(s, ytembedded, "search", "query", query, "EgIQAQ==", (strview){});
+ jval *section, *item;
  bool ok = doc && begin(s, loadsearch);
  size_t i, n, j, m;
- yyjson_arr_foreach(dig(yyjson_doc_get_root(doc), "contents", "sectionListRenderer", "contents"), i, n, section) {
-  yyjson_arr_foreach(dig(section, "itemSectionRenderer", "contents"), j, m, item) {
+ jarr_foreach(dig(jroot(doc), "contents", "sectionListRenderer", "contents"), i, n, section) {
+  jarr_foreach(dig(section, "itemSectionRenderer", "contents"), j, m, item) {
    song t;
-   if(ok && s->list->count < searchmax && ytvideo(yyjson_obj_get(item, "compactVideoRenderer"), &t) && !hasid(s->list, t.id)) ok = ytadd(s, &t);
+   if(ok && s->list->count < searchmax && ytvideo(jget(item, "compactVideoRenderer"), &t) && !hasid(s->list, t.id)) ok = ytadd(s, &t);
   }
  }
- yyjson_doc_free(doc);
+ jfree(doc);
  return ok;
 }
-static bool suggest(src *s, yyjson_val *items, strview video) {
+static bool suggest(src *s, jval *items, strview video) {
  size_t i, n;
- yyjson_val *item;
- yyjson_arr_foreach(items, i, n, item) {
-  yyjson_val *section = dig(item, "itemSectionRenderer", "contents");
+ jval *item;
+ jarr_foreach(items, i, n, item) {
+  jval *section = dig(item, "itemSectionRenderer", "contents");
   song t;
   if(!suggest(s, section, video)) return false;
-  if(section || s->list->count == 25 || (!ytvideo(yyjson_obj_get(item, "compactVideoRenderer"), &t) && !ytlockup(yyjson_obj_get(item, "lockupViewModel"), &t))) continue;
+  if(section || s->list->count == 25 || (!ytvideo(jget(item, "compactVideoRenderer"), &t) && !ytlockup(jget(item, "lockupViewModel"), &t))) continue;
   if(!textequal(t.id, video) && !hasid(s->list, t.id) && !ytadd(s, &t)) return false;
  }
  return true;
 }
 static bool related(src *s, strview video) {
- yyjson_doc *doc = ytask(s, ytweb, "next", "videoId", video, nullptr, (strview){});
- yyjson_val *side = dig(yyjson_doc_get_root(doc), "contents", "twoColumnWatchNextResults", "secondaryResults", "secondaryResults");
- const bool ok = doc && begin(s, loadsearch) && suggest(s, yyjson_is_arr(side) ? side : yyjson_obj_get(side, "results"), video);
- yyjson_doc_free(doc);
+ jdoc *doc = ytask(s, ytweb, "next", "videoId", video, nullptr, (strview){});
+ jval *side = dig(jroot(doc), "contents", "twoColumnWatchNextResults", "secondaryResults", "secondaryResults");
+ const bool ok = doc && begin(s, loadsearch) && suggest(s, jisarr(side) ? side : jget(side, "results"), video);
+ jfree(doc);
  return ok;
 }
 static bool single(src *s, strview id, int64_t position_ms) {
- yyjson_doc *doc = ytplayer(s, id);
+ jdoc *doc = ytplayer(s, id);
  if(!doc) return false;
- yyjson_val *root = yyjson_doc_get_root(doc), *v = yyjson_obj_get(root, "videoDetails");
+ jval *root = jroot(doc), *v = jget(root, "videoDetails");
  const int64_t length = ytclock(jsonfield(v, "lengthSeconds"));
  trackopt options[32];
  char uri[64];
@@ -51,10 +51,10 @@ static bool single(src *s, strview id, int64_t position_ms) {
                             .author = jsonfield(v, "author"),
                             .length_ms = length,
                             .position_ms = position_ms < length ? position_ms : 0,
-                            .artworkurl = ytimage(yyjson_obj_get(v, "thumbnail")),
+                            .artworkurl = ytimage(jget(v, "thumbnail")),
                             .audiotracks = options,
                             .trackcount = ytoptions(root, options)});
- yyjson_doc_free(doc);
+ jfree(doc);
  return ok;
 }
 static strview param(strview query, const char *name) {

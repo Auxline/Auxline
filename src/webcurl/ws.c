@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "bytes.h"
+#include "crypto.h"
 #include "grow.h"
 #include "webcurl.h"
-#include <openssl/rand.h>
 wslink *wsopen(webconn *c) {
  wslink *l = malloc(sizeof(*l));
  if(l) {
@@ -41,7 +41,7 @@ bool wsput(wslink *l, uint8_t opcode, const void *data, size_t n) {
  *p++ = (uint8_t)((l->client ? 128 : 0) | (wide == 8 ? 127 : wide ? 126 : n));
  for(size_t i = wide; i; --i) *p++ = (uint8_t)(n >> (i - 1) * 8);
  if(l->client) {
-  RAND_bytes(p, 4);
+  randbytes(p, 4);
   p += 4;
  }
  memcpy(p, data, n);
@@ -56,7 +56,9 @@ webrc wsflush(wslink *l) {
   if(r != wcok) return r;
   l->head += n;
  }
- l->head = l->tail = 0;
+ free(l->out);
+ l->out = nullptr;
+ l->head = l->tail = l->outcap = 0;
  return wcok;
 }
 webrc wsread(wslink *l, uint8_t *opcode, strview *data) {
@@ -109,7 +111,14 @@ webrc wsread(wslink *l, uint8_t *opcode, strview *data) {
   }
   size_t n;
   const webrc r = streamread(l->stream, l->in + l->len, l->incap - l->len, &n);
-  if(r != wcok) return r;
+  if(r != wcok) {
+   if(!l->len) {
+    free(l->in);
+    l->in = nullptr;
+    l->incap = 0;
+   }
+   return r;
+  }
   l->len += n;
  }
 }
