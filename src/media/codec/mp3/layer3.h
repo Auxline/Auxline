@@ -22,8 +22,6 @@ typedef struct l3head {
  uint32_t sidebytes;
  bool crc;
 } l3head;
-bool l3parse(const uint8_t header[4], l3head *parsed);
 [[nodiscard]] const uint8_t *l3find(const uint8_t *input, int size, l3head *header);
-bool headsmatch(const uint8_t first[4], const uint8_t second[4]);
 void l3init(mp3layer *decoder);
 int l3decode(mp3layer *decoder, const uint8_t *mp3, int mp3bytes, float *pcm, l3frame *info);

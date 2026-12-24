@@ -788,7 +788,7 @@ static int mp3find(const uint8_t *mp3, int mp3bytes, int *framebytes) {
  *framebytes = 0;
  return mp3bytes;
 }
-bool l3parse(const uint8_t header[4], l3head *parsed) {
+static bool l3parse(const uint8_t header[4], l3head *parsed) {
  if(!headvalid(header)) return false;
  const bool mono = headmono(header);
  *parsed = (l3head){
@@ -806,7 +806,6 @@ const uint8_t *l3find(const uint8_t *input, int size, l3head *header) {
  const int offset = mp3find(input, size, &framebytes);
  return framebytes > 0 && l3parse(input + offset, header) ? input + offset : nullptr;
 }
-bool headsmatch(const uint8_t first[4], const uint8_t second[4]) { return headsame(first, second); }
 void l3init(mp3layer *dec) { dec->header[0] = 0; }
 int l3decode(mp3layer *dec, const uint8_t *mp3, int mp3bytes, float *pcm, l3frame *info) {
  int i = 0, framesize = 0, success = 1;
