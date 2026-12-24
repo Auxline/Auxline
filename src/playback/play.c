@@ -36,7 +36,7 @@ static void finish(Deck *d, endreason reason) {
   stutter(d, stuttered(d->voice));
   deckemit(d, &(deckevent){.kind = trackend, .position_ms = d->pos, .reason = reason});
  }
- d->started = d->seeking = false;
+ d->started = false;
  d->done = true;
  drop(d);
 }
@@ -84,14 +84,11 @@ static void load(Deck *d) {
  d->report_ms = mono_ms();
  tune(d, nullptr);
 }
-static unsigned rampof(int player, unsigned config) { return player < 0 ? config : (unsigned)player; }
 static void seek(Deck *d) {
  const plr *p = d->now;
- const int64_t from = d->pos, to = d->seek_ms;
+ const int64_t from = d->pos, to = p->seekto;
  const char *why = "unable to seek";
  mediastatus rc = mediaok;
- if(d->seeking && d->pipe) piperamp(d->pipe, seekfade, rampof(p->seekfade, d->service->config->fade), true);
- d->seeking = false;
  d->lost_ms = -1;
  seekat(d, to);
  if(d->done) d->started = p->started;
@@ -130,10 +127,19 @@ static void rewire(Deck *d) {
 }
 void deckapply(Deck *d, plr *next) {
  plr *old = d->now;
- const config *config = d->service->config;
  const bool had = old && old->track, swapped = (old ? old->track : nullptr) != next->track, rewired = !old || old->voicegen != next->voicegen;
  const bool sought = had && !swapped && old->seekgen != next->seekgen, trimmed = had && !swapped && old->end_ms != next->end_ms;
- const bool waspaused = old && old->paused, toggled = waspaused != next->paused || (old && old->pausegen != next->pausegen);
+ const bool waspaused = old && old->paused, toggled = waspaused != next->paused || (old && old->pausegen != next->pausegen), faded = d->later;
+ const int own = swapped || sought ? next->seekfade : next->pausefade;
+ const unsigned ramp = own < 0 ? d->service->config->fade : (unsigned)own;
+ if(!faded && (swapped || sought || next->paused) && ramp && d->started && d->pipe && !waspaused) {
+  voiceguard(d->voice, ramp);
+  piperamp(d->pipe, ramp, false);
+  d->later = next;
+  return;
+ }
+ if(d->later != next) plrfree(d->later);
+ d->later = nullptr;
  if(swapped || rewired || sought || toggled) {
   if(old) stutter(d, stuttered(d->voice));
   d->waited = 0;
@@ -150,37 +156,11 @@ void deckapply(Deck *d, plr *next) {
  mtx_unlock(&d->lock);
  if(rewired) rewire(d);
  if(d->pipe) tune(d, old);
- if(sought) {
-  const unsigned ramp = rampof(next->seekfade, config->fade);
-  d->seek_ms = next->seekto;
-  if(ramp && d->pipe && !d->eof && d->status.ready && !next->paused && !rewired && d->seek_ms != next->track->view.length_ms) {
-   if(!d->seeking) {
-    voiceguard(d->voice, ramp);
-    piperamp(d->pipe, seekfade, ramp, false);
-   }
-   d->seeking = true;
-  } else {
-   seek(d);
-  }
- } else if(d->seeking && (rewired || next->paused)) {
-  seek(d);
- }
+ if(d->pipe && !next->paused && (faded || waspaused)) piperamp(d->pipe, ramp, true);
+ if(sought) seek(d);
  if(trimmed && d->pipe) trim(d);
- const bool jumped = swapped || rewired || sought || trimmed;
- if(toggled || (jumped && d->pausing)) {
-  const unsigned ramp = rampof(next->pausefade, config->fade);
-  const bool fade = ramp && !jumped && d->pipe && !d->eof && d->status.ready;
-  if(!next->paused) {
-   d->pausing = false;
-   if(waspaused && d->pipe) piperamp(d->pipe, pausefade, fade ? ramp : 0, true);
-  } else if(jumped || !waspaused) {
-   d->pausing = fade && d->started;
-   if(d->pausing) voiceguard(d->voice, ramp);
-   if(d->pipe) piperamp(d->pipe, pausefade, d->pausing ? ramp : 0, false);
-  }
-  voicepause(d->voice, next->paused && !d->pausing);
-  if(toggled && next->paused && !d->pausing && d->started) report(d, false);
- }
+ if(toggled) voicepause(d->voice, next->paused);
+ if(next->paused && !waspaused && d->started) report(d, false);
  plrfree(old);
 }
 static void countminute(Deck *d, const voicestat *s, int64_t now) {
@@ -214,10 +194,10 @@ static void listen(Deck *d, const voicestat *s) {
   d->started = true;
   deckemit(d, &(deckevent){.kind = trackstart, .position_ms = d->pos, .sentat = wall_ms(), .ms = d->waited ? now - d->waited : 0});
  }
- if(now - d->report_ms >= 1000) report(d, (!d->now->paused || d->pausing) && s->ready);
+ if(now - d->report_ms >= 1000) report(d, !d->now->paused && s->ready);
 }
 static bool push(Deck *d) {
- if(!voicepush(d->voice, (strview){(const char *)d->frame.data, d->frame.size}, d->frameend, !d->seeking && !d->now->paused)) return false;
+ if(!voicepush(d->voice, (strview){(const char *)d->frame.data, d->frame.size}, d->frameend, !d->later && !d->now->paused)) return false;
  d->hasframe = false;
  d->tail_ms = d->frameend;
  return true;
@@ -248,28 +228,17 @@ bool deckstep(Deck *d) {
  const voicestat s = voicestats(d->voice);
  listen(d, &s);
  const plr *p = d->now;
- const bool live = p->track && !d->done;
- if(d->pausing && (!live || !s.ready || !d->pipe)) {
-  d->pausing = false;
-  if(d->pipe) piperamp(d->pipe, pausefade, 0, false);
-  voicepause(d->voice, true);
- }
- if(!live || !s.ready || (p->paused && !d->pausing)) {
+ if(d->later && (!s.ready || !d->pipe)) return deckapply(d, d->later), true;
+ if(!p->track || d->done || !s.ready || p->paused) {
   d->waited = 0;
   return false;
  }
  if(!d->started && !d->waited) d->waited = mono_ms();
- const bool sought = d->seeking && (!d->pipe || d->eof || piperamping(d->pipe, seekfade) >= 0);
- if(sought || d->eof || (d->pausing && !piperamping(d->pipe, pausefade))) {
+ if(d->eof || (d->later && piperamping(d->pipe) >= 0)) {
   if(d->hasframe) return push(d);
   if(s.queued) return false;
-  if(sought) seek(d);
-  else if(d->eof) finish(d, endfinished);
-  else {
-   d->pausing = false;
-   voicepause(d->voice, true);
-   report(d, false);
-  }
+  if(d->later) deckapply(d, d->later);
+  else finish(d, endfinished);
   return true;
  }
  if(!d->pipe) {
@@ -282,6 +251,7 @@ bool deckstep(Deck *d) {
 void deckclose(Deck *d) {
  if(d->announce) finish(d, endstopped);
  drop(d);
+ plrfree(d->later);
  free(d->pick);
  voicehangup(d->voice);
 }

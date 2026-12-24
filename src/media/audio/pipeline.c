@@ -31,7 +31,7 @@ struct mediapipe {
  tape *tapes;
  stretcher *stretch;
  meter meter;
- ramp ramps[2];
+ ramp ramp;
  float *pending, last[2];
  size_t cap, at, have;
  double step, tempo;
@@ -46,7 +46,7 @@ static uint64_t at_ms(int64_t ms) { return (uint64_t)ms * (pcmrate / 1000); }
 static bool dry(const mediapipe *p) {
  const effects *fx = &p->fx;
  return fx->volume == 100 && !p->stretch && fx->reverb.mix == 0 && fx->low.smoothing <= 1 && fx->rotation.hz == 0 && !fx->distorted && !fx->vibrato.on && fx->tremolo.depth == 0 &&
-        !fx->eq.on && !fx->mixed && !p->meter.on && !p->end && !p->fading && !p->ramps[seekfade].left && !p->ramps[pausefade].left;
+        !fx->eq.on && !fx->mixed && !p->meter.on && !p->end && !p->fading && !p->ramp.left;
 }
 static bool canpass(const mediapipe *p) { return p->info->codec == codecopus && p->info->channels == 2 && !p->info->gain; }
 static mediastatus tooearly(const mediapipe *p, const char **why) {
@@ -358,12 +358,12 @@ static void crossfade(mediapipe *p, float *pcm) {
   droptapes(p);
  }
 }
-void piperamp(mediapipe *p, enum rampkind kind, unsigned ms, bool in) {
- ramp *r = &p->ramps[kind];
+void piperamp(mediapipe *p, unsigned ms, bool in) {
+ ramp *r = &p->ramp;
  const int size = (int)at_ms(ms), loud = r->left < 0 ? -r->left : r->size - r->left, gain = r->left ? (int)((int64_t)loud * size / r->size) : in ? 0 : size;
  *r = (ramp){in ? size - gain : -gain, size};
 }
-int piperamping(const mediapipe *p, enum rampkind kind) { return p->ramps[kind].left; }
+int piperamping(const mediapipe *p) { return p->ramp.left; }
 static void runramp(ramp *r, float *pcm) {
  int left = abs(r->left);
  const bool in = r->left > 0;
@@ -409,8 +409,7 @@ mediastatus pipenext(mediapipe *p, frameview *out, const char **why) {
  if(p->fading) crossfade(p, pcm);
  else run(&p->fx, pcm);
  p->primed = true;
- runramp(&p->ramps[seekfade], pcm);
- runramp(&p->ramps[pausefade], pcm);
+ runramp(&p->ramp, pcm);
  const int size = opusencode(p->encoder, pcm, p->spare->packet);
  meterpush(&p->meter, pcm);
  *out = (frameview){.data = p->spare->packet, .size = (size_t)size, .samplepos = pos};

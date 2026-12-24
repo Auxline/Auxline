@@ -105,7 +105,7 @@ static int worker(void *) {
    continue;
   }
   d->busy = false;
-  d->hot = d->started && d->pipe && !d->eof && d->status.ready && (!d->now->paused || d->pausing);
+  d->hot = d->started && d->pipe && !d->eof && d->status.ready && !d->now->paused;
   if(!progress && wakearm(&d->signal, seen)) continue;
   enqueue(d);
   staff();

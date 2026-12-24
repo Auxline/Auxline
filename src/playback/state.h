@@ -21,12 +21,12 @@ struct Deck {
  char user[21];
  playid *pick;
  mediapipe *pipe;
- plr *now;
+ plr *now, *later;
  voicestatus status;
  uint32_t voicerev;
- bool hasframe, eof, done, started, seeking, pausing, steady;
+ bool hasframe, eof, done, started, steady;
  frameview frame;
- int64_t pos, frameend, tail_ms, start_ms, seek_ms, meter_ms, report_ms, lost_ms, waited, minuteat;
+ int64_t pos, frameend, tail_ms, start_ms, meter_ms, report_ms, lost_ms, waited, minuteat;
  uint64_t minutesent, minutelost;
  metersnap meter;
 };

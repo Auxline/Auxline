@@ -46,13 +46,12 @@ typedef struct pipeopts {
  int bitrate;
  unsigned fadeframes;
 } pipeopts;
-enum rampkind { seekfade, pausefade };
 mediastatus pipeopen(const pipeopts *options, mediain *input, mediapipe **out, const char **why);
 mediastatus pipeseek(mediapipe *p, int64_t ms, const char **why);
 mediastatus pipeend(mediapipe *p, int64_t end_ms, int64_t resume_ms, bool *more, const char **why);
 mediastatus pipenext(mediapipe *p, frameview *frame, const char **why);
-void piperamp(mediapipe *p, enum rampkind kind, unsigned ms, bool in);
-int piperamping(const mediapipe *p, enum rampkind kind);
+void piperamp(mediapipe *p, unsigned ms, bool in);
+int piperamping(const mediapipe *p);
 void pipevolume(mediapipe *p, int volume);
 void pipebitrate(mediapipe *p, int bitrate);
 void pipesmooth(mediapipe *p, unsigned frames);
