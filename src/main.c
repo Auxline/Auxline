@@ -51,6 +51,9 @@ int main(void) {
   }
   logline(loginfo, "youtube", "clients %s · oauth %s", clients, config.oauth ? "on" : "off");
  }
+ size_t accounts = 0;
+ for(strview rest = textfrom(config.arl); rest.size && accounts < 8;) accounts += textsplit(&rest, ',').size != 0;
+ if(accounts && *config.dzkey) logline(loginfo, "deezer", "direct · %zu account%s", accounts, accounts == 1 ? "" : "s");
  updatecheck();
  serverrun(server);
  const int64_t begun = mono_ms();

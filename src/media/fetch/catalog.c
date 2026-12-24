@@ -24,7 +24,7 @@ bool cataloginit(const config *cfg, const char **error) {
   if(source == sourceslen) return false;
   enabled[source] = true;
  }
- first = cfg->playback && cfg->playback[0] == 'd' ? 4 : 0, skip = cfg->arl && *cfg->arl && cfg->dzkey && strlen(cfg->dzkey) == 16 ? 0 : 16;
+ first = cfg->playback[0] == 'd' ? 4 : 0, skip = *cfg->arl && *cfg->dzkey ? 0 : 16;
  enabled[sourceslen] = cfg->http;
  *error = "unknown youtube client in auxline.conf";
  return sourcesinit(cfg);

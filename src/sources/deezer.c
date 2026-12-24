@@ -111,7 +111,7 @@ static size_t count;
 static mtx_t lock;
 static const char *dzkey = "";
 void deezerinit(const char *arl, const char *key) {
- for(strview rest = (dzkey = key ? key : "", textfrom(arl ? arl : "")); rest.size && count < 8; count += cookies[count].size != 0) cookies[count] = textsplit(&rest, ',');
+ for(strview rest = (dzkey = key, textfrom(arl)); rest.size && count < 8; count += cookies[count].size != 0) cookies[count] = textsplit(&rest, ',');
 }
 static void gwerror(yyjson_doc *doc, const char *method) {
  yyjson_val *error = yyjson_obj_get(yyjson_doc_get_root(doc), "error");
