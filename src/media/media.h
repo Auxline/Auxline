@@ -67,7 +67,7 @@ typedef struct metersnap {
 } metersnap;
 static inline bool gaveup(const stopflag *token) { return token && atomic_load_explicit(token, memory_order_acquire); }
 static inline void cancelnow(stopflag *token) { atomic_store_explicit(token, true, memory_order_release); }
-mediastatus pickplay(const trackref *track, stopflag *cancel, playid **out, const char **why);
+mediastatus pickplay(const trackref *track, mediastatus failed, stopflag *cancel, playid **out, const char **why);
 mediastatus resolveplay(const playid *id, uint32_t attempt, stopflag *cancel, strview dub, mediain **out, const char **why);
 void inputfree(mediain *input);
 typedef struct pipeopts {

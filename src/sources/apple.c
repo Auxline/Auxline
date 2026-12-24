@@ -51,29 +51,22 @@ bool appleload(src *s, strview id) {
  const strview store = textsplit(&path, '/'), kind = textsplit(&path, '/'), slug = textsplit(&path, '/'), picked = textstarts(id, "i=") ? id : after(id, "&i=");
  strview key = path.size ? path : slug, rest = picked;
  texttake(&rest, "i=");
- const bool album = textis(kind, "album") && !rest.size, playlist = textis(kind, "playlist"), song = textis(kind, "song") || rest.size;
+ const bool album = textis(kind, "album") && !rest.size, playlist = textis(kind, "playlist"), artist = textis(kind, "artist"), song = textis(kind, "song") || rest.size;
  if(rest.size) key = textsplit(&rest, '&');
- if(!key.size || (!album && !playlist && !song)) return unsupported(s, "unsupported apple music link");
+ if(!key.size || (!album && !playlist && !artist && !song)) return unsupported(s, "unsupported apple music link");
+ const char *type = song ? "song" : album ? "album" : artist ? "artist" : "playlist";
  char url[1024], art[1024];
- snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/%.*s/%s/%.*s", (int)store.size, store.data,
-          song    ? "songs"
-          : album ? "albums"
-                  : "playlists",
-          (int)key.size, key.data);
+ snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/%.*s/%ss/%.*s%s", (int)store.size, store.data, type, (int)key.size, key.data,
+          artist ? "?views=top-songs&limit[artists:top-songs]=50" : "");
  yyjson_doc *doc = ask(s, url);
  yyjson_val *data = yyjson_obj_get(yyjson_doc_get_root(doc), "data"), *item = yyjson_arr_get_first(data), *a = yyjson_obj_get(item, "attributes"),
-            *tracks = dig(item, "relationships", "tracks");
+            *tracks = artist ? dig(item, "views", "top-songs") : dig(item, "relationships", "tracks");
  yyjson_val *items = yyjson_obj_get(tracks, "data"), *total = yyjson_obj_get(a, "trackCount");
+ const strview by = jsonfield(a, album ? "artistName" : artist ? "name" : "curatorName");
  bool ok = doc && begin(s, song ? loadtrack : loadlist) && songs(s, song ? data : items, listmax);
- ok = ok && (song || addlist(s, jsonfield(a, "name"),
-                             (listinfo){.kind = album ? "album" : "playlist",
-                                        .hastotal = total,
-                                        .totaltracks = yyjson_get_uint(total),
-                                        .identifier = key,
-                                        .uri = jsonfield(a, "url"),
-                                        .artworkurl = artwork(a, art),
-                                        .author = jsonfield(a, album ? "artistName" : "curatorName")},
-                             s->list->count < yyjson_arr_size(items) || yyjson_obj_get(tracks, "next")));
+ const listinfo info = {
+ .kind = type, .hastotal = total, .totaltracks = yyjson_get_uint(total), .identifier = key, .uri = jsonfield(a, "url"), .artworkurl = artwork(a, art), .author = by};
+ ok = ok && (song || addlist(s, jsonfield(a, "name"), info, s->list->count < yyjson_arr_size(items) || yyjson_obj_get(tracks, "next")));
  yyjson_doc_free(doc);
  return ok;
 }

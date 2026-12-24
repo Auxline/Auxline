@@ -49,8 +49,9 @@ bool spotifyload(src *s, strview id) {
   if(textstarts(id, "intl-")) textsplit(&id, sep);
  }
  const strview kind = textsplit(&id, sep);
- const bool track = textis(kind, "track"), album = textis(kind, "album");
- if(!id.size || (!track && !album && !textis(kind, "playlist"))) return unsupported(s, "unsupported spotify link");
+ const bool track = textis(kind, "track"), album = textis(kind, "album"), artist = textis(kind, "artist");
+ if(!id.size || (!track && !album && !artist && !textis(kind, "playlist"))) return unsupported(s, "unsupported spotify link");
+ const char *type = album ? "album" : artist ? "artist" : "playlist";
  snprintf(url, sizeof(url), "https://open.spotify.com/embed/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
  long code;
  httpreply *page = pull(s, (fetchreq){.url = textfrom(url), .htmlparts = &state, .htmlcount = 1}, &code);
@@ -67,10 +68,9 @@ bool spotifyload(src *s, strview id) {
   ok = embedsong(s, item, uri, artwork);
  }
  snprintf(url, sizeof(url), "https://open.spotify.com/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
- ok =
- ok && (track || addlist(s, jsonfield(entity, "title"),
-                         (listinfo){.kind = album ? "album" : "playlist", .identifier = id, .uri = textfrom(url), .artworkurl = artwork, .author = jsonfield(entity, "subtitle")},
-                         !album || s->list->count < yyjson_arr_size(items)));
+ ok = ok && (track || addlist(s, jsonfield(entity, "title"),
+                              (listinfo){.kind = type, .identifier = id, .uri = textfrom(url), .artworkurl = artwork, .author = jsonfield(entity, artist ? "title" : "subtitle")},
+                              !album || s->list->count < yyjson_arr_size(items)));
  yyjson_doc_free(doc);
  replyfree(page);
  return ok;

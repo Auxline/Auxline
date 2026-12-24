@@ -22,6 +22,7 @@ struct config;
 typedef struct refview {
  strview url;
  bool hls;
+ char stripe[24], dzkey[17];
 } refview;
 typedef struct src {
  const struct srcentry *entry;
@@ -75,6 +76,8 @@ bool scsearch(src *s, strview query);
 bool scmedia(src *s, strview id, uint32_t attempt, strview dub);
 bool deezerload(src *s, strview id);
 bool deezersearch(src *s, strview query);
+bool deezermedia(src *s, strview id, uint32_t attempt, strview dub);
+void deezerinit(const char *arl, const char *key);
 bool amazonload(src *s, strview id);
 bool amazonsearch(src *s, strview query);
 bool bcload(src *s, strview id);

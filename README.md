@@ -95,6 +95,7 @@ without an `auxline.conf` auxline runs with the defaults from [`auxline.example.
 - `http = true`: plays radios, discord attachments and random links, off by default cause randoms can send anything
 - `clients`: youtube clients to try in order
 - `oauth = true` with an empty `token`: asks you to sign in on startup and saves the token
+- `playback`: where mirrored tracks play from, in order, next tried if one fails. deezer needs `arl` + `dzkey` to play direct, without both it's skipped there
 - `ipv6`: your block, youtube search and apple music hop to another /64 when blocked
 
 ### sources
@@ -102,11 +103,11 @@ without an `auxline.conf` auxline runs with the defaults from [`auxline.example.
 | source | search | links | plays from |
 |:--|:--|:--|:--|
 | youtube | `ytsearch:`, `ytmsearch:` | youtube.com, music.youtube.com | direct |
-| spotify | `spsearch:` | open.spotify.com | youtube match |
-| apple music | `apsearch:` | music.apple.com | youtube match |
+| spotify | `spsearch:` | open.spotify.com | mirror |
+| apple music | `apsearch:` | music.apple.com | mirror |
 | soundcloud | `scsearch:` | soundcloud.com, on.soundcloud.com | direct |
-| deezer | `dzsearch:` | deezer.com, link.deezer.com | youtube match |
-| amazon music | `amsearch:` | music.amazon.com | youtube match |
+| deezer | `dzsearch:` | deezer.com, link.deezer.com | direct with `arl` + `dzkey`, else mirror |
+| amazon music | `amsearch:` | music.amazon.com | mirror |
 | bandcamp | `bcsearch:` | bandcamp.com | direct |
 
 youtube also takes `ytmartist:`, `ytmradio:`, `ytrec:` and `ytmrec:`

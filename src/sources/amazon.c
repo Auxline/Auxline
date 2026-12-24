@@ -40,8 +40,8 @@ static yyjson_doc *ask(src *s, strview host, strview body) {
 static strview artists(yyjson_val *t, char names[1024]) {
  size_t used = 0, i, n;
  yyjson_val *artist;
- yyjson_arr_foreach(dig(t, "contributingArtists", "edges"), i, n, artist) if(textis(jsonfield(artist, "role"), "PRIMARY"))
- addname(names, &used, jsonfield(yyjson_obj_get(artist, "node"), "name"));
+ yyjson_arr_foreach(dig(t, "contributingArtists", "edges"), i, n, artist)
+  if(textis(jsonfield(artist, "role"), "PRIMARY")) addname(names, &used, jsonfield(yyjson_obj_get(artist, "node"), "name"));
  return (strview){names, used};
 }
 static bool song(src *s, strview host, yyjson_val *t) {
@@ -60,19 +60,20 @@ bool amazonload(src *s, strview id) {
  const strview host = urlhost(&id);
  strview path = urlpath(&id), asin = after(id, "trackAsin=");
  const strview word = textsplit(&path, '/');
- const bool one = asin.size || textis(word, "tracks"), album = textis(word, "albums");
+ const bool one = asin.size || textis(word, "tracks"), album = textis(word, "albums"), artist = textis(word, "artists");
  id = asin.size ? textsplit(&asin, '&') : textsplit(&path, '/');
- if(!id.size || (!one && !album && !textis(word, "playlists"))) return unsupported(s, "unsupported amazon music link");
- const char *kind = one ? "track" : album ? "album" : "playlist";
+ if(!id.size || (!one && !album && !artist && !textis(word, "playlists"))) return unsupported(s, "unsupported amazon music link");
+ const char *kind = one ? "track" : album ? "album" : artist ? "artist" : "playlist";
  char last[64] = "", names[1024], url[256];
  bool ok = begin(s, one ? loadtrack : loadlist), more = true;
  snprintf(url, sizeof(url), "https://%.*s/%ss/%.*s", (int)host.size, host.data, kind, (int)id.size, id.data);
  while(ok && more) {
   json b = {};
-  add(&b, "{\"query\":\"query($id:String!%s){%s(id:$id){%s}}\",\"variables\":{\"last\":", one || album ? "" : ",$last:String", kind,
-      one     ? songfields
-      : album ? "title trackCount images{url height} contributingArtists{edges{role node{name}}} tracks{" songfields "}"
-              : "title trackCount images{url height} curator{name} tracks(first:200,after:$last){pageInfo{hasNextPage} edges{cursor node{" songfields "}}}");
+  add(&b, "{\"query\":\"query($id:String!%s){%s(id:$id){%s}}\",\"variables\":{\"last\":", one || album || artist ? "" : ",$last:String", kind,
+      one        ? songfields
+      : album    ? "title trackCount images{url height} contributingArtists{edges{role node{name}}} tracks{" songfields "}"
+        : artist ? "name title:name images{url height} tracks(limit:50){edges{node{" songfields "}}}"
+                 : "title trackCount images{url height} curator{name} tracks(first:200,after:$last){pageInfo{hasNextPage} edges{cursor node{" songfields "}}}");
   quote(&b, textfrom(last));
   add(&b, ",\"id\":");
   quote(&b, id);
@@ -84,18 +85,19 @@ bool amazonload(src *s, strview id) {
   size_t i, n;
   if(!root) ok = doc && lose(s, nomatch, "amazon music resource unavailable");
   else if(one) ok = song(s, host, root);
-  yyjson_arr_foreach(items, i, n, item) if(ok && (i || !*last) && s->list->count < listmax) ok = song(s, host, album ? item : yyjson_obj_get(item, "node"));
+  yyjson_arr_foreach(items, i, n, item)
+   if(ok && (i || !*last) && s->list->count < listmax) ok = song(s, host, album ? item : yyjson_obj_get(item, "node"));
   if(ok && !one) {
    const uint64_t total = yyjson_get_uint(yyjson_obj_get(root, "trackCount"));
    ok = addlist(s, jsonfield(root, "title"),
                 (listinfo){.kind = kind,
-                           .hastotal = true,
+                           .hastotal = !artist,
                            .totaltracks = total,
                            .identifier = id,
                            .uri = textfrom(url),
                            .artworkurl = biggest(yyjson_obj_get(root, "images"), "height"),
-                           .author = album ? artists(root, names) : jsonfield(yyjson_obj_get(root, "curator"), "name")},
-                s->list->count < total);
+                           .author = album ? artists(root, names) : jsonfield(artist ? root : yyjson_obj_get(root, "curator"), "name")},
+                artist || s->list->count < total);
   }
   const strview cursor = jsonfield(yyjson_arr_get_last(items), "cursor");
   more = yyjson_is_true(dig(root, "tracks", "pageInfo", "hasNextPage")) && s->list->count < listmax;

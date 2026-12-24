@@ -71,17 +71,16 @@ static void load(Deck *d) {
  for(int left = textis(track->sourcename, "http") ? 1 : 3; !d->pipe;) {
   const char *why = "could not load the source";
   mediain *input;
-  mediastatus rc = d->pick ? mediaok : pickplay(track, &d->cancel, &d->pick, &why);
+  mediastatus rc = d->pick ? mediaok : pickplay(track, nomatch, &d->cancel, &d->pick, &why);
   if(rc == mediaok) rc = resolveplay(d->pick, format, &d->cancel, p->track->dub, &input, &why);
   if(rc == mediaok) {
    rc = pipeopen(&options, input, &d->pipe, &why);
    ++format;
   }
   if(gaveup(&d->cancel)) return;
-  if(rc != mediaok && (!--left || rc != nonetwork)) {
-   fail(d, rc, why);
-   return;
-  }
+  if(rc != mediaok && (!--left || rc != nonetwork) &&
+     (!d->pick || track->stream || textis(track->sourcename, "http") || (rc = pickplay(track, rc, &d->cancel, &d->pick, &why), format = 0, left = 3, rc != mediaok)))
+   return fail(d, rc, why);
  }
  d->report_ms = mono_ms();
  tune(d, nullptr);

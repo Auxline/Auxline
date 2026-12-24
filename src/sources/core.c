@@ -78,6 +78,7 @@ bool begin(src *s, loadkind kind) {
 }
 bool addsong(src *s, trackref t) {
  if(!t.identifier.size || !t.title.size || !t.author.size || t.length_ms <= 0) return true;
+ if(t.author.size > 8 && !memcmp(t.author.data + t.author.size - 8, " - Topic", 8)) t.author.size -= 8;
  t.sourcename = s->entry->name;
  t.seekable = true;
  if(t.isrc.size != 12) t.isrc = (strview){};
@@ -126,7 +127,7 @@ strview biggest(yyjson_val *images, const char *width) {
 bool publish(src *s, strview url, bool hls) {
  char *copy = url.size ? malloc(url.size + 1) : nullptr;
  if(!copy) return url.size ? lose(s, nomemory, "out of memory") : unsupported(s, "no public stream");
- *s->media = (refview){.url = textcopyz(copy, url), .hls = hls};
+ s->media->url = textcopyz(copy, url), s->media->hls = hls;
  return true;
 }
 bool scrape(src *s, const char *url, const char *open, const char *close, char *out, size_t cap) {
@@ -199,14 +200,14 @@ bool sourcesinit(const config *cfg) {
  nets = cfg->nets;
  just4 = nets;
  atomic_init(&net, (cfg->net & ~nets) | (start & nets));
- return ytconfigure(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
+ return deezerinit(cfg->arl, cfg->dzkey), ytconfigure(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
 }
 const srcentry allsources[sourceslen] = {
 {{"youtube", 7}, {"youtube.com", "youtu.be", "youtube-nocookie.com"}, {"ytmsearch:", "ytsearch:", "ytmartist:", "ytmradio:", "ytrec:", "ytmrec:"}, ytload, ytsongs, ytmedia},
 {{"spotify", 7}, {"open.spotify.com"}, {"spsearch:", "spotify:"}, spotifyload, spotifysearch, nullptr},
 {{"applemusic", 10}, {"music.apple.com"}, {"apsearch:"}, appleload, applesearch, nullptr},
 {{"soundcloud", 10}, {"soundcloud.com"}, {"scsearch:"}, scload, scsearch, scmedia},
-{{"deezer", 6}, {"deezer.com"}, {"dzsearch:", "deezer:"}, deezerload, deezersearch, nullptr},
+{{"deezer", 6}, {"deezer.com"}, {"dzsearch:", "deezer:"}, deezerload, deezersearch, deezermedia},
 {{"amazonmusic", 11},
  {"music.amazon.com", "music.amazon.com.br", "music.amazon.co.uk", "music.amazon.de", "music.amazon.fr", "music.amazon.it", "music.amazon.es", "music.amazon.co.jp",
   "music.amazon.in", "music.amazon.com.mx", "music.amazon.ca", "music.amazon.com.au"},

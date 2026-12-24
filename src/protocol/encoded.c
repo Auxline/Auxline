@@ -15,7 +15,6 @@ void trackencode(const trackref *t, json *b) {
  add(&j, ",\"length\":%" PRId64, t->length_ms);
  field(&j, "identifier", t->identifier);
  add(&j, ",\"isStream\":%s", yes(t->stream));
- if(t->surelen) add(&j, ",\"verified\":true");
  if(t->uri.size) field(&j, "uri", t->uri);
  if(t->artworkurl.size) field(&j, "artworkUrl", t->artworkurl);
  if(t->isrc.size) field(&j, "isrc", t->isrc);
@@ -51,7 +50,6 @@ trackref *trackdecode(strview encoded) {
                  .position_ms = yyjson_get_sint(yyjson_obj_get(root, "position")),
                  .stream = yyjson_get_bool(yyjson_obj_get(root, "isStream"))};
  t->seekable = !t->stream && t->length_ms > 0;
- t->surelen = t->seekable && yyjson_get_bool(yyjson_obj_get(root, "verified"));
  if(t->identifier.size && t->sourcename.size) return t;
  free(t);
  return nullptr;

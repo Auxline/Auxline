@@ -8,9 +8,9 @@ static constexpr uint64_t stride = 16;
 typedef struct mp3 {
  pcmfeed pcm;
  mediain *io;
- uint64_t size, lead, frame, walked, walkat, *index;
+ uint64_t size, lead, frame, walked, walkat, begin, *index;
  size_t count, cap, have, used;
- uint32_t step;
+ uint32_t step, kbps;
  bool ended, eof;
  mp3layer layer3;
  uint8_t first[4], input[16384];
@@ -65,6 +65,12 @@ static mediastatus walk(mp3 *m, uint64_t target) {
 static mediastatus mp3jump(void *state, uint64_t sample) {
  mp3 *m = state;
  const uint64_t target = (m->lead + sample) / m->step, frame = target > 8 ? target - 8 : 0;
+ const uint64_t near = m->begin + frame * m->step * m->kbps * 125 / m->pcm.rate - 1;
+ if(m->kbps && frame > m->walked && near < m->size) {
+  m->frame = frame;
+  l3init(&m->layer3);
+  return go(m, near);
+ }
  mediastatus status = walk(m, frame);
  if(status != mediaok) return status;
  if(frame >= m->walked) return mediaeof;
@@ -125,10 +131,6 @@ static bool readtag(const uint8_t *p, size_t n, const l3head *h, uint64_t *frame
  }
  return true;
 }
-static uint64_t guess(const mp3 *m, uint64_t ms, uint64_t trim) {
- const uint64_t unit = m->step * UINT64_C(1000), samples = (ms * m->pcm.rate + trim * 1000 + unit - 1) / unit * m->step - trim;
- return samples * 1000 / m->pcm.rate == ms ? samples : 0;
-}
 static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) {
  mp3 *m = state;
  m->io = source->io;
@@ -161,7 +163,7 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
  m->pcm = (pcmfeed){.rate = h.samplerate, .channels = h.channels, .most = 1152 * 2, .jump = mp3jump, .more = mp3more};
  l3init(&m->layer3);
  if(!m->size) return pcmlive(&m->pcm, info);
- uint64_t frames = 0, delay = 0, trim = 0, samples = 0;
+ uint64_t frames = 0, delay = 0, trim = 0;
  m->walkat = m->io->position - (m->have - m->used);
  if(readtag(frame, m->have - m->used, &h, &frames, &delay, &trim)) {
   m->used += h.framebytes;
@@ -170,19 +172,22 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
  } else {
   trim = 0;
  }
- if(!frames && source->want_ms) samples = guess(m, (uint64_t)source->want_ms, trim);
- if(!samples) {
-  if(!frames) {
-   const uint64_t begin = m->walkat;
-   status = walk(m, UINT64_MAX - 1);
-   if(status == mediaok) status = go(m, begin);
-   if(status != mediaok) return status;
-   frames = m->walked;
-  }
-  if(frames * m->step <= trim) return nosource;
-  samples = frames * m->step - trim;
+ m->begin = m->walkat;
+ if(!frames || !memcmp(frame + 4 + (h.crc ? 2 : 0) + h.sidebytes, "Info", 4)) m->kbps = ((h.framebytes - (frame[2] >> 1 & 1)) * 8 * h.samplerate / h.samples + 999) / 1000;
+ if(!frames && source->want_ms > 0) {
+  const int64_t ms = (int64_t)((m->size - m->walkat) / (h.framebytes + 1) * m->step * 1000 / h.samplerate);
+  info->duration_ms = ms < source->want_ms ? ms : source->want_ms;
+  return pcmlive(&m->pcm, info);
  }
- return pcmopen(&m->pcm, samples, info);
+ if(!frames) {
+  const uint64_t begin = m->walkat;
+  status = walk(m, UINT64_MAX - 1);
+  if(status == mediaok) status = go(m, begin);
+  if(status != mediaok) return status;
+  frames = m->walked;
+ }
+ if(frames * m->step <= trim) return nosource;
+ return pcmopen(&m->pcm, frames * m->step - trim, info);
 }
 static void mp3close(void *state) {
  mp3 *m = state;

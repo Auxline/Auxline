@@ -163,17 +163,15 @@ static unsigned start(Service *s, const trackref *t, wsreply *reply, uint64_t *i
  lyricsjob *l = mono_ms() < s->lyricswait ? nullptr : malloc(sizeof(*l));
  if(!l) return 503;
  *l = (lyricsjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .id = *id = ++s->lyricsids, .length_ms = t->length_ms, .status = 503};
- strview author = t->author;
- if(author.size > 8 && !memcmp(author.data + author.size - 8, " - Topic", 8)) author.size -= 8;
  size_t n = (size_t)snprintf(l->url, sizeof(l->url), "https://lrclib.net/api/get?duration=%" PRId64 "&track_name=", (t->length_ms + 500) / 1000);
  const bool ok = urlencode(l->url, sizeof(l->url) - 16, &n, t->title);
  memcpy(l->url + n, "&artist_name=", 14);
  n += 13;
- if(!ok || !urlencode(l->url, sizeof(l->url), &n, author)) {
+ if(!ok || !urlencode(l->url, sizeof(l->url), &n, t->author)) {
   free(l);
   return 204;
  }
- snprintf(l->song, sizeof(l->song), "%.*s · %.*s", (int)author.size, author.data, (int)t->title.size, t->title.data);
+ snprintf(l->song, sizeof(l->song), "%.*s · %.*s", (int)t->author.size, t->author.data, (int)t->title.size, t->title.data);
  jobadd(s, &l->job);
  return 200;
 }

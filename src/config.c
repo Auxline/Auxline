@@ -56,35 +56,20 @@ static bool setblock(config *c, strview value, const char **error) {
  return true;
 }
 static bool set(config *c, strview key, strview value, const char **error) {
- static const char *const levels[] = {"debug", "info", "warn", "error"};
- const char **slot = textis(key, "host")          ? &c->host
-                     : textis(key, "password")    ? &c->password
-                       : textis(key, "sources")   ? &c->sources
-                         : textis(key, "clients") ? &c->clients
-                           : textis(key, "token") ? &c->token
-                                                  : nullptr;
- if(slot) {
-  *slot = value.data;
-  return true;
- }
- if(textis(key, "port")) return number(value, 1, 65535, &c->port, error);
- if(textis(key, "bitrate")) return number(value, 32000, opusbps, &c->opusbitrate, error);
- if(textis(key, "search_limit")) return number(value, 1, 50, &c->searchlimit, error);
- if(textis(key, "playlist_limit")) return number(value, 1, 300, &c->listlimit, error);
- if(textis(key, "filter_ramp")) return number(value, 0, 1000, &c->filterramp, error);
- if(textis(key, "seek_ramp")) return number(value, 0, 1000, &c->seekramp, error);
- if(textis(key, "pause_ramp")) return number(value, 0, 1000, &c->pauseramp, error);
- if(textis(key, "http")) return flag(value, &c->http, error);
- if(textis(key, "oauth")) return flag(value, &c->oauth, error);
- if(textis(key, "lyrics")) return flag(value, &c->lyrics, error);
+ static const char *const levels[] = {"debug", "info", "warn", "error"}, *const keys[] = {"host", "password", "playback", "sources", "clients", "token", "arl", "dzkey"};
+ for(size_t i = 0; i < _Countof(keys); ++i)
+  if(textis(key, keys[i])) return ((const char **)c)[i] = value.data, true;
+ static const char *const nums[] = {"port", "search_limit", "playlist_limit", "bitrate", "filter_ramp", "seek_ramp", "pause_ramp"}, *const flags[] = {"http", "oauth", "lyrics"};
+ static const unsigned ranges[][2] = {{1, 65535}, {1, 50}, {1, 300}, {32000, opusbps}, {0, 1000}, {0, 1000}, {0, 1000}};
+ for(size_t i = 0; i < _Countof(nums); ++i)
+  if(textis(key, nums[i])) return number(value, ranges[i][0], ranges[i][1], &c->port + i, error);
+ for(size_t i = 0; i < _Countof(flags); ++i)
+  if(textis(key, flags[i])) return flag(value, &c->http + i, error);
  if(textis(key, "ipv6")) return setblock(c, value, error);
  if(textis(key, "filters")) return setfilters(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");
  for(size_t i = 0; i < _Countof(levels); ++i)
-  if(textis(value, levels[i])) {
-   c->level = (loglevel)i;
-   return true;
-  }
+  if(textis(value, levels[i])) return c->level = (loglevel)i, true;
  return fail(error, "log must be debug, info, warn or error");
 }
 bool readconf(config *c, const char **error) {
