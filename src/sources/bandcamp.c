@@ -19,8 +19,8 @@ static yyjson_doc *details(src *s, uint64_t band, uint64_t track) {
 static yyjson_val *find(yyjson_val *root, uint64_t track) {
  size_t i, n;
  yyjson_val *item;
- yyjson_arr_foreach(yyjson_obj_get(root, "tracks"), i, n,
-                    item) if(yyjson_get_uint(yyjson_obj_get(item, "track_id")) == track && yyjson_is_true(yyjson_obj_get(item, "is_streamable"))) return item;
+ yyjson_arr_foreach(yyjson_obj_get(root, "tracks"), i, n, item)
+  if(yyjson_get_uint(yyjson_obj_get(item, "track_id")) == track && yyjson_is_true(yyjson_obj_get(item, "is_streamable"))) return item;
  return nullptr;
 }
 static bool adddetails(src *s, const yyjson_doc *doc, uint64_t band, uint64_t track) {
@@ -106,8 +106,9 @@ bool bcsearch(src *s, strview query) {
  hit hits[50] = {};
  size_t used = 0, i, n;
  yyjson_val *item;
- yyjson_arr_foreach(dig(yyjson_doc_get_root(doc), "auto", "results"), i, n, item) if(used < searchmax && textis(jsonfield(item, "type"), "t")) hits[used++] =
- (hit){.band = yyjson_get_uint(yyjson_obj_get(item, "band_id")), .track = yyjson_get_uint(yyjson_obj_get(item, "id"))};
+ yyjson_arr_foreach(dig(yyjson_doc_get_root(doc), "auto", "results"), i, n, item)
+  if(used < searchmax && textis(jsonfield(item, "type"), "t"))
+   hits[used++] = (hit){.band = yyjson_get_uint(yyjson_obj_get(item, "band_id")), .track = yyjson_get_uint(yyjson_obj_get(item, "id"))};
  yyjson_doc_free(doc);
  pullall(s, used, look, hits);
  bool ok = true, any = !used;

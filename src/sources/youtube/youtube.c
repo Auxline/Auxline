@@ -43,16 +43,17 @@ static bool single(src *s, strview id, int64_t position_ms) {
  trackopt options[32];
  char uri[64];
  snprintf(uri, sizeof(uri), "https://www.youtube.com/watch?v=%.*s", (int)id.size, id.data);
- const bool ok = !length || !ytfinite(v) ? unsupported(s, "unsupported youtube video")
-                                         : begin(s, loadtrack) && addsong(s, (trackref){.identifier = id,
-                                                                                        .uri = textfrom(uri),
-                                                                                        .title = jsonfield(v, "title"),
-                                                                                        .author = jsonfield(v, "author"),
-                                                                                        .length_ms = length,
-                                                                                        .position_ms = position_ms < length ? position_ms : 0,
-                                                                                        .artworkurl = ytimage(yyjson_obj_get(v, "thumbnail")),
-                                                                                        .audiotracks = options,
-                                                                                        .trackcount = ytoptions(root, options)});
+ bool ok = (length && ytfinite(v)) || unsupported(s, "unsupported youtube video");
+ ok = ok && begin(s, loadtrack) &&
+      addsong(s, (trackref){.identifier = id,
+                            .uri = textfrom(uri),
+                            .title = jsonfield(v, "title"),
+                            .author = jsonfield(v, "author"),
+                            .length_ms = length,
+                            .position_ms = position_ms < length ? position_ms : 0,
+                            .artworkurl = ytimage(yyjson_obj_get(v, "thumbnail")),
+                            .audiotracks = options,
+                            .trackcount = ytoptions(root, options)});
  yyjson_doc_free(doc);
  return ok;
 }

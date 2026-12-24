@@ -53,8 +53,8 @@ bool ytvideo(yyjson_val *node, song *t) {
  if(!t->length_ms) t->length_ms = ytclock(jsonfield(node, "lengthSeconds"));
  size_t i, n;
  yyjson_val *item;
- yyjson_arr_foreach(yyjson_obj_get(node, "thumbnailOverlays"), i, n, item) if(!t->length_ms) t->length_ms =
- ytclock(yttext(dig(item, "thumbnailOverlayTimeStatusRenderer", "text"), text));
+ yyjson_arr_foreach(yyjson_obj_get(node, "thumbnailOverlays"), i, n, item)
+  if(!t->length_ms) t->length_ms = ytclock(yttext(dig(item, "thumbnailOverlayTimeStatusRenderer", "text"), text));
  return t->length_ms && ytisid(t->id) && ytfinite(node);
 }
 bool ytlockup(yyjson_val *node, song *t) {
@@ -66,7 +66,8 @@ bool ytlockup(yyjson_val *node, song *t) {
  yyjson_arr_foreach(yyjson_obj_get(thumb, "overlays"), i, n, item) {
   yyjson_val *badges = dig(item, "thumbnailBottomOverlayViewModel", "badges");
   if(!badges) badges = dig(item, "thumbnailOverlayBadgeViewModel", "thumbnailBadges");
-  yyjson_arr_foreach(badges, j, m, part) if(!t->length_ms) t->length_ms = ytclock(jsonfield(yyjson_obj_get(part, "thumbnailBadgeViewModel"), "text"));
+  yyjson_arr_foreach(badges, j, m, part)
+   if(!t->length_ms) t->length_ms = ytclock(jsonfield(yyjson_obj_get(part, "thumbnailBadgeViewModel"), "text"));
  }
  yyjson_val *first = yyjson_obj_get(yyjson_arr_get_first(dig(meta, "metadata", "contentMetadataViewModel", "metadataRows")), "metadataParts");
  yyjson_arr_foreach(first, i, n, item) addname(t->authortext, &used, jsonfield(yyjson_obj_get(item, "text"), "content"));
@@ -84,9 +85,11 @@ yyjson_val *ytfind(yyjson_val *node, const char *key) {
  yyjson_val *hit = yyjson_obj_get(node, key), *item, *name;
  size_t i, n;
  if(yyjson_is_arr(node)) {
-  yyjson_arr_foreach(node, i, n, item) if(!hit) hit = ytfind(item, key);
+  yyjson_arr_foreach(node, i, n, item)
+   if(!hit) hit = ytfind(item, key);
  } else {
-  yyjson_obj_foreach(node, i, n, name, item) if(!hit) hit = ytfind(item, key);
+  yyjson_obj_foreach(node, i, n, name, item)
+   if(!hit) hit = ytfind(item, key);
  }
  return hit;
 }

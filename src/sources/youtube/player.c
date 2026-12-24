@@ -180,8 +180,8 @@ static bool fromtv(src *s, strview id, size_t client, strview wanted) {
  if(!textis(jsonfield(yyjson_obj_get(root, "playabilityStatus"), "status"), "OK")) return lose(s, noaccess, "player denied");
  if(!wanted.size) wanted = maintrack(formats);
  size_t i, n;
- yyjson_arr_foreach(formats, i, n, f) if(yyjson_get_uint(yyjson_obj_get(f, "itag")) == 251 && rankof(f) &&
-                                         (!wanted.size || textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) best = f;
+ yyjson_arr_foreach(formats, i, n, f)
+  if(yyjson_get_uint(yyjson_obj_get(f, "itag")) == 251 && rankof(f) && (!wanted.size || textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) best = f;
  strview link = jsonfield(best, "url"), form = jsonfield(best, "signatureCipher");
  if(!form.size) form = jsonfield(best, "cipher");
  if(!form.size && !htmlfind(link, "?n=") && !htmlfind(link, "&n=")) return publish(s, link, false);

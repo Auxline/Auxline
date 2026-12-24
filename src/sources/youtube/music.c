@@ -37,8 +37,8 @@ bool ytrow(yyjson_val *node, song *t) {
  (song){.id = jsonfield(yyjson_obj_get(node, "playlistItemData"), "videoId"), .artwork = ytimage(dig(node, "thumbnail", "musicThumbnailRenderer", "thumbnail")), .music = true};
  t->title = yttext(dig(yyjson_arr_get_first(columns), "musicResponsiveListItemFlexColumnRenderer", "text"), t->titletext);
  t->author = ytartists(yyjson_obj_get(details, "runs"), t->authortext);
- yyjson_arr_foreach(yyjson_obj_get(node, "fixedColumns"), i, n, item) if(!t->length_ms) t->length_ms =
- ytclock(yttext(dig(item, "musicResponsiveListItemFixedColumnRenderer", "text"), text));
+ yyjson_arr_foreach(yyjson_obj_get(node, "fixedColumns"), i, n, item)
+  if(!t->length_ms) t->length_ms = ytclock(yttext(dig(item, "musicResponsiveListItemFixedColumnRenderer", "text"), text));
  for(strview rest = yttext(details, text); rest.size;) {
   const strview part = ytbullet(&rest);
   bool kind = false;

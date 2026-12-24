@@ -14,3 +14,4 @@ ContinuationIndentWidth: 0
 AlignEscapedNewlines: DontAlign
 InsertNewlineAtEOF: true
 RemoveParentheses: ReturnStatement
+ForEachMacros: [yyjson_arr_foreach, yyjson_obj_foreach]

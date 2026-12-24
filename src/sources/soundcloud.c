@@ -77,7 +77,8 @@ static bool playlist(src *s, yyjson_val *p) {
   }
   size_t k, count;
   yyjson_val *found = yyjson_doc_get_root(batches[missing++ / 50].doc), *full;
-  yyjson_arr_foreach(found, k, count, full) if(yyjson_equals(yyjson_obj_get(full, "id"), yyjson_obj_get(item, "id"))) ok = song(s, full);
+  yyjson_arr_foreach(found, k, count, full)
+   if(yyjson_equals(yyjson_obj_get(full, "id"), yyjson_obj_get(item, "id"))) ok = song(s, full);
  }
  for(i = 0; i < _Countof(batches); ++i) yyjson_doc_free(batches[i].doc);
  char id[48];
@@ -129,7 +130,8 @@ bool scsearch(src *s, strview query) {
  yyjson_doc *doc = ask(s, url);
  bool ok = doc;
  yyjson_val *item;
- yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(doc), "collection"), i, n, item) if(playable(item)) ok = ok && song(s, item);
+ yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(doc), "collection"), i, n, item)
+  if(playable(item)) ok = ok && song(s, item);
  yyjson_doc_free(doc);
  return ok;
 }

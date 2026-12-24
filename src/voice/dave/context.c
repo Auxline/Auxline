@@ -98,9 +98,9 @@ void daveread(davectx *c, uint8_t op, const uint8_t *data, size_t n) {
  if(op == 27) propose(c, in);
  if(op != 30 && (op != 29 || !c->group)) return;
  CBS_get_u16(&in, &id);
- mlsgroup *group = op == 30                                                                           ? mlsjoin(&c->me, in)
-                   : c->pending && in.len > 66 && !memcmp(in.data + in.len - 66, c->pending->tag, 33) ? c->pending
-                                                                                                      : mlsapply(&c->me, c->group, c->queue, in);
+ mlsgroup *group = c->pending;
+ if(op == 30) group = mlsjoin(&c->me, in);
+ else if(!group || in.len <= 66 || memcmp(in.data + in.len - 66, group->tag, 33)) group = mlsapply(&c->me, c->group, c->queue, in);
  if(!group) {
   davereply(c->voice, 31, id);
   davesession(c, 1);

@@ -82,7 +82,8 @@ bool ytplaylist(src *s, strview id, strview video, int64_t position_ms) {
 static yyjson_val *shelfof(yyjson_val *content, const char *name) {
  size_t i, n;
  yyjson_val *item;
- yyjson_arr_foreach(dig(content, "sectionListRenderer", "contents"), i, n, item) if(yyjson_obj_get(item, name)) return yyjson_obj_get(item, name);
+ yyjson_arr_foreach(dig(content, "sectionListRenderer", "contents"), i, n, item)
+  if(yyjson_obj_get(item, name)) return yyjson_obj_get(item, name);
  return nullptr;
 }
 bool ytalbum(src *s, strview id) {

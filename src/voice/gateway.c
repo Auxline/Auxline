@@ -59,7 +59,8 @@ static void openudp(voiceconn *v, yyjson_val *d, int64_t now) {
  size_t i, n;
  yyjson_val *mode;
  v->xchacha = true;
- yyjson_arr_foreach(yyjson_obj_get(d, "modes"), i, n, mode) if(yyjson_equals_str(mode, "aead_aes256_gcm_rtpsize")) v->xchacha = false;
+ yyjson_arr_foreach(yyjson_obj_get(d, "modes"), i, n, mode)
+  if(yyjson_equals_str(mode, "aead_aes256_gcm_rtpsize")) v->xchacha = false;
  const char *ip = yyjson_get_str(yyjson_obj_get(d, "ip"));
  struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)yyjson_get_uint(yyjson_obj_get(d, "port")))};
  v->ssrc = (uint32_t)yyjson_get_uint(yyjson_obj_get(d, "ssrc"));
@@ -96,7 +97,8 @@ static void usekey(voiceconn *v, yyjson_val *d) {
  uint8_t key[32] = {};
  size_t i, n;
  yyjson_val *item;
- yyjson_arr_foreach(yyjson_obj_get(d, "secret_key"), i, n, item) if(i < sizeof(key)) key[i] = (uint8_t)yyjson_get_uint(item);
+ yyjson_arr_foreach(yyjson_obj_get(d, "secret_key"), i, n, item)
+  if(i < sizeof(key)) key[i] = (uint8_t)yyjson_get_uint(item);
  EVP_AEAD_CTX_cleanup(&v->aead);
  if(!EVP_AEAD_CTX_init(&v->aead, v->xchacha ? EVP_aead_xchacha20_poly1305() : EVP_aead_aes_256_gcm(), key, sizeof(key), 16, nullptr)) {
   v->fault = "encryption error";
