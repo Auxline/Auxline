@@ -60,10 +60,8 @@ yyjson_doc *ytplayer(src *s, strview id) {
  return ask(s, id, false, who);
 }
 static uint64_t rankof(yyjson_val *f) {
- const strview mime = jsonfield(f, "mimeType");
- const bool opus = textis(mime, "audio/webm; codecs=\"opus\"");
- if((!opus && !textis(mime, "audio/mp4; codecs=\"mp4a.40.2\"")) || yyjson_is_true(yyjson_obj_get(f, "isDrc"))) return 0;
- return (uint64_t)opus << 32 | yyjson_get_uint(yyjson_obj_get(f, "bitrate"));
+ const uint64_t itag = yyjson_get_uint(yyjson_obj_get(f, "itag"));
+ return (itag == 251 || itag == 140) && !yyjson_is_true(yyjson_obj_get(f, "isDrc")) ? itag : 0;
 }
 static bool direct(yyjson_val *f) { return rankof(f) && jsonfield(f, "url").size && jsonfield(f, "contentLength").size; }
 size_t ytoptions(yyjson_val *root, trackopt options[32]) {
@@ -90,7 +88,7 @@ static strview maintrack(yyjson_val *formats) {
  }
  return wanted;
 }
-static bool fromvision(src *s, strview id, uint32_t attempt, strview wanted) {
+static bool fromvision(src *s, strview id, strview wanted) {
  char who[tokenmax + 1] = "";
  yyjson_doc *doc = ask(s, id, false, who);
  defer yyjson_doc_free(doc);
@@ -105,18 +103,14 @@ static bool fromvision(src *s, strview id, uint32_t attempt, strview wanted) {
    continue;
   }
   if(!wanted.size) wanted = maintrack(formats);
-  uint64_t cap = UINT64_MAX;
-  for(uint32_t k = 0; k <= attempt; ++k) {
-   uint64_t top = 0;
-   size_t i, n;
-   url = (strview){};
-   yyjson_arr_foreach(formats, i, n, f) {
-    const uint64_t rank = direct(f) ? rankof(f) : 0;
-    if(rank <= top || rank >= cap || (wanted.size && !textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) continue;
-    top = rank;
-    url = jsonfield(f, "url");
-   }
-   cap = top;
+  uint64_t top = 0;
+  size_t i, n;
+  url = (strview){};
+  yyjson_arr_foreach(formats, i, n, f) {
+   const uint64_t rank = direct(f) ? rankof(f) : 0;
+   if(rank <= top || (wanted.size && !textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) continue;
+   top = rank;
+   url = jsonfield(f, "url");
   }
   return publish(s, url, false);
  }
@@ -181,7 +175,7 @@ static bool fromtv(src *s, strview id, size_t client, strview wanted) {
  if(!wanted.size) wanted = maintrack(formats);
  size_t i, n;
  yyjson_arr_foreach(formats, i, n, f)
-  if(yyjson_get_uint(yyjson_obj_get(f, "itag")) == 251 && rankof(f) && (!wanted.size || textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) best = f;
+  if(rankof(f) == 251 && (!wanted.size || textequal(jsonfield(yyjson_obj_get(f, "audioTrack"), "id"), wanted))) best = f;
  strview link = jsonfield(best, "url"), form = jsonfield(best, "signatureCipher");
  if(!form.size) form = jsonfield(best, "cipher");
  if(!form.size && !htmlfind(link, "?n=") && !htmlfind(link, "&n=")) return publish(s, link, false);
@@ -204,7 +198,7 @@ bool ytmedia(src *s, strview id, uint32_t attempt, strview wanted) {
  for(size_t i = 0; i < clientcount; ++i) {
   const int64_t begun = mono_ms();
   if(attempt && clients[i] != visionos) continue;
-  ok = clients[i] == visionos ? fromvision(s, id, attempt, wanted) : fromtv(s, id, clients[i], wanted);
+  ok = clients[i] == visionos ? fromvision(s, id, wanted) : fromtv(s, id, clients[i], wanted);
   const bool stop = ok || gaveup(s->cancel) || mono_ms() >= s->until, last = attempt || i + 1 == clientcount;
   logline(logdebug, "youtube", "%s · %.*s%s%s · %s%s%s", names[clients[i]], (int)id.size, id.data, ok ? "" : " · ", ok ? "" : *s->why, log_ms(mono_ms() - begun).text,
           stop || last ? "" : " · trying ", stop || last ? "" : names[clients[i + 1]]);
