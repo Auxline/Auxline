@@ -30,10 +30,6 @@ bool httphas(const webhead *h, const char *name, const char *token) {
 }
 webconn *httpopen(webstream *s, bool server) {
  webconn *c = calloc(1, sizeof(*c));
- if(!c) {
-  streamfree(s);
-  return nullptr;
- }
  c->stream = s;
  c->server = server;
  return c;
@@ -44,11 +40,8 @@ void httpfree(webconn *c) {
  free(c->buf);
  free(c);
 }
-static bool reserve(webconn *c, size_t size) {
- if(size <= c->cap) return true;
- uint8_t *buf = growarray(c->buf, &c->cap, size, 20480, 1);
- if(buf) c->buf = buf;
- return buf;
+static void reserve(webconn *c, size_t size) {
+ if(size > c->cap) c->buf = growarray(c->buf, &c->cap, size, 4096, 1);
 }
 void httpnext(webconn *c) {
  c->len -= c->pos;
@@ -56,7 +49,7 @@ void httpnext(webconn *c) {
  c->pos = 0;
  c->state = heading;
 }
-static bool parse(webconn *c, strview rest) {
+static void parse(webconn *c, strview rest) {
  webhead *h = &c->head;
  *h = (webhead){};
  strview line = textsplit(&rest, '\n'), version = textsplit(&line, ' ');
@@ -67,16 +60,14 @@ static bool parse(webconn *c, strview rest) {
   version = texttrim(line);
  } else {
   const strview code = texttrim(textsplit(&line, ' '));
-  uint64_t status;
-  if(!asciiuint(code.data, code.size, 10, 999, &status)) return false;
+  uint64_t status = 0;
+  asciiuint(code.data, code.size, 10, 999, &status);
   h->status = (unsigned)status;
-  h->icy = textis(version, "ICY");
-  for(strview key, value; field(&rest, &key, &value);) h->icy |= startsci(key, "icy-");
  }
  h->chunked = httphas(h, "Transfer-Encoding", "chunked");
  const strview length = httpfind(h, "Content-Length");
  h->sized = length.size && !h->chunked;
- if(h->sized && !asciiuint(length.data, length.size, 10, UINT64_MAX, &h->length)) return false;
+ if(h->sized) asciiuint(length.data, length.size, 10, UINT64_MAX, &h->length);
  c->left = h->length;
  c->keep = textis(version, "HTTP/1.1") ? !httphas(h, "Connection", "close") : httphas(h, "Connection", "keep-alive");
  if(!c->server && (h->status < 200 || h->status == 204 || h->status == 304)) c->state = done;
@@ -86,12 +77,10 @@ static bool parse(webconn *c, strview rest) {
   c->state = untileof;
   c->keep = false;
  }
- return true;
 }
 static webrc fill(webconn *c) {
  if(c->state != heading) c->pos = c->len = c->start;
- else if(c->len - c->pos > 65536) return wcinvalid;
- else if(!reserve(c, c->len + 1)) return wcnomem;
+ else reserve(c, c->len + 1);
  size_t n;
  const webrc r = streamread(c->stream, c->buf + c->len, c->cap - c->len, &n);
  if(r == wcok) c->len += n;
@@ -117,8 +106,8 @@ webrc httpread(webconn *c, strview *body) {
    const size_t from = c->pos;
    n = (size_t)(end - at) + 4;
    c->start = c->pos = from + n;
-   if(!reserve(c, c->start + 4096)) return wcnomem;
-   if(!parse(c, (strview){(const char *)c->buf + from, n - 2})) return wcinvalid;
+   reserve(c, c->start + 4096);
+   parse(c, (strview){(const char *)c->buf + from, n - 2});
    if(c->server || c->head.status >= 200 || c->head.status == 101) return wcheaders;
    c->state = heading;
   } else if(!n || c->state == heading) {
@@ -151,7 +140,7 @@ webrc httpread(webconn *c, strview *body) {
  }
  return wcdone;
 }
-[[gnu::format(printf, 2, 3)]] static bool print(webconn *c, const char *format, ...) {
+[[gnu::format(printf, 2, 3)]] static void print(webconn *c, const char *format, ...) {
  for(;;) {
   va_list args;
   va_start(args, format);
@@ -159,23 +148,22 @@ webrc httpread(webconn *c, strview *body) {
   va_end(args);
   if(n < c->cap - c->len) {
    c->len += n;
-   return true;
+   return;
   }
-  if(!reserve(c, c->len + n + 1)) return false;
+  reserve(c, c->len + n + 1);
  }
 }
-static bool ask(webconn *c, const webreq *q) {
+static void ask(webconn *c, const webreq *q) {
  const weburl *u = q->url;
  const bool v6 = strchr(u->host, ':');
  c->state = asking;
  c->pos = c->len = 0;
- if(!reserve(c, 1) || !print(c, "%s %s HTTP/1.1\r\nHost: %s%s%s", q->method, u->target, v6 ? "[" : "", u->host, v6 ? "]" : "")) return false;
- if(u->port != (u->tls ? 443 : 80) && !print(c, ":%u", (unsigned)u->port)) return false;
- if(!print(c, "\r\n%s", q->fields)) return false;
- for(size_t i = 0; i < q->count; ++i)
-  if(!print(c, "%.*s\r\n", (int)q->lines[i].size, q->lines[i].data)) return false;
- if(*q->method != 'G' && !print(c, "Content-Length: %zu\r\n", q->body.size)) return false;
- return print(c, "\r\n%.*s", (int)q->body.size, q->body.data);
+ print(c, "%s %s HTTP/1.1\r\nHost: %s%s%s", q->method, u->target, v6 ? "[" : "", u->host, v6 ? "]" : "");
+ if(u->port != (u->tls ? 443 : 80)) print(c, ":%u", (unsigned)u->port);
+ print(c, "\r\n%s", q->fields);
+ for(size_t i = 0; i < q->count; ++i) print(c, "%.*s\r\n", (int)q->lines[i].size, q->lines[i].data);
+ if(*q->method != 'G') print(c, "Content-Length: %zu\r\n", q->body.size);
+ print(c, "\r\n%.*s", (int)q->body.size, q->body.data);
 }
 static bool over(const webcheck *check, int64_t until) { return (check && check->stop(check->ctx)) || mono_ms() >= until; }
 webrc webstep(webconn *c, const webcheck *check, int64_t until, strview *body) {
@@ -186,17 +174,13 @@ webrc webstep(webconn *c, const webcheck *check, int64_t until, strview *body) {
  }
  return wctimeout;
 }
-bool replyroom(httpreply *r, size_t more) {
- if(r->cap - r->size >= more) return true;
- uint8_t *data = growarray(r->data, &r->cap, r->size + more, more > 4096 ? more : 4096, 1);
- if(data) r->data = data;
- return data;
+void replyroom(httpreply *r, size_t more) {
+ if(r->cap - r->size < more) r->data = growarray(r->data, &r->cap, r->size + more, more > 4096 ? more : 4096, 1);
 }
-bool replyadd(httpreply *r, strview data) {
- if(!replyroom(r, data.size)) return false;
+void replyadd(httpreply *r, strview data) {
+ replyroom(r, data.size);
  memcpy(r->data + r->size, data.data, data.size);
  r->size += data.size;
- return true;
 }
 void replyfree(httpreply *r) {
  if(!r) return;
@@ -205,11 +189,12 @@ void replyfree(httpreply *r) {
 }
 webrc webbody(webconn *c, const webcheck *check, httpreply **out) {
  httpreply *r = calloc(1, sizeof(*r));
- webrc rc = r && replyroom(r, c->head.length) ? wcbody : wcnomem;
+ webrc rc = wcbody;
+ replyroom(r, c->head.length);
  while(rc == wcbody) {
   strview body = {};
   rc = webstep(c, check, mono_ms() + 8000, &body);
-  if(r->size + body.size > 1 << 24 || !replyadd(r, body)) rc = wcnomem;
+  replyadd(r, body);
  }
  if(rc == wcdone) *out = r;
  else replyfree(r);
@@ -238,7 +223,8 @@ static int dialer(void *context) {
   const webreq q = {
   .url = &d->url, .method = "GET", .fields = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"};
   strview body;
-  if(!ask(d->conn, &q) || webstep(d->conn, nullptr, d->until, &body) != wcheaders || d->conn->head.status != 101) {
+  ask(d->conn, &q);
+  if(webstep(d->conn, nullptr, d->until, &body) != wcheaders || d->conn->head.status != 101) {
    httpfree(d->conn);
    d->conn = nullptr;
   }
@@ -250,16 +236,11 @@ static int dialer(void *context) {
 }
 webdial *dialstart(const weburl *url, int64_t until, bool ws) {
  webdial *d = malloc(sizeof(*d));
- if(!d) return nullptr;
  *d = (webdial){.refs = 2, .bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK), .ws = ws, .until = until, .url = *url};
  thrd_t thread;
- if(d->bell >= 0 && thrd_create(&thread, dialer, d) == thrd_success) {
-  thrd_detach(thread);
-  return d;
- }
- close(d->bell);
- free(d);
- return nullptr;
+ thrd_create(&thread, dialer, d);
+ thrd_detach(thread);
+ return d;
 }
 int dialfd(const webdial *d) { return d->bell; }
 webconn *dialtake(webdial *d) {
@@ -272,33 +253,40 @@ webconn *dialtake(webdial *d) {
  return c;
 }
 static mtx_t lock;
-static webconn *idle[16];
+static webconn *idle;
 static webconn *take(const weburl *u) {
- webconn *c = nullptr;
  mtx_lock(&lock);
- for(size_t i = 0; i < _Countof(idle) && idle[i]; ++i) {
-  if(idle[i]->net != u->net || idle[i]->port != u->port || idle[i]->tls != u->tls || strcmp(idle[i]->host, u->host) || mono_ms() - idle[i]->parked > 170000) continue;
-  c = idle[i];
-  memmove(idle + i, idle + i + 1, (_Countof(idle) - 1 - i) * sizeof(*idle));
-  idle[_Countof(idle) - 1] = nullptr;
-  break;
- }
+ webconn **at = &idle, *c;
+ while((c = *at) && (c->net != u->net || c->port != u->port || c->tls != u->tls || strcmp(c->host, u->host))) at = &c->next;
+ if(c) *at = c->next;
  mtx_unlock(&lock);
  return c;
 }
 void webpark(webconn **conn) {
  webconn *c = *conn;
  *conn = nullptr;
- if(c && c->state == done && c->keep && c->pos == c->len) {
-  c->parked = mono_ms();
-  mtx_lock(&lock);
-  webconn *oldest = idle[_Countof(idle) - 1];
-  memmove(idle + 1, idle, sizeof(idle) - sizeof(*idle));
-  *idle = c;
-  mtx_unlock(&lock);
-  c = oldest;
+ if(!c || c->state != done || !c->keep || c->pos != c->len) return httpfree(c);
+ free(c->buf);
+ c->buf = nullptr;
+ c->cap = 0;
+ mtx_lock(&lock);
+ c->parked = mono_ms();
+ c->next = idle;
+ idle = c;
+ mtx_unlock(&lock);
+}
+void webclean(void) {
+ mtx_lock(&lock);
+ webconn **at = &idle;
+ while(*at && mono_ms() - (*at)->parked < 300000) at = &(*at)->next;
+ webconn *c = *at;
+ *at = nullptr;
+ mtx_unlock(&lock);
+ while(c) {
+  webconn *next = c->next;
+  httpfree(c);
+  c = next;
  }
- httpfree(c);
 }
 webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dialby, int64_t until) {
  webpark(conn);
@@ -307,7 +295,6 @@ webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dia
   const bool reused = *conn;
   if(!reused) {
    webdial *d = dialstart(q->url, dialby, false);
-   if(!d) return wcnomem;
    while(!over(check, dialby) && poll(&(struct pollfd){.fd = d->bell, .events = POLLIN}, 1, 50) <= 0) {}
    webconn *c = *conn = dialtake(d);
    if(!c) return over(check, dialby) ? wctimeout : wcbroken;
@@ -317,8 +304,9 @@ webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dia
    memcpy(c->host, q->url->host, sizeof(c->host));
   }
   strview body;
-  const webrc r = ask(*conn, q) ? webstep(*conn, check, until, &body) : wcnomem;
-  if(r == wcheaders || !reused || r == wctimeout || r == wcnomem) return r;
+  ask(*conn, q);
+  const webrc r = webstep(*conn, check, until, &body);
+  if(r == wcheaders || !reused || r == wctimeout) return r;
   webpark(conn);
  }
 }

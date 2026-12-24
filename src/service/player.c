@@ -43,12 +43,9 @@ void addplayer(json *b, const plr *p) {
  add(b, ",\"voice\":{\"channelId\":");
  if(p->voice) quote(b, v->channel);
  else add(b, "null");
- add(b, ",\"endpoint\":");
- quote(b, v->endpoint);
- add(b, ",\"sessionId\":");
- quote(b, v->session);
- add(b, ",\"token\":");
- quote(b, v->token);
+ pair(b, "endpoint", v->endpoint);
+ pair(b, "sessionId", v->session);
+ pair(b, "token", v->token);
  add(b, "},\"volume\":%d}", p->volume);
 }
 static void pushstate(Service *s, const player *p, int64_t sentat) {
@@ -64,13 +61,9 @@ static void pushstate(Service *s, const player *p, int64_t sentat) {
  add(&b, "}}");
  deliver(s, p->owner, &b);
 }
-bool commitplayer(Service *s, sess *c, player *p, plr *next) {
+void commitplayer(Service *s, sess *c, player *p, plr *next) {
  if(!p) {
   p = calloc(1, sizeof(*p));
-  if(!p) {
-   plrfree(next);
-   return false;
-  }
   p->next = s->players;
   p->owner = c;
   s->players = p;
@@ -79,40 +72,32 @@ bool commitplayer(Service *s, sess *c, player *p, plr *next) {
  plrfree(p->now);
  p->now = next;
  pushstate(s, p, 0);
- if(!p->deck && !next->voice) return true;
- plr *copy = plrclone(next);
- if(!copy) return false;
- if(p->deck) {
-  deckupdate(p->deck, copy);
-  return true;
- }
- p->deck = deckcreate(s, textfrom(c->user), copy);
- if(!p->deck) plrfree(copy);
- return p->deck;
+ if(p->deck) deckupdate(p->deck, plrclone(next));
+ else if(next->voice) p->deck = deckcreate(s, textfrom(c->user), plrclone(next));
 }
-static bool ranged(yyjson_val *root, const char *key, int min, int max, int *out) {
- yyjson_val *value = yyjson_obj_get(root, key);
+static bool ranged(jval *root, const char *key, int min, int max, int *out) {
+ jval *value = jget(root, key);
  if(!value) return true;
- *out = yyjson_get_int(value);
- return yyjson_is_int(value) && *out >= min && *out <= max;
+ *out = jinti(value);
+ return jisint(value) && *out >= min && *out <= max;
 }
-static bool flag(yyjson_val *root, const char *key, bool *out) {
- yyjson_val *value = yyjson_obj_get(root, key);
- if(value) *out = yyjson_get_bool(value);
- return !value || yyjson_is_bool(value);
+static bool flag(jval *root, const char *key, bool *out) {
+ jval *value = jget(root, key);
+ if(value) *out = jistrue(value);
+ return !value || jisbool(value);
 }
-static bool settrack(plr *p, yyjson_val *track) {
+static bool settrack(plr *p, jval *track) {
  const strview encoded = jsonfield(track, "encoded");
  trackref *view = trackdecode(encoded);
  defer free(view);
- return view && plrtrack(p, view, encoded, jsonfield(track, "audioTrackId"));
+ if(view) plrtrack(p, view, encoded, jsonfield(track, "audioTrackId"));
+ return view;
 }
-static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, int64_t now) {
+static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_t now) {
  static const char bad[] = "invalid player patch";
- yyjson_val *track = yyjson_obj_get(root, "track"), *encoded = yyjson_obj_get(track, "encoded"), *next = yyjson_obj_get(root, "nextTrack"), *voice = yyjson_obj_get(root, "voice");
- yyjson_val *position = yyjson_obj_get(root, "position"), *end = yyjson_obj_get(root, "endTime"), *userdata = yyjson_obj_get(track, "userData"),
-            *filters = yyjson_obj_get(root, "filters");
- const bool halt = yyjson_is_null(track) || yyjson_is_null(encoded), swap = halt || encoded, waspaused = p->paused;
+ jval *track = jget(root, "track"), *encoded = jget(track, "encoded"), *next = jget(root, "nextTrack"), *voice = jget(root, "voice");
+ jval *position = jget(root, "position"), *end = jget(root, "endTime"), *userdata = jget(track, "userData"), *filters = jget(root, "filters");
+ const bool halt = jisnull(track) || jisnull(encoded), swap = halt || encoded, waspaused = p->paused;
  if(!ranged(root, "volume", 0, 1000, &p->volume) || !ranged(root, "bitrate", 32000, opusbps, &p->bitrate) || !ranged(root, "filterRamp", 0, 1000, &p->filterfade) ||
     !ranged(root, "seekRamp", 0, 1000, &p->seekfade) || !ranged(root, "pauseRamp", 0, 1000, &p->pausefade) || !flag(root, "audioLevels", &p->audiolevels))
   return bad;
@@ -121,15 +106,16 @@ static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, 
  if(next) {
   const strview text = jsonfield(next, "encoded");
   trackref *view = trackdecode(text);
-  const bool ok = view || yyjson_is_null(next);
+  const bool ok = view || jisnull(next);
   free(view);
-  if(!ok || !plrtext(&p->next, text)) return bad;
+  if(!ok) return bad;
+  plrtext(&p->next, text);
  }
  if(voice) {
   const voicestate state = {
   .token = jsonfield(voice, "token"), .session = jsonfield(voice, "sessionId"), .endpoint = jsonfield(voice, "endpoint"), .channel = jsonfield(voice, "channelId")};
-  if(!yyjson_is_null(voice) && (!state.token.size || !state.session.size || !state.endpoint.size || !state.channel.size)) return bad;
-  if(!plrvoice(p, yyjson_is_null(voice) ? nullptr : &state)) return bad;
+  if(!jisnull(voice) && (!state.token.size || !state.session.size || !state.endpoint.size || !state.channel.size)) return bad;
+  plrvoice(p, jisnull(voice) ? nullptr : &state);
  }
  if(swap && keep && p->track) return nullptr;
  if(halt) {
@@ -140,18 +126,18 @@ static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, 
  }
  if(!flag(root, "paused", &p->paused)) return bad;
  p->pausegen += p->paused != waspaused;
- if(yyjson_is_obj(userdata) && p->track) {
+ if(jisobj(userdata) && p->track) {
   size_t size;
-  char *text = yyjson_val_write(userdata, 0, &size);
+  char *text = jwrite(userdata, &size);
   textfree(p->userdata);
   p->userdata = (strview){text, size};
  }
- if(p->track && end) p->end_ms = yyjson_get_sint(end);
+ if(p->track && end) p->end_ms = jintv(end);
  if(swap) p->seek_ms = 0;
  if(position && (p->track || !swap)) {
   const trackref *t = p->track ? &p->track->view : nullptr;
-  const int64_t at = yyjson_get_sint(position);
-  if(!yyjson_is_int(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->length_ms > 0 && at > t->length_ms) : at > 0)) return "position is outside the track";
+  const int64_t at = jintv(position);
+  if(!jisint(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->length_ms > 0 && at > t->length_ms) : at > 0)) return "position is outside the track";
   if(t) {
    ++p->seekgen;
    p->seekto = p->position_ms = at;
@@ -160,25 +146,23 @@ static const char *apply(const Service *s, plr *p, yyjson_val *root, bool keep, 
  }
  return nullptr;
 }
-const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool keep, unsigned *status) {
- yyjson_doc *doc = yyjson_read(body.data, body.size, YYJSON_READ_ALLOW_BOM);
- defer yyjson_doc_free(doc);
- yyjson_val *root = yyjson_doc_get_root(doc);
+const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool keep) {
+ jdoc *doc = jparse(body.data, body.size);
+ defer jfree(doc);
+ jval *root = jroot(doc);
  const int64_t now = mono_ms();
  player *p = playerfind(s, c, guild);
  const plr *old = p ? p->now : nullptr;
  plr fresh = {.volume = 100, .filterfade = -1, .seekfade = -1, .pausefade = -1, .status.ping_ms = -1, .filters = filtersnone()};
  textcopyz(fresh.guild, guild);
  plr *next = plrclone(old ? old : &fresh);
- if(!next) return "out of memory";
- const char *error = yyjson_is_obj(root) ? apply(s, next, root, keep, now) : "invalid player patch";
+ const char *error = jisobj(root) ? apply(s, next, root, keep, now) : "invalid player patch";
  if(error) {
   plrfree(next);
-  *status = 400;
   return error;
  }
  const trackdata *before = old ? old->track : nullptr;
- const bool swapped = next->track != before, rewired = yyjson_obj_get(root, "voice"), sought = next->seekgen != (old ? old->seekgen : 0);
+ const bool swapped = next->track != before, rewired = jget(root, "voice"), sought = next->seekgen != (old ? old->seekgen : 0);
  if(swapped || (before && (rewired || sought))) {
   next->trackgen = ++s->trackgens;
   next->playing = false;
@@ -188,20 +172,20 @@ const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool k
   next->srcrev = next->trackgen;
   next->play_ms = next->paused ? 0 : now;
  }
- return commitplayer(s, c, p, next) ? nullptr : "could not start playback";
+ commitplayer(s, c, p, next);
+ return nullptr;
 }
 static void advance(Service *s, player *p, int64_t now) {
  trackref *track = trackdecode(p->now->next);
- plr *next = track ? plrclone(p->now) : nullptr;
  p->advance = false;
- if(next && plrtrack(next, track, next->next, (strview){}) && plrtext(&next->next, (strview){})) {
-  next->trackgen = next->srcrev = ++s->trackgens;
-  next->play_ms = next->paused ? 0 : now;
-  next->seek_ms = 0;
-  commitplayer(s, p->owner, p, next);
- } else {
-  plrfree(next);
- }
+ if(!track) return;
+ plr *next = plrclone(p->now);
+ plrtrack(next, track, next->next, (strview){});
+ plrtext(&next->next, (strview){});
+ next->trackgen = next->srcrev = ++s->trackgens;
+ next->play_ms = next->paused ? 0 : now;
+ next->seek_ms = 0;
+ commitplayer(s, p->owner, p, next);
  free(track);
 }
 static void logtrack(loglevel level, const char *action, const plr *p, const char *detail, int64_t ms) {
@@ -254,10 +238,7 @@ static void addlevels(json *b, const deckevent *e) {
  addvalues(b, "right", m->freqprobes[1], meterbands);
  add(b, "}}");
 }
-static const char *howbad(const deckevent *e) {
- if(e->fromvoice || e->code == nosource || e->code == badmedia) return "suspicious";
- return e->code == baddecode || e->code == badencode || e->code == nomemory ? "fault" : "common";
-}
+static const char *howbad(const deckevent *e) { return e->code == nosource || e->code == badmedia ? "suspicious" : "common"; }
 static void onstate(Service *s, player *p, const deckevent *e, bool current, int64_t now) {
  const plr *who = e->who;
  plr *live = p->now;
@@ -294,7 +275,7 @@ static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
   p->sentat = e->sentat;
   if(who->srcrev > p->played) {
    p->played = who->srcrev;
-   metricplay(metricsrc(who->track->view.sourcename));
+   metricplay(who->track->view.sourcename);
    if(who->play_ms) metrictime(metricfirst, now - who->play_ms);
   }
   if(e->ms >= 2000) logtrack(logwarn, "slow start", who, nullptr, e->ms);
@@ -314,13 +295,13 @@ static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
   add(&b, ",\"reason\":\"%s\"}", reasons[e->reason]);
   break;
  case trackerror:
-  metricfault(e->fromvoice, e->code);
+  metricfault(e->code);
   if(!who->track) return;
   logtrack(logerror, "failed", who, e->why, 0);
   addevent(&b, "TrackExceptionEvent", e);
   add(&b, ",\"exception\":{\"message\":");
   quote(&b, textfrom(e->why));
-  add(&b, ",\"severity\":\"%s\",\"cause\":\"%s error code %u\"}}", howbad(e), e->fromvoice ? "voice" : "pipe", e->code);
+  add(&b, ",\"severity\":\"%s\",\"cause\":\"pipe error code %u\"}}", howbad(e), e->code);
   break;
  case trackstuck:
   logtrack(logwarn, "stuck", who, "no audio for 10s", 0);

@@ -12,10 +12,6 @@ bool urlencode(char *output, size_t cap, size_t *length, strview input) {
  }
  return true;
 }
-static bool stopped(const void *context) {
- const fetchreq *q = context;
- return q->stop && q->stop(q->stoparg);
-}
 typedef struct progress {
  size_t at;
  int step;
@@ -36,7 +32,7 @@ static bool enough(const fetchreq *q, strview text, progress seen[2]) {
   }
  return all;
 }
-static webrc receive(const fetchreq *q, webconn *conn, const webcheck *check, int64_t until, httpreply *r) {
+static webrc receive(const fetchreq *q, webconn *conn, int64_t until, httpreply *r) {
  if(q->want) {
   const strview value = httpfind(&conn->head, q->want);
   snprintf(q->got, q->gotmax, "%.*s", (int)value.size, value.data);
@@ -46,9 +42,10 @@ static webrc receive(const fetchreq *q, webconn *conn, const webcheck *check, in
  progress seen[2] = {};
  for(;;) {
   strview part;
-  webrc rc = webstep(conn, check, until, &part);
-  if(rc == wcbody) rc = packed ? unzip(&z, part, r) : replyadd(r, part) ? wcbody : wcnomem;
+  const webrc rc = webstep(conn, q->check, until, &part);
   if(rc != wcbody) return rc;
+  if(packed) unzip(&z, part, r);
+  else replyadd(r, part);
   if(conn->head.status == 200 && enough(q, replytext(r), seen)) return wcdone;
  }
 }
@@ -56,7 +53,7 @@ mediastatus grab(const fetchreq *q, httpreply **body, long *httpstatus, const ch
  *body = nullptr;
  *httpstatus = 0;
  weburl url;
- if(!urlparse(q->url, &url)) return blame(why, badmedia, "invalid provider url");
+ urlparse(q->url, &url);
  url.net = q->net;
  bool accept = false;
  for(size_t i = 0; i < q->headercount; ++i) accept |= startsci(q->headers[i], "Accept:");
@@ -64,22 +61,19 @@ mediastatus grab(const fetchreq *q, httpreply **body, long *httpstatus, const ch
  char fields[512];
  snprintf(fields, sizeof(fields), "User-Agent: %.*s\r\nAccept-Encoding: gzip\r\n%s", (int)agent.size, agent.data, accept ? "" : "Accept: */*\r\n");
  const webreq ask = {.url = &url, .method = q->body.size ? "POST" : "GET", .fields = fields, .lines = q->headers, .count = q->headercount, .body = q->body};
- const webcheck check = {stopped, q};
  const int64_t now = mono_ms(), wait = q->timeout_ms ? q->timeout_ms : 10000;
  httpreply *reply = calloc(1, sizeof(*reply));
- if(!reply) return blame(why, nomemory, "out of memory");
  webconn *conn = nullptr;
  defer webpark(&conn);
- webrc rc = webask(&conn, &ask, &check, now + (wait < 5000 ? wait : 5000), now + wait);
- if(rc == wcheaders) rc = receive(q, conn, &check, now + wait, reply);
+ webrc rc = webask(&conn, &ask, q->check, now + (wait < 5000 ? wait : 5000), now + wait);
+ if(rc == wcheaders) rc = receive(q, conn, now + wait, reply);
  if(rc == wcdone) {
   *httpstatus = conn->head.status;
   *body = reply;
   return mediaok;
  }
  replyfree(reply);
- if(stopped(q)) return blame(why, cancelled, "cancelled");
+ if(q->check && q->check->stop(q->check->ctx)) return blame(why, cancelled, "cancelled");
  if(rc == wctimeout) return blame(why, timedout, "source timed out");
- if(rc == wcnomem) return blame(why, nomemory, "out of memory");
  return blame(why, nonetwork, "source request failed");
 }

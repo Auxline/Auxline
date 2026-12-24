@@ -9,10 +9,8 @@
 static void ticks(uint64_t *total, uint64_t *idle) {
  uint64_t t[8] = {};
  FILE *file = fopen("/proc/stat", "r");
- if(file) {
-  fscanf(file, "cpu %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64, &t[0], &t[1], &t[2], &t[3], &t[4], &t[5], &t[6], &t[7]);
-  fclose(file);
- }
+ fscanf(file, "cpu %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64, &t[0], &t[1], &t[2], &t[3], &t[4], &t[5], &t[6], &t[7]);
+ fclose(file);
  *total = 0;
  for(size_t i = 0; i < _Countof(t); ++i) *total += t[i];
  *idle = t[3] + t[4];
@@ -44,10 +42,8 @@ statssnap statssample(void) {
  const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
  struct sysinfo info;
  FILE *file = fopen("/proc/self/statm", "r");
- if(file) {
-  fscanf(file, "%" SCNu64 " %" SCNu64, &all, &rss);
-  fclose(file);
- }
+ fscanf(file, "%" SCNu64 " %" SCNu64, &all, &rss);
+ fclose(file);
  sysinfo(&info);
  s.uptime_ms = now - started;
  s.used = rss * page;

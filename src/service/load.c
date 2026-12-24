@@ -14,7 +14,7 @@ typedef struct loadjob {
  mediastatus status;
  stopflag cancel;
  int64_t begun;
- bool v1, ran;
+ bool ran;
  size_t size;
  char id[];
 } loadjob;
@@ -29,9 +29,7 @@ static void addinfo(json *b, const results *load) {
  quote(b, c->sourcename);
  add(b, ",\"loadedTracks\":%zu", load->count);
  for(size_t i = 0; i < _Countof(fields); ++i) {
-  if(!fields[i].value.size) continue;
-  add(b, ",\"%s\":", fields[i].key);
-  quote(b, fields[i].value);
+  if(fields[i].value.size) pair(b, fields[i].key, fields[i].value);
  }
  if(c->hastotal) add(b, ",\"totalTracks\":%" PRIu64, c->totaltracks);
  add(b, ",\"partial\":%s", yes(load->partial));
@@ -118,17 +116,16 @@ void loadtracks(Service *s, const wsreq *req, wsreply *reply) {
   replyerror(reply, 400, "missing or invalid identifier", req->path);
   return;
  }
- const bool known = cataloghit(id, &source);
- loadjob *l = known ? malloc(sizeof(*l) + id.size + 1) : nullptr;
- if(!l) {
+ if(!cataloghit(id, &source)) {
   json b = {};
-  s->rejected += !known;
+  ++s->rejected;
   addload(&b, nullptr);
   replyjson(reply, &b);
   return;
  }
+ loadjob *l = malloc(sizeof(*l) + id.size + 1);
  *l =
- (loadjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .source = source, .status = cancelled, .why = "out of memory", .begun = mono_ms(), .size = id.size};
+ (loadjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .source = source, .status = cancelled, .why = "load failed", .begun = mono_ms(), .size = id.size};
  textcopyz(l->id, id);
  ++s->accepted;
  replyabort(reply, gone, l);

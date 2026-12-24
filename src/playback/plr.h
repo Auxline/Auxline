@@ -32,6 +32,6 @@ typedef struct plr {
 } plr;
 [[nodiscard]] plr *plrclone(const plr *p);
 void plrfree(plr *p);
-bool plrtext(strview *to, strview from);
-bool plrtrack(plr *p, const trackref *track, strview encoded, strview dub);
-bool plrvoice(plr *p, const voicestate *voice);
+void plrtext(strview *to, strview from);
+void plrtrack(plr *p, const trackref *track, strview encoded, strview dub);
+void plrvoice(plr *p, const voicestate *voice);

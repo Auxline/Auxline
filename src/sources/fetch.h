@@ -2,7 +2,6 @@
 #pragma once
 #include "../media/media.h"
 #include "webcurl.h"
-typedef bool (*cancelcheck)(void *context);
 typedef struct htmlpart { const char *open, *close; } htmlpart;
 typedef struct fetchreq {
  strview url, agent, body;
@@ -11,8 +10,7 @@ typedef struct fetchreq {
  uint64_t net;
  bool v6;
  uint32_t timeout_ms;
- cancelcheck stop;
- void *stoparg;
+ const webcheck *check;
  const char *want;
  char *got;
  size_t gotmax;

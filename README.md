@@ -12,15 +12,44 @@
 </p>
 
 <p align="center">
+  <a href="#benchmark">benchmark</a> ·
+  <a href="#sources">sources</a> ·
   <a href="#setup">setup</a> ·
-  <a href="#numbers">numbers</a> ·
   <a href="#connecting">connecting</a> ·
   <a href="#clients">clients</a> ·
-  <a href="#config">config</a> ·
-  <a href="#sources">sources</a>
+  <a href="#config">config</a>
 </p>
 
 ---
+
+### benchmark
+
+quick test with the same track on a ryzen 9 5900x, linux 7.3. 100% cpu is one full core
+
+| | auxline 1.3.0 | lavalink 4.3.0 | nodelink 3.10.0 |
+|:--|:-:|:-:|:-:|
+| ram idle | 0.6 MiB | 303.8 MiB | 192.0 MiB |
+| ram with 1 player | 0.7 MiB | 546.6 MiB | 200.8 MiB |
+| cpu with 1 player | 0.05% | 2.54% | 1.12% |
+| ram with 100 players | 4.3 MiB | 749.8 MiB | 311.5 MiB |
+| cpu with 100 players | 1.08% | 18.64% | 11.61% |
+| ram with 25 players (eq + timescale) | 3.9 MiB | 649.2 MiB | 254.0 MiB |
+| cpu with 25 players (eq + timescale) | 4.55% | 45.19% | 59.31% |
+| docker image | 1.03 MB | 562.2 MB | 316.4 MB |
+
+### sources
+
+| source | search | links | plays from |
+|:--|:--|:--|:--|
+| youtube | `ytsearch:`, `ytmsearch:` | youtube.com, music.youtube.com | direct |
+| spotify | `spsearch:` | open.spotify.com | mirror |
+| apple music | `apsearch:` | music.apple.com | mirror |
+| soundcloud | `scsearch:` | soundcloud.com, on.soundcloud.com | direct |
+| deezer | `dzsearch:` | deezer.com, link.deezer.com | direct with `arl` + `dzkey`, else mirror |
+| amazon music | `amsearch:` | music.amazon.com | mirror |
+| bandcamp | `bcsearch:` | bandcamp.com | direct |
+
+youtube also takes `ytmradio:`, `ytrec:` and `ytmrec:`
 
 ### setup
 
@@ -32,35 +61,9 @@ docker compose up -d
 
 listens on `2777`. update with `docker compose pull && docker compose up -d`
 
-no docker? the [latest release](https://github.com/Auxline/Auxline/releases/latest) has a linux `.tar.gz` per arch. extract and run `./auxline`
+without docker, grab the [latest release](https://github.com/Auxline/Auxline/releases/latest), extract the `.tar.gz` and run `./auxline`
 
-if you want the newest commits clone the `dev` branch and run `docker compose up -d --build`
-
-#### building
-
-needs clang 23 with lld, cmake 4.3+, ninja, static boringssl and yyjson
-
-```sh
-CC=clang-23 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=/path/to/boringssl
-cmake --build build
-```
-
-`-Dlavalink=OFF` drops the lavalink v4 api and keeps only the native `/v1`
-
-### numbers
-
-quick test with the same track on a ryzen 9 5900x, linux 7.3. 100% cpu is one full core
-
-| | auxline 1.2.0 | lavalink 4.3.0 | nodelink 3.10.0 |
-|:--|:-:|:-:|:-:|
-| ram idle | 2.1 MiB | 303.8 MiB | 192.0 MiB |
-| ram with 1 player | 2.4 MiB | 546.6 MiB | 200.8 MiB |
-| cpu with 1 player | 0.06% | 2.54% | 1.12% |
-| ram with 100 players | 8.9 MiB | 749.8 MiB | 311.5 MiB |
-| cpu with 100 players | 1.18% | 18.64% | 11.61% |
-| ram with 25 players (eq + timescale) | 6.2 MiB | 649.2 MiB | 254.0 MiB |
-| cpu with 25 players (eq + timescale) | 4.37% | 45.19% | 59.31% |
-| docker image | 3.85 MB | 562.2 MB | 316.4 MB |
+for the newest commits clone `dev` and run `docker compose up -d --build`
 
 ### connecting
 
@@ -72,41 +75,27 @@ const shoukaku = new Shoukaku(new Connectors.DiscordJS(client), [
 ]);
 ```
 
-using `/v1` or the extra player fields? see [`docs/api.md`](docs/api.md)
+the extra player fields are in [`docs/api.md`](docs/api.md)
 
 ### clients
 
-lavalink v4 only, clients that still send old stuff like `encodedTrack` won't work. the ones i know of:
+any lavalink v4 client should work, as long as it's not still sending old stuff like `encodedTrack`. i know these do:
 
-| language | works | doesn't work |
-|:--|:--|:--|
-| typescript | [Shoukaku](https://github.com/shipgirlproject/Shoukaku) · [lavalink-client](https://github.com/tomato6966/lavalink-client) · [Poru](https://github.com/parasop/poru) · [Magmastream](https://gitryx.com/MagmaStream/magmastream) · [Moonlink.js](https://github.com/Ecliptia/moonlink.js) · [Hoshimi](https://github.com/Ganyu-Studios/Hoshimi) | [Lavacord](https://github.com/lavacord/lavacord) |
-| javascript | [Riffy](https://github.com/riffy-team/riffy) · [AquaLink](https://github.com/ToddyTheNoobDud/AquaLink) | - |
-| python | [Lavalink.py](https://github.com/Devoxin/Lavalink.py) · [lavaplay.py](https://github.com/HazemMeqdad/lavaplay.py) · [Ongaku](https://github.com/hikari-ongaku/hikari-ongaku) | [Wavelink](https://github.com/PythonistaGuild/Wavelink) · [Pomice](https://github.com/cloudwithax/pomice) · [Mafic](https://github.com/ooliver1/mafic) · [lava-lyra](https://github.com/ParrotXray/lava-lyra) |
-| go | [DisGoLink](https://github.com/disgoorg/disgolink) | - |
-| java/kotlin | [Lavalink-Client](https://github.com/lavalink-devs/lavalink-client) | - |
-| c# | [Nyra](https://github.com/Akinori107/Nyra) | [Lavalink4NET](https://github.com/angelobreuer/Lavalink4NET) · [DisCatSharp](https://github.com/Aiko-IT-Systems/DisCatSharp) |
+| language | works |
+|:--|:--|
+| typescript | [Shoukaku](https://github.com/shipgirlproject/Shoukaku) · [lavalink-client](https://github.com/tomato6966/lavalink-client) · [Poru](https://github.com/parasop/poru) · [Magmastream](https://gitryx.com/MagmaStream/magmastream) · [Moonlink.js](https://github.com/Ecliptia/moonlink.js) · [Hoshimi](https://github.com/Ganyu-Studios/Hoshimi) |
+| javascript | [Riffy](https://github.com/riffy-team/riffy) · [AquaLink](https://github.com/ToddyTheNoobDud/AquaLink) |
+| python | [Lavalink.py](https://github.com/Devoxin/Lavalink.py) · [lavaplay.py](https://github.com/HazemMeqdad/lavaplay.py) · [Ongaku](https://github.com/hikari-ongaku/hikari-ongaku) |
+| go | [DisGoLink](https://github.com/disgoorg/disgolink) |
+| java/kotlin | [Lavalink-Client](https://github.com/lavalink-devs/lavalink-client) |
+| c# | [Nyra](https://github.com/Akinori107/Nyra) |
 
 ### config
 
-without an `auxline.conf` auxline runs with the defaults from [`auxline.example.conf`](auxline.example.conf). to change them copy it to `auxline.conf`. most keys explain themselves, the ones that don't:
+runs fine without one, but you can copy [`auxline.example.conf`](auxline.example.conf) to `auxline.conf` and change what you want. the keys that don't explain themselves:
 
-- `filter_ramp`, `seek_ramp`, `pause_ramp`: fade length in ms, default `250`, max `1000`, `0` disables
-- `http = true`: plays radios, discord attachments and random links, off by default cause randoms can send anything
+- `fade`: fade in ms for filters, seek and pause, `0` turns it off
 - `clients`: youtube clients to try in order
-- `oauth = true` with an empty `token`: asks you to sign in on startup and saves the token
-- `ipv6`: your block, youtube search and apple music hop to another /64 when blocked
-
-### sources
-
-| source | search | links | plays from |
-|:--|:--|:--|:--|
-| youtube | `ytsearch:`, `ytmsearch:` | youtube.com, music.youtube.com | direct |
-| spotify | `spsearch:` | open.spotify.com | youtube match |
-| apple music | `apsearch:` | music.apple.com | youtube match |
-| soundcloud | `scsearch:` | soundcloud.com, on.soundcloud.com | direct |
-| deezer | `dzsearch:` | deezer.com, link.deezer.com | youtube match |
-| amazon music | `amsearch:` | music.amazon.com | youtube match |
-| bandcamp | `bcsearch:` | bandcamp.com | direct |
-
-youtube also takes `ytmartist:`, `ytmradio:`, `ytrec:` and `ytmrec:`
+- `oauth=true` with an empty `token`: asks you to sign in and saves the token for you
+- `playback`: where mirrored tracks play from, in order. deezer gets skipped without `arl` + `dzkey`
+- `ipv6`: an ipv6 block to switch address when youtube search or apple music blocks you

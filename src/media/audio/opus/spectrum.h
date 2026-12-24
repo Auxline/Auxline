@@ -318,10 +318,6 @@ static void part(struct spec *s, struct leaves *out, float *x, const float *fold
  if(q) {
   int k = pulses(q);
   uint32_t v = urow(n)[k] + urow(n)[k + 1];
-  if(!v) {
-   s->r->bad = 1;
-   return;
-  }
   uint32_t code = readinteger(s->r, v);
   s->room -= cache[q] + 1;
   struct leaf leaf = {x, g, code, n, k, blocks, s->spread, (int)(cache - cachebits50) + q, shift, 0};

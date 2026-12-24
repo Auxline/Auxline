@@ -12,7 +12,7 @@ static httpreply *github(const char *url, const char *type) {
  httpreply *body = nullptr;
  long code = 0;
  const char *why;
- if(grab(&q, &body, &code, &why) != mediaok) return nullptr;
+ grab(&q, &body, &code, &why);
  if(code == 200) return body;
  replyfree(body);
  return nullptr;
@@ -21,21 +21,21 @@ static void newdev(char told[8]) {
  httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/commits/dev", "Accept: application/vnd.github.sha");
  if(!body) return;
  const strview latest = replytext(body);
- const bool fresh = latest.size >= 7 && !textstarts(latest, git_rev) && !textstarts(latest, *told ? told : git_rev);
+ const bool fresh = latest.size >= 7 && !textstarts(latest, gitrev) && !textstarts(latest, *told ? told : gitrev);
  if(fresh) memcpy(told, latest.data, 7);
  replyfree(body);
- if(fresh) logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", git_rev, told, git_rev, told);
+ if(fresh) logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", gitrev, told, gitrev, told);
 }
 static void newtag(unsigned long told[3]) {
  httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/releases/latest", "Accept: application/vnd.github+json");
  if(!body) return;
- yyjson_doc *doc = jsontake(body);
+ jdoc *doc = jsontake(body);
  unsigned long latest[3];
- const char *tag = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "tag_name"));
+ const char *tag = jstrv(jget(jroot(doc), "tag_name"));
  const bool ok = tag && sscanf(tag, "v%lu.%lu.%lu", &latest[0], &latest[1], &latest[2]) == 3;
- yyjson_doc_free(doc);
+ jfree(doc);
  if(!ok) return;
- const unsigned long now[3] = {version_major, version_minor, version_patch};
+ const unsigned long now[3] = {vernum};
  size_t part = 0;
  while(part < 2 && latest[part] == now[part]) ++part;
  if(latest[part] <= now[part] || !memcmp(latest, told, sizeof(latest))) return;
@@ -54,6 +54,6 @@ static int check(void *) {
 }
 void updatecheck(void) {
  thrd_t thread;
- if(thrd_create(&thread, check, nullptr) != thrd_success) return;
+ thrd_create(&thread, check, nullptr);
  thrd_detach(thread);
 }

@@ -2,7 +2,7 @@
 #pragma once
 #include "clock.h"
 #include "text.h"
-typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcinvalid, wcnomem, wcbroken, wctimeout } webrc;
+typedef enum : int { wcok, wcheaders, wcbody, wcdone, wcmessage, wcpong, wcclose, wcreading, wcwriting, wceof, wcbroken, wctimeout } webrc;
 typedef struct weburl {
  uint64_t net;
  uint16_t port;
@@ -16,10 +16,9 @@ weburl *urlnew(strview text);
 void urlcopy(weburl *u, const weburl *kept);
 typedef struct webstream {
  int fd;
- struct ssl_st *ssl;
+ struct tls *tls;
 } webstream;
 extern bool just4;
-bool tlsinit(void);
 [[nodiscard]] webstream *streamnew(int fd);
 [[nodiscard]] webstream *streamdial(const weburl *url, int64_t until);
 void streamfree(webstream *s);
@@ -30,11 +29,12 @@ typedef struct webhead {
  strview method, target, fields;
  uint64_t length;
  unsigned status;
- bool sized, chunked, icy;
+ bool sized, chunked;
 } webhead;
 strview httpfind(const webhead *h, const char *name);
 bool httphas(const webhead *h, const char *name, const char *token);
 typedef struct webconn {
+ struct webconn *next;
  webstream *stream;
  uint8_t *buf;
  size_t cap, pos, len, start;
@@ -74,8 +74,8 @@ typedef struct httpreply {
  size_t size, cap;
 } httpreply;
 static inline strview replytext(const httpreply *r) { return (strview){(const char *)r->data, r->size}; }
-bool replyroom(httpreply *r, size_t more);
-bool replyadd(httpreply *r, strview data);
+void replyroom(httpreply *r, size_t more);
+void replyadd(httpreply *r, strview data);
 void replyfree(httpreply *r);
 typedef struct codes {
  uint32_t limit[16];
@@ -86,13 +86,14 @@ typedef struct zip {
  uint64_t bits;
  unsigned n, stage, left, at;
  uint16_t nwords, total;
- uint8_t flags, last, size[320];
+ uint8_t last, size[320];
  codes words, offsets;
  uint32_t fastwords[1024], fastoffsets[256];
 } zip;
-webrc unzip(zip *z, strview part, httpreply *r);
+void unzip(zip *z, strview part, httpreply *r);
 webrc webbody(webconn *c, const webcheck *check, httpreply **out);
 void webpark(webconn **conn);
+void webclean(void);
 typedef struct wslink {
  webstream *stream;
  uint8_t *in, *out;
@@ -102,6 +103,6 @@ typedef struct wslink {
 } wslink;
 [[nodiscard]] wslink *wsopen(webconn *c);
 void wsfree(wslink *l);
-bool wsput(wslink *l, uint8_t opcode, const void *data, size_t n);
+void wsput(wslink *l, uint8_t opcode, const void *data, size_t n);
 webrc wsflush(wslink *l);
 webrc wsread(wslink *l, uint8_t *opcode, strview *data);

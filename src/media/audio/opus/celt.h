@@ -17,7 +17,7 @@ struct nopacket {
  int config, channels, samples, frames, payloadoffset;
  uint16_t length[48];
 };
-int packetparse(const uint8_t *packet, int length, struct nopacket *out, int *consumed);
+int packetparse(const uint8_t *packet, int length, struct nopacket *out);
 struct celtfilter { int pitch, gain, tap; };
 struct nospectrum {
  float e[2][nobands], e1[2][nobands], e2[2][nobands];

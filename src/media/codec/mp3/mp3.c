@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../feed.h"
 #include "bytes.h"
-#include "grow.h"
 #include "layer3.h"
 #include <string.h>
-static constexpr uint64_t stride = 16;
+enum { step = 1152 };
 typedef struct mp3 {
  pcmfeed pcm;
  mediain *io;
- uint64_t size, lead, frame, walked, walkat, *index;
- size_t count, cap, have, used;
- uint32_t step;
- bool ended, eof;
+ uint64_t size, lead, frame, begin;
+ size_t have, used;
+ uint32_t bps;
+ bool eof;
  mp3layer layer3;
- uint8_t first[4], input[16384];
+ uint8_t input[16384];
 } mp3;
 static mediastatus fill(mp3 *m, size_t wanted) {
  if(m->have - m->used >= wanted) return mediaok;
@@ -34,58 +33,19 @@ static mediastatus go(mp3 *m, uint64_t at) {
  m->eof = false;
  return ioseek(m->io, at);
 }
-static mediastatus note(mp3 *m, uint32_t bytes) {
- if(m->walked++ % stride == 0) {
-  if(m->count == m->cap) {
-   uint64_t *index = growarray(m->index, &m->cap, m->count + 1, 256, sizeof(*index));
-   if(!index) return nomemory;
-   m->index = index;
-  }
-  m->index[m->count++] = m->walkat;
- }
- m->walkat += bytes;
- return mediaok;
-}
-static mediastatus walk(mp3 *m, uint64_t target) {
- mediastatus status = mediaok;
- if(m->walked <= target && !m->ended) status = go(m, m->walkat);
- while(status == mediaok && m->walked <= target && !m->ended) {
-  l3head h;
-  status = fill(m, 4);
-  if(status != mediaok) break;
-  const uint8_t *p = m->input + m->used;
-  m->ended = m->have - m->used < 4 || !l3parse(p, &h) || !headsmatch(m->first, p) || h.framebytes > m->size - m->walkat;
-  if(m->ended) break;
-  status = note(m, h.framebytes);
-  if(m->used + h.framebytes <= m->have) m->used += h.framebytes;
-  else if(status == mediaok) status = go(m, m->walkat);
- }
- return status;
-}
 static mediastatus mp3jump(void *state, uint64_t sample) {
  mp3 *m = state;
- const uint64_t target = (m->lead + sample) / m->step, frame = target > 8 ? target - 8 : 0;
- mediastatus status = walk(m, frame);
- if(status != mediaok) return status;
- if(frame >= m->walked) return mediaeof;
- uint64_t at = m->index[frame / stride];
- for(uint64_t i = frame / stride * stride; i < frame; ++i) {
-  uint8_t head[4];
-  l3head h;
-  status = ioseek(m->io, at);
-  if(status == mediaok) status = ioexact(m->io, head, sizeof(head));
-  if(status != mediaok) return status;
-  if(!l3parse(head, &h)) return badmedia;
-  at += h.framebytes;
- }
+ const uint64_t target = (m->lead + sample) / step, frame = target > 8 ? target - 8 : 0;
+ const uint64_t at = m->begin + frame * step * m->bps / m->pcm.rate;
+ if(at >= m->size) return mediaeof;
  m->frame = frame;
  l3init(&m->layer3);
- return go(m, at);
+ return go(m, frame ? at - 1 : at);
 }
 static mediastatus mp3more(void *state, float *out, int64_t *at, size_t *frames) {
  mp3 *m = state;
- for(int tries = 0; tries < 64; ++tries) {
-  mediastatus status = fill(m, 4096);
+ for(;;) {
+  const mediastatus status = fill(m, 4096);
   if(status != mediaok) return status;
   const size_t left = m->have - m->used;
   if(!left) return mediaeof;
@@ -93,26 +53,16 @@ static mediastatus mp3more(void *state, float *out, int64_t *at, size_t *frames)
   const int got = l3decode(&m->layer3, m->input + m->used, (int)left, out, &info);
   m->used += (size_t)info.framebytes;
   if(!info.hz) continue;
-  if((uint32_t)info.hz != m->pcm.rate || (uint32_t)info.channels != m->pcm.channels) return nosource;
-  if(!got) memset(out, 0, m->step * m->pcm.channels * sizeof(float));
-  if(m->size && m->frame == m->walked) {
-   m->walkat = m->io->position - left;
-   status = note(m, (uint32_t)info.framebytes);
-  }
-  *at = (int64_t)(m->frame++ * m->step) - (int64_t)m->lead;
-  *frames = m->step;
-  return status;
+  if(!got) memset(out, 0, step * m->pcm.channels * sizeof(float));
+  *at = (int64_t)(m->frame++ * step) - (int64_t)m->lead;
+  *frames = step;
+  return mediaok;
  }
- return badmedia;
 }
 static bool readtag(const uint8_t *p, size_t n, const l3head *h, uint64_t *frames, uint64_t *delay, uint64_t *trim) {
  size_t at = 4U + (h->crc ? 2 : 0) + h->sidebytes;
  *delay = 0;
  *trim = 529;
- if(n >= 54 && !memcmp(p + 36, "VBRI", 4)) {
-  *frames = readbe32(p + 50);
-  return true;
- }
  if(n < at + 144 || (memcmp(p + at, "Xing", 4) && memcmp(p + at, "Info", 4))) return false;
  const uint32_t flags = readbe32(p + at + 4);
  at += 8;
@@ -125,10 +75,6 @@ static bool readtag(const uint8_t *p, size_t n, const l3head *h, uint64_t *frame
  }
  return true;
 }
-static uint64_t guess(const mp3 *m, uint64_t ms, uint64_t trim) {
- const uint64_t unit = m->step * UINT64_C(1000), samples = (ms * m->pcm.rate + trim * 1000 + unit - 1) / unit * m->step - trim;
- return samples * 1000 / m->pcm.rate == ms ? samples : 0;
-}
 static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) {
  mp3 *m = state;
  m->io = source->io;
@@ -136,17 +82,7 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
  mediastatus status = fill(m, 10);
  const uint8_t *p = m->input;
  uint64_t tag = !memcmp(p, "ID3", 3) ? 10 + ((p[6] & 127U) << 21 | (p[7] & 127U) << 14 | (p[8] & 127U) << 7 | (p[9] & 127U)) + (p[5] & 16 ? 10 : 0) : 0;
- if(status == mediaok && tag && m->size) {
-  status = go(m, tag);
-  tag = 0;
- }
- while(status == mediaok && tag) {
-  const size_t n = tag < m->have - m->used ? (size_t)tag : m->have - m->used;
-  m->used += n;
-  tag -= n;
-  if(!n) return nosource;
-  status = fill(m, 1);
- }
+ if(status == mediaok && tag) status = go(m, tag);
  l3head h;
  const uint8_t *frame = nullptr;
  for(size_t wanted = 4096; status == mediaok && !frame && wanted <= sizeof(m->input); wanted *= 4) {
@@ -155,38 +91,28 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
  }
  if(status != mediaok) return status;
  if(!frame) return nosource;
- memcpy(m->first, frame, sizeof(m->first));
  m->used = (size_t)(frame - m->input);
- m->step = h.samples;
- m->pcm = (pcmfeed){.rate = h.samplerate, .channels = h.channels, .most = 1152 * 2, .jump = mp3jump, .more = mp3more};
+ m->pcm = (pcmfeed){.rate = h.samplerate, .channels = h.channels, .most = step * 2, .jump = mp3jump, .more = mp3more};
  l3init(&m->layer3);
- if(!m->size) return pcmlive(&m->pcm, info);
- uint64_t frames = 0, delay = 0, trim = 0, samples = 0;
- m->walkat = m->io->position - (m->have - m->used);
+ uint64_t frames = 0, delay = 0, trim = 0;
+ m->begin = m->io->position - (m->have - m->used);
  if(readtag(frame, m->have - m->used, &h, &frames, &delay, &trim)) {
   m->used += h.framebytes;
-  m->walkat += h.framebytes;
+  m->begin += h.framebytes;
   m->lead = 529 + delay;
- } else {
-  trim = 0;
  }
- if(!frames && source->want_ms) samples = guess(m, (uint64_t)source->want_ms, trim);
- if(!samples) {
-  if(!frames) {
-   const uint64_t begin = m->walkat;
-   status = walk(m, UINT64_MAX - 1);
-   if(status == mediaok) status = go(m, begin);
-   if(status != mediaok) return status;
-   frames = m->walked;
-  }
-  if(frames * m->step <= trim) return nosource;
-  samples = frames * m->step - trim;
+ if(!frames || !memcmp(frame + 4 + (h.crc ? 2 : 0) + h.sidebytes, "Info", 4)) m->bps = ((h.framebytes - (frame[2] >> 1 & 1)) * 8 * h.samplerate / step + 999) / 1000 * 125;
+ else m->bps = (uint32_t)((m->size - m->begin) * h.samplerate / (frames * step));
+ if(!frames) {
+  const int64_t ms = (int64_t)((m->size - m->begin) * 1000 / m->bps);
+  info->duration_ms = source->want_ms > 0 && source->want_ms < ms ? source->want_ms : ms;
+  return pcmlive(&m->pcm, info);
  }
- return pcmopen(&m->pcm, samples, info);
+ if(frames * step <= trim) return nosource;
+ return pcmopen(&m->pcm, frames * step - trim, info);
 }
 static void mp3close(void *state) {
  mp3 *m = state;
  free(m->pcm.cache);
- free(m->index);
 }
 const demuxops mp3ops = {sizeof(mp3), mp3open, mp3close, pcmseek, pcmnext};

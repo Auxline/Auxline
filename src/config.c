@@ -17,9 +17,8 @@ static size_t readfile(char *out) {
  FILE *file = fopen("auxline.conf", "r");
  if(!file) return errno == ENOENT ? 0 : most;
  const size_t size = fread(out, 1, most - 1, file);
- const bool bad = ferror(file);
  fclose(file);
- return bad ? most : size;
+ return size;
 }
 static bool setfilters(config *c, strview list, const char **error) {
  c->filters = 0;
@@ -32,15 +31,11 @@ static bool setfilters(config *c, strview list, const char **error) {
  }
  return true;
 }
-static bool number(strview value, unsigned min, unsigned max, unsigned *out, const char **error) {
+static bool number(strview value, unsigned max, unsigned *out, const char **error) {
  uint64_t n;
- if(!asciiuint(value.data, value.size, 10, max, &n) || n < min) return fail(error, "number out of range in auxline.conf");
+ if(!asciiuint(value.data, value.size, 10, max, &n) || (max == opusbps && n < 32000)) return fail(error, "number out of range in auxline.conf");
  *out = (unsigned)n;
  return true;
-}
-static bool flag(strview value, bool *out, const char **error) {
- *out = textis(value, "true");
- return *out || textis(value, "false") || fail(error, "expected true or false in auxline.conf");
 }
 static bool setblock(config *c, strview value, const char **error) {
  if(!value.size) return true;
@@ -56,35 +51,20 @@ static bool setblock(config *c, strview value, const char **error) {
  return true;
 }
 static bool set(config *c, strview key, strview value, const char **error) {
- static const char *const levels[] = {"debug", "info", "warn", "error"};
- const char **slot = textis(key, "host")          ? &c->host
-                     : textis(key, "password")    ? &c->password
-                       : textis(key, "sources")   ? &c->sources
-                         : textis(key, "clients") ? &c->clients
-                           : textis(key, "token") ? &c->token
-                                                  : nullptr;
- if(slot) {
-  *slot = value.data;
-  return true;
- }
- if(textis(key, "port")) return number(value, 1, 65535, &c->port, error);
- if(textis(key, "bitrate")) return number(value, 32000, opusbps, &c->opusbitrate, error);
- if(textis(key, "search_limit")) return number(value, 1, 50, &c->searchlimit, error);
- if(textis(key, "playlist_limit")) return number(value, 1, 300, &c->listlimit, error);
- if(textis(key, "filter_ramp")) return number(value, 0, 1000, &c->filterramp, error);
- if(textis(key, "seek_ramp")) return number(value, 0, 1000, &c->seekramp, error);
- if(textis(key, "pause_ramp")) return number(value, 0, 1000, &c->pauseramp, error);
- if(textis(key, "http")) return flag(value, &c->http, error);
- if(textis(key, "oauth")) return flag(value, &c->oauth, error);
- if(textis(key, "lyrics")) return flag(value, &c->lyrics, error);
+ static const char *const levels[] = {"debug", "info", "warn", "error"}, *const keys[] = {"host", "password", "playback", "sources", "clients", "token", "arl", "dzkey"};
+ for(size_t i = 0; i < _Countof(keys); ++i)
+  if(textis(key, keys[i])) return ((const char **)c)[i] = value.data, true;
+ static const char *const nums[] = {"port", "search", "playlist", "bitrate", "fade"}, *const flags[] = {"oauth", "lyrics"};
+ static const unsigned caps[] = {65535, 50, -1U, opusbps, -1U};
+ for(size_t i = 0; i < _Countof(nums); ++i)
+  if(textis(key, nums[i])) return number(value, caps[i], &c->port + i, error);
+ for(size_t i = 0; i < _Countof(flags); ++i)
+  if(textis(key, flags[i])) return (&c->oauth)[i] = textis(value, "true"), true;
  if(textis(key, "ipv6")) return setblock(c, value, error);
  if(textis(key, "filters")) return setfilters(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");
  for(size_t i = 0; i < _Countof(levels); ++i)
-  if(textis(value, levels[i])) {
-   c->level = (loglevel)i;
-   return true;
-  }
+  if(textis(value, levels[i])) return c->level = (loglevel)i, true;
  return fail(error, "log must be debug, info, warn or error");
 }
 bool readconf(config *c, const char **error) {
@@ -93,13 +73,14 @@ bool readconf(config *c, const char **error) {
                .sources = "youtube,spotify,applemusic,soundcloud,deezer,amazonmusic,bandcamp",
                .clients = "visionos,cast,tv",
                .token = "",
+               .playback = "",
+               .arl = "",
+               .dzkey = "",
                .port = 2777,
                .opusbitrate = 128000,
                .searchlimit = 20,
                .listlimit = 100,
-               .filterramp = 250,
-               .seekramp = 250,
-               .pauseramp = 250,
+               .fade = 250,
                .filters = (1U << filtercount) - 1,
                .level = loginfo};
  strview rest = {text, readfile(text)};
@@ -114,7 +95,7 @@ bool readconf(config *c, const char **error) {
   text[value.data - text + (ptrdiff_t)value.size] = 0;
   if(!set(c, key, value, error)) return false;
  }
- return *c->password || fail(error, "password must be set");
+ return true;
 }
 bool savetoken(const char *token) {
  char old[most];

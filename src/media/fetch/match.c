@@ -43,10 +43,9 @@ static bool credited(strview names, strview channel) {
  char ours[1025], theirs[1025];
  while(names.size) {
   plain(artist(&names), ours);
-  const size_t n = strlen(ours);
-  for(strview rest = channel; n && rest.size;) {
+  for(strview rest = channel; *ours && rest.size;) {
    plain(artist(&rest), theirs);
-   if(!strncmp(theirs, ours, n) && (!theirs[n] || !strcmp(theirs + n, " topic"))) return true;
+   if(!strcmp(theirs, ours)) return true;
   }
  }
  return false;

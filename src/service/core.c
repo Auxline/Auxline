@@ -17,13 +17,8 @@ bool idvalid(strview id) {
  return asciiuint(id.data, id.size, 10, UINT64_MAX, &value) && value;
 }
 bool querytext(strview query, const char *key, char *out, size_t cap, strview *value) {
- while(query.size) {
-  strview raw = textsplit(&query, '&');
-  if(!textis(textsplit(&raw, '='), key)) continue;
-  value->data = out;
-  return urldecode(raw, out, cap, &value->size, true) && value->size;
- }
- return false;
+ value->data = out;
+ return urldecode(param(query, key), out, cap, &value->size, true) && value->size;
 }
 void replyerror(wsreply *reply, unsigned status, const char *message, strview path) {
  json b = {};
@@ -35,7 +30,7 @@ void replyerror(wsreply *reply, unsigned status, const char *message, strview pa
  free(b.data);
 }
 void replyjson(wsreply *reply, json *b) {
- replysend(reply, b->data ? 200 : 500, "application/json", jsonview(b));
+ replysend(reply, 200, "application/json", jsonview(b));
  free(b->data);
 }
 static void count(const Service *s, size_t *players, size_t *playing) {
@@ -46,7 +41,7 @@ static void count(const Service *s, size_t *players, size_t *playing) {
   *playing += p->now->playing && !p->now->paused && p->now->status.ready;
  }
 }
-void addstats(Service *s, json *b, bool v1, bool event) {
+void addstats(Service *s, json *b, bool event) {
  const statssnap t = statssample();
  size_t players, playing;
  count(s, &players, &playing);
@@ -60,9 +55,8 @@ void addstats(Service *s, json *b, bool v1, bool event) {
  }
  add(b,
      "{%s\"players\":%zu,\"playingPlayers\":%zu,\"uptime\":%" PRId64 ",\"memory\":{\"free\":%" PRIu64 ",\"used\":%" PRIu64 ",\"allocated\":%" PRIu64 ",\"reservable\":%" PRIu64
-     "},\"cpu\":{\"cores\":%d,\"systemLoad\":%.9g,\"%s\":%.9g},\"frameStats\":",
-     event ? "\"op\":\"stats\"," : "", players, playing, t.uptime_ms, t.free, t.used, t.allocated, t.reservable, t.cores, t.sysload, v1 ? "processLoad" : "lavalinkLoad",
-     t.cpuload);
+     "},\"cpu\":{\"cores\":%d,\"systemLoad\":%.9g,\"lavalinkLoad\":%.9g},\"frameStats\":",
+     event ? "\"op\":\"stats\"," : "", players, playing, t.uptime_ms, t.free, t.used, t.allocated, t.reservable, t.cores, t.sysload, t.cpuload);
  if(decks) add(b, "{\"sent\":%" PRId64 ",\"nulled\":%" PRId64 ",\"deficit\":%" PRId64 "}}", sent / decks, lost / decks, (3000 * decks - sent - lost) / decks);
  else add(b, "null}");
 }
@@ -94,25 +88,23 @@ static void list(json *b, const char *key, const strview *names, size_t n) {
  for(size_t i = 0; i < n; ++i) add(b, "%s\"%.*s\"", i ? "," : "", (int)names[i].size, names[i].data);
  add(b, "]");
 }
-static void oninfo(Service *s, bool v1, wsreply *reply) {
- strview filters[filtercount], sources[sourceslen + 1];
+static void oninfo(Service *s, wsreply *reply) {
+ strview filters[filtercount], sources[sourceslen];
  const strview features[] = {textfrom("audioLevels"), textfrom("health"), textfrom("lyrics")};
  size_t on = 0;
  for(size_t i = 0; i < filtercount; ++i)
   if(s->config->filters & 1U << i) filters[on++] = textfrom(filternames[i]);
  json b = {};
- if(v1) add(&b, "{\"version\":\"" appver "\",\"git\":{\"branch\":\"" gitbranch "\",\"commit\":\"" git_rev "\"},");
- else
-  add(&b,
-      "{\"version\":{\"semver\":\"" appver "\",\"major\":%lu,\"minor\":%lu,\"patch\":%lu,\"preRelease\":null,\"build\":null},\"buildTime\":%llu,\"git\":{\"branch\":\"" gitbranch
-      "\",\"commit\":\"" git_rev "\",\"commitTime\":%llu},\"jvm\":\"not-applicable\",\"lavaplayer\":\"not-applicable\",\"plugins\":[],",
-      version_major, version_minor, version_patch, build_ms, commit_ms);
- list(&b, v1 ? "sources" : "sourceManagers", sources, catalognames(sources));
+ add(&b,
+     "{\"version\":{\"semver\":\"" appver "\",\"major\":%lu,\"minor\":%lu,\"patch\":%lu,\"preRelease\":null,\"build\":null},\"buildTime\":%llu,\"git\":{\"branch\":\"" gitbranch
+     "\",\"commit\":\"" gitrev "\",\"commitTime\":%llu},\"jvm\":\"not-applicable\",\"lavaplayer\":\"not-applicable\",\"plugins\":[],",
+     vernum, buildms, commitms);
+ list(&b, "sourceManagers", sources, catalognames(sources));
  add(&b, ",");
  list(&b, "filters", filters, on);
- add(&b, v1 ? "," : ",\"auxline\":{\"version\":1,");
+ add(&b, ",\"auxline\":{");
  list(&b, "features", features, s->config->lyrics ? 3 : 2);
- add(&b, v1 ? "}" : "}}");
+ add(&b, "}}");
  replyjson(reply, &b);
 }
 static void onhealth(Service *s, wsreply *reply) {
@@ -122,14 +114,14 @@ static void onhealth(Service *s, wsreply *reply) {
  for(const player *p = s->players; p; p = p->next)
   if(p->deck) ++*(p->now ? &decks : &retiring);
  mtx_lock(&s->lock);
- const size_t active = s->active, queued = s->queued;
+ const size_t workers = s->threads, active = s->active, queued = s->queued;
  mtx_unlock(&s->lock);
  json b = {};
  add(&b,
      "{\"status\":\"ok\",\"sessions\":%zu,\"players\":%zu,\"playingPlayers\":%zu,\"voiceEnabled\":true,\"opusBitrate\":%u,\"playbackWorkers\":{\"active\":%zu,\"retiring\":%zu},"
      "\"sourceResolver\":{\"workers\":%zu,\"active\":%zu,\"queued\":%zu,\"accepted\":%" PRIu64 ",\"rejected\":%" PRIu64 ",\"processed\":%" PRIu64
      ",\"cancelledBeforeStart\":%" PRIu64 "}}",
-     sessions, players, playing, s->config->opusbitrate, decks, retiring, _Countof(s->workers), active, queued, s->accepted, s->rejected, s->processed, s->skipped);
+     sessions, players, playing, s->config->opusbitrate, decks, retiring, workers, active, queued, s->accepted, s->rejected, s->processed, s->skipped);
  replyjson(reply, &b);
 }
 static bool adddecoded(json *b, strview encoded) {
@@ -146,18 +138,18 @@ static void ondecode(const wsreq *req, wsreply *reply) {
  else replyerror(reply, 400, "missing or invalid encodedTrack", req->path);
 }
 static void decodeall(const wsreq *req, wsreply *reply) {
- yyjson_doc *doc = yyjson_read(req->body.data, req->body.size, 0);
- yyjson_val *root = yyjson_doc_get_root(doc), *item;
- bool ok = yyjson_is_arr(root);
+ jdoc *doc = jparse(req->body.data, req->body.size);
+ jval *root = jroot(doc), *item;
+ bool ok = jisarr(root);
  json b = {};
  size_t i, n;
  add(&b, "[");
- yyjson_arr_foreach(root, i, n, item) {
+ jarr_foreach(root, i, n, item) {
   if(i) add(&b, ",");
   ok = ok && adddecoded(&b, jsontext(item));
  }
  add(&b, "]");
- yyjson_doc_free(doc);
+ jfree(doc);
  if(ok) {
   replyjson(reply, &b);
   return;
@@ -166,12 +158,12 @@ static void decodeall(const wsreq *req, wsreply *reply) {
  replyerror(reply, 400, "invalid encoded track", req->path);
 }
 static void onsession(sess *c, const wsreq *req, wsreply *reply) {
- yyjson_doc *doc = yyjson_read(req->body.data, req->body.size, 0);
- yyjson_val *root = yyjson_doc_get_root(doc), *resuming = yyjson_obj_get(root, "resuming"), *timeout = yyjson_obj_get(root, "timeout");
- const bool ok = yyjson_is_obj(root) && (!resuming || yyjson_is_bool(resuming)) && (!timeout || (yyjson_is_uint(timeout) && yyjson_get_uint(timeout) <= INT64_MAX / 1000));
- if(ok && resuming) c->resuming = yyjson_get_bool(resuming);
- if(ok && timeout) c->timeout_s = yyjson_get_sint(timeout);
- yyjson_doc_free(doc);
+ jdoc *doc = jparse(req->body.data, req->body.size);
+ jval *root = jroot(doc), *resuming = jget(root, "resuming"), *timeout = jget(root, "timeout");
+ const bool ok = jisobj(root) && (!resuming || jisbool(resuming)) && (!timeout || jisuint(timeout));
+ if(ok && resuming) c->resuming = jistrue(resuming);
+ if(ok && timeout) c->timeout_s = jintv(timeout);
+ jfree(doc);
  if(!ok) {
   replyerror(reply, 400, "invalid session settings", req->path);
   return;
@@ -208,10 +200,9 @@ static void onplayer(Service *s, sess *c, strview guild, strview tail, const wsr
   char text[8];
   strview keep = {};
   querytext(req->query, "noReplace", text, sizeof(text), &keep);
-  unsigned status = 500;
-  const char *error = playerpatch(s, c, guild, req->body, textis(keep, "true"), &status);
+  const char *error = playerpatch(s, c, guild, req->body, textis(keep, "true"));
   if(error) {
-   replyerror(reply, status, error, req->path);
+   replyerror(reply, 400, error, req->path);
    return;
   }
   p = playerfind(s, c, guild);
@@ -224,16 +215,16 @@ static void onplayer(Service *s, sess *c, strview guild, strview tail, const wsr
   if(p) playerdrop(p, true);
   replysend(reply, 204, nullptr, (strview){});
  } else if(p && s->config->lyrics && textis(tail, "lyrics/subscribe") && (post || remove)) {
-  replysend(reply, lyricssub(s, p, post), "application/json", (strview){});
+  lyricssub(s, p, post);
+  replysend(reply, 204, "application/json", (strview){});
  } else {
   replyerror(reply, 404, "player not found", req->path);
  }
 }
 void servicehttp(Service *s, const wsreq *req, wsreply *reply) {
  strview path = req->path;
- const bool get = textis(req->method, "GET"), v1 = texttake(&path, "/v1/"), known = v1 || (lavalink && texttake(&path, "/v4/"));
- sessprune(s, mono_ms());
- if(lavalink && get && textis(path, "/version")) {
+ const bool get = textis(req->method, "GET");
+ if(get && textis(path, "/version")) {
   replysend(reply, 200, "text/plain; charset=utf-8", textfrom(appver));
   return;
  }
@@ -242,15 +233,15 @@ void servicehttp(Service *s, const wsreq *req, wsreply *reply) {
   return;
  }
  if(get && textis(path, "/metrics")) onmetrics(s, reply);
- else if(!known) replyerror(reply, 404, "unknown route", req->path);
- else if(get && textis(path, v1 ? "health" : "auxline/health")) onhealth(s, reply);
- else if(get && textis(path, "info")) oninfo(s, v1, reply);
+ else if(!texttake(&path, "/v4/")) replyerror(reply, 404, "unknown route", req->path);
+ else if(get && textis(path, "auxline/health")) onhealth(s, reply);
+ else if(get && textis(path, "info")) oninfo(s, reply);
  else if(get && textis(path, "decodetrack")) ondecode(req, reply);
  else if(get && textis(path, "loadtracks")) loadtracks(s, req, reply);
  else if(get && s->config->lyrics && textis(path, "lyrics")) lyricsload(s, req, reply);
  else if(get && textis(path, "stats")) {
   json b = {};
-  addstats(s, &b, v1, false);
+  addstats(s, &b, false);
   replyjson(reply, &b);
  } else if(textis(req->method, "POST") && textis(path, "decodetracks")) decodeall(req, reply);
  else if(texttake(&path, "sessions/")) {
@@ -271,14 +262,13 @@ void servicetick(Service *s) {
  sessprune(s, now);
  playerstick(s, now);
  jobsfinish(s);
+ webclean();
  lyricstick(s);
  migratetick(s, now);
  sendstats(s, now);
 }
 Service *servicenew(const config *config, const char **error) {
  Service *s = calloc(1, sizeof(*s));
- *error = "out of memory";
- if(!s) return nullptr;
  s->config = config;
  statssample();
  if(cataloginit(config, error)) {
@@ -290,7 +280,6 @@ Service *servicenew(const config *config, const char **error) {
  return nullptr;
 }
 void servicefree(Service *s) {
- if(!s) return;
  jobsstop(s);
  migrateend(s, 503, "{}");
  while(s->sessions) {

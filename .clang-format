@@ -14,3 +14,4 @@ ContinuationIndentWidth: 0
 AlignEscapedNewlines: DontAlign
 InsertNewlineAtEOF: true
 RemoveParentheses: ReturnStatement
+ForEachMacros: [jarr_foreach]

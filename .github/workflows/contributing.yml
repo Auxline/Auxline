@@ -10,7 +10,7 @@ jobs:
     if: github.base_ref == 'dev'
     with: {fetch-depth: 0, persist-credentials: false}
   - run: |
-     python3 - <<'PY_CHECK'
+     python3 - <<'PY'
      import json, os, re, subprocess, sys
      with open(os.environ["GITHUB_EVENT_PATH"]) as event:
          pr = json.load(event)["pull_request"]
@@ -51,4 +51,4 @@ jobs:
              if token[2] and not spdx.fullmatch(token[2]) and any(n in added for n in range(line, end + 1)):
                  sys.exit(f"{path!r}:{line}: remove this comment")
              line, offset = end, token.end()
-     PY_CHECK
+     PY

@@ -5,9 +5,10 @@
 #include "dave/context.h"
 #include "voice.h"
 #include "webcurl.h"
-#include <openssl/aead.h>
+#include "crypto.h"
 #include <threads.h>
 static constexpr int64_t slot_ns = 20'000'000;
+enum { slots = 8 };
 typedef struct voiceframe {
  char data[opusmost];
  uint16_t size;
@@ -18,7 +19,7 @@ struct voiceconn {
  voiceconn *next;
  int64_t due;
  atomic_bool woken, stop;
- bool live, io, renew, dead, ready, awaiting, probing, keyed, xchacha, speaking, paused;
+ bool live, io, renew, dead, ready, awaiting, probing, keyed, speaking, paused;
  mtx_t lock;
  cnd_t gone;
  wake *wake;
@@ -26,7 +27,7 @@ struct voiceconn {
  webdial *dial;
  wslink *ws;
  davectx *dave;
- EVP_AEAD_CTX aead;
+ aead aead;
  char *identify, url[288];
  uint64_t user, channel;
  int64_t nexttry, giveup, nextbeat, nextprobe, nextping, beat_ns, ping_ms;
@@ -36,7 +37,7 @@ struct voiceconn {
  uint16_t sequence, closecode;
  int64_t nextframe, slot, lastpacket, rtpclock;
  int silence, streak;
- voiceframe frames[8];
+ voiceframe *frames;
  size_t head, count;
  uint64_t sent, lost;
  int64_t end_ms;

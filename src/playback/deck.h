@@ -10,7 +10,7 @@ typedef struct deckevent {
  plr *who;
  eventkind kind;
  endreason reason;
- bool playing, fromvoice;
+ bool playing;
  mediastatus code;
  int64_t position_ms, sentat, ms;
  voicestatus status;

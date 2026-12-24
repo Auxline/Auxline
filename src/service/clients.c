@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "clock.h"
+#include "crypto.h"
 #include "log.h"
 #include "service.h"
 #include "webcurl.h"
-#include <openssl/rand.h>
 #include <stdio.h>
 typedef struct held {
  struct held *next;
@@ -25,12 +25,12 @@ static void release(Service *s, sess *c) {
  c->tail = &c->held;
 }
 void deliver(Service *s, sess *c, json *b) {
- held *h = c->connection ? nullptr : malloc(sizeof(*h));
- if(c->connection) wssend(s->server, c->connection, jsonview(b));
- if(!h) {
+ if(c->connection) {
+  wssend(s->server, c->connection, jsonview(b));
   free(b->data);
   return;
  }
+ held *h = malloc(sizeof(*h));
  *h = (held){.body = *b};
  *c->tail = h;
  c->tail = &h->next;
@@ -60,10 +60,8 @@ void sessprune(Service *s, int64_t now) {
  }
 }
 unsigned servicews(Service *s, const wsreq *req, const char **body) {
- strview path = req->path;
  *body = "{\"error\":\"Not Found\"}";
- if(!texttake(&path, "/v1/") && !(lavalink && texttake(&path, "/v4/"))) return 404;
- if(!textis(path, "websocket")) return 404;
+ if(!textis(req->path, "/v4/websocket")) return 404;
  *body = "{\"error\":\"Unauthorized\"}";
  if(!textis(httpfind(req->head, "Authorization"), s->config->password)) return 401;
  *body = "{\"error\":\"invalid user-id header\"}";
@@ -72,37 +70,29 @@ unsigned servicews(Service *s, const wsreq *req, const char **body) {
 static sess *join(Service *s, strview user) {
  uint8_t id[16];
  sess *c = malloc(sizeof(*c));
- if(!c) return nullptr;
  *c = (sess){.next = s->sessions, .timeout_s = 60, .tail = &c->held};
- RAND_bytes(id, sizeof(id));
+ randbytes(id, sizeof(id));
  for(size_t i = 0; i < sizeof(id); ++i) snprintf(c->id + i * 2, 3, "%02x", id[i]);
  textcopyz(c->user, user);
  s->sessions = c;
  return c;
 }
-uint16_t serviceopen(Service *s, uint64_t id, const wsreq *req) {
- const int64_t now = mono_ms();
+void serviceopen(Service *s, uint64_t id, const wsreq *req) {
  const strview user = httpfind(req->head, "User-Id"), client = httpfind(req->head, "Client-Name");
- sessprune(s, now);
  sess *c = sessfind(s, httpfind(req->head, "Session-Id"));
- const bool resumed = c && !c->connection && textis(user, c->user);
+ const bool resumed = c && textis(user, c->user);
  if(!resumed) c = join(s, user);
- if(!c) return 1011;
  c->connection = id;
- c->v1 = textstarts(req->path, "/v1/");
  json b = {};
  add(&b, "{\"op\":\"ready\",\"resumed\":%s,\"sessionId\":\"%s\"}", yes(resumed), c->id);
  wssend(s->server, id, jsonview(&b));
  free(b.data);
  release(s, c);
- if(!c->v1) {
-  b = (json){};
-  addstats(s, &b, false, true);
-  wssend(s->server, id, jsonview(&b));
-  free(b.data);
- }
+ b = (json){};
+ addstats(s, &b, true);
+ wssend(s->server, id, jsonview(&b));
+ free(b.data);
  logline(loginfo, "session", "%s · %.4s · bot %s%s%.*s", resumed ? "resumed" : "connected", c->id, c->user, client.size ? " · " : "", (int)client.size, client.data);
- return 0;
 }
 void serviceend(Service *s, uint64_t id) {
  sess *c = s->sessions;
@@ -117,8 +107,8 @@ void sendstats(Service *s, int64_t now) {
  if(now < s->nextstats) return;
  s->nextstats = now + 60000;
  json b = {};
- addstats(s, &b, false, true);
+ addstats(s, &b, true);
  for(const sess *c = s->sessions; c; c = c->next)
-  if(c->connection && !c->v1) wssend(s->server, c->connection, jsonview(&b));
+  if(c->connection) wssend(s->server, c->connection, jsonview(&b));
  free(b.data);
 }

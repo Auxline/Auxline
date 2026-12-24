@@ -16,3 +16,10 @@ static inline bool urldecode(strview in, char *out, size_t cap, size_t *size, bo
  *size = n;
  return true;
 }
+static inline strview param(strview query, const char *name) {
+ while(query.size) {
+  strview value = textsplit(&query, '&');
+  if(textis(textsplit(&value, '='), name)) return value;
+ }
+ return (strview){};
+}

@@ -4,10 +4,13 @@ static int worker(void *data) {
  Service *s = data;
  mtx_lock(&s->lock);
  for(;;) {
+  struct timespec until;
+  timespec_get(&until, TIME_UTC);
+  until.tv_sec += 5;
   ++s->idle;
-  while(!s->todo && !atomic_load_explicit(&s->stopping, memory_order_relaxed)) cnd_wait(&s->ready, &s->lock);
+  while(!s->todo && !stopping(s) && cnd_timedwait(&s->ready, &s->lock, &until) == thrd_success) {}
   --s->idle;
-  if(atomic_load_explicit(&s->stopping, memory_order_relaxed)) break;
+  if(!s->todo || stopping(s)) break;
   job *j = s->todo;
   s->todo = j->next;
   --s->queued;
@@ -20,6 +23,8 @@ static int worker(void *data) {
   s->finished = j;
   servicewake(s);
  }
+ --s->threads;
+ cnd_signal(&s->ready);
  mtx_unlock(&s->lock);
  return 0;
 }
@@ -28,7 +33,12 @@ void jobadd(Service *s, job *j) {
  if(s->todo) s->last->next = j;
  else s->todo = j;
  s->last = j;
- if(++s->queued > s->idle && s->threads < _Countof(s->workers) && thrd_create(&s->workers[s->threads], worker, s) == thrd_success) ++s->threads;
+ thrd_t thread;
+ if(++s->queued > s->idle && s->threads < 64) {
+  thrd_create(&thread, worker, s);
+  thrd_detach(thread);
+  ++s->threads;
+ }
  mtx_unlock(&s->lock);
  cnd_signal(&s->ready);
 }
@@ -49,9 +59,9 @@ void jobsfinish(Service *s) {
 void jobsstop(Service *s) {
  mtx_lock(&s->lock);
  atomic_store_explicit(&s->stopping, true, memory_order_relaxed);
- mtx_unlock(&s->lock);
  cnd_broadcast(&s->ready);
- for(size_t i = 0; i < s->threads; ++i) thrd_join(s->workers[i], nullptr);
+ while(s->threads) cnd_wait(&s->ready, &s->lock);
+ mtx_unlock(&s->lock);
  jobsfinish(s);
  drain(s->todo);
 }
