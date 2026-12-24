@@ -45,19 +45,28 @@ static mediastatus pump(websource *s, const webcheck *check) {
  if(rc != wcbody) return weberror(iocheck(&s->input), rc);
  s->left -= s->body.size;
  if(s->opening) replyadd(s->opening, s->body);
+ const uint64_t next = s->first + s->body.size + s->left;
+ if(s->left < 16384 && s->conn->keep && next < s->total) {
+  char text[9216];
+  size_t n = (size_t)snprintf(text, sizeof(text), "GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%" PRIu64 "-%" PRIu64 "\r\n" webfields "\r\n", s->url->target, s->url->host, next,
+                              next + 262143);
+  streamwrite(s->conn->stream, text, n, &n);
+  s->conn->keep = false;
+ }
  return mediaok;
 }
 static mediastatus load(websource *s) {
  const webcheck check = {stopped, &s->input};
  const uint64_t first = s->input.position, limit = s->total ? 262144 : 65536;
  if(first - s->first < s->body.size + s->left) return pump(s, &check);
+ const bool asked = s->conn && !s->conn->keep && first == s->first + s->body.size && (httpnext(s->conn), webstep(s->conn, &check, mono_ms() + 8000, &s->body) == wcheaders);
  char fields[512];
  snprintf(fields, sizeof(fields), "Range: bytes=%" PRIu64 "-%" PRIu64 "\r\n" webfields, first, first + limit - 1);
  s->body = (strview){};
  s->left = 0;
  weburl url;
  urlcopy(&url, s->url);
- const webrc rc = webget(&s->conn, &url, fields, &check);
+ const webrc rc = asked ? wcheaders : webget(&s->conn, &url, fields, &check);
  s->url = urlkeep(s->url, &url);
  if(rc != wcheaders) return weberror(iocheck(&s->input), rc);
  const webhead *head = &s->conn->head;
