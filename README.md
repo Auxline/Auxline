@@ -26,16 +26,16 @@
 
 quick test with the same track on a ryzen 9 5900x, linux 7.3. 100% cpu is one full core
 
-| | auxline 1.3.0 | lavalink 4.3.0 | nodelink 3.10.0 |
+| | auxline 1.3.1 | lavalink 4.3.0 | nodelink 3.10.0 |
 |:--|:-:|:-:|:-:|
-| ram idle | 0.6 MiB | 303.8 MiB | 192.0 MiB |
+| ram idle | 0.5 MiB | 303.8 MiB | 192.0 MiB |
 | ram with 1 player | 0.7 MiB | 546.6 MiB | 200.8 MiB |
-| cpu with 1 player | 0.05% | 2.54% | 1.12% |
-| ram with 100 players | 4.3 MiB | 749.8 MiB | 311.5 MiB |
-| cpu with 100 players | 1.08% | 18.64% | 11.61% |
-| ram with 25 players (eq + timescale) | 3.9 MiB | 649.2 MiB | 254.0 MiB |
-| cpu with 25 players (eq + timescale) | 4.55% | 45.19% | 59.31% |
-| docker image | 1.03 MB | 562.2 MB | 316.4 MB |
+| cpu with 1 player | 0.04% | 2.54% | 1.12% |
+| ram with 100 players | 4.0 MiB | 749.8 MiB | 311.5 MiB |
+| cpu with 100 players | 1.05% | 18.64% | 11.61% |
+| ram with 25 players (eq + timescale) | 3.7 MiB | 649.2 MiB | 254.0 MiB |
+| cpu with 25 players (eq + timescale) | 4.18% | 45.19% | 59.31% |
+| docker image | 857 kB | 562.2 MB | 316.4 MB |
 
 ### sources
 
