@@ -9,7 +9,6 @@ void opusrate(opusencoder *state, int bitrate);
 void opusreset(opusencoder *state);
 int opusencode(opusencoder *state, const float *input, uint8_t *output);
 opusdecoder *opusdec(uint8_t channels, int16_t gainq8);
-void opusdecfree(opusdecoder *state);
 void opusrewind(opusdecoder *state);
 void opusdecode(opusdecoder *state, const uint8_t *packet, int size, float *output);
 int opussamples(const uint8_t *data, int len);

@@ -28,3 +28,5 @@ struct nocelt {
  float history[2][1024], tail[2][120], last[2];
  struct celtfilter filter, previous;
 };
+void wbreset(struct nocelt *s);
+void wbdecode48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels);

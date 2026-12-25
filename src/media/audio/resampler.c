@@ -2,25 +2,28 @@
 #include "resampler.h"
 #include "vec.h"
 #include <stdlib.h>
+#include <string.h>
 #include <threads.h>
+static constexpr uint32_t rows = pcmrate / 4;
 struct resamp {
- unsigned rate, step, phases;
+ unsigned rate, cycle;
  resamp *next;
- alignas(64) float weights[][taps];
+ alignas(32) float weights[][4][taps + 8];
 };
 static void fill(resamp *r) {
  const double cutoff = 0.94 * fmin(1, (double)pcmrate / r->rate);
- for(unsigned phase = 0; phase < r->phases; ++phase) {
-  double sum = 0;
+ for(unsigned i = 0; i < 4 * r->cycle; ++i) {
+  const uint64_t at = (uint64_t)i * r->rate, base = (uint64_t)(i / 4) * r->rate / rows;
   float weights[taps];
+  double sum = 0;
   for(int tap = 0; tap < taps; ++tap) {
-   const double distance = tap - radius + 1 - (double)phase / r->phases, angle = M_PI * distance;
+   const double distance = tap - radius + 1 - (double)(at % pcmrate) / pcmrate, angle = M_PI * distance;
    const double window = 0.42 + 0.5 * cos(angle / radius) + 0.08 * cos(2 * angle / radius);
    const double weight = window * (fabs(distance) < 1e-12 ? cutoff : sin(angle * cutoff) / angle);
    weights[tap] = (float)weight;
    sum += weight;
   }
-  for(int tap = 0; tap < taps; ++tap) r->weights[phase][(tap & ~6) | (tap & 2) << 1 | (tap & 4) >> 1] = (float)((double)weights[tap] / sum);
+  for(int tap = 0; tap < taps; ++tap) r->weights[i / 4][i % 4][at / pcmrate - base + (unsigned)tap] = (float)((double)weights[tap] / sum);
  }
 }
 const resamp *resamplerat(unsigned rate) {
@@ -30,60 +33,51 @@ const resamp *resamplerat(unsigned rate) {
  resamp *r = tables;
  while(r && r->rate != rate) r = r->next;
  if(!r) {
-  unsigned a = pcmrate, b = rate;
+  unsigned a = rows, b = rate;
   while(b) {
    const unsigned rest = a % b;
    a = b;
    b = rest;
   }
-  r = aligned_alloc(64, sizeof(*r) + pcmrate / a * sizeof(*r->weights));
-  *r = (resamp){.rate = rate, .step = rate / a, .phases = pcmrate / a, .next = tables};
+  const size_t size = sizeof(*r) + rows / a * sizeof(*r->weights);
+  r = memset(aligned_alloc(32, size), 0, size);
+  *r = (resamp){.rate = rate, .cycle = rows / a, .next = tables};
   fill(r);
   tables = r;
  }
  mtx_unlock(&lock);
  return r;
 }
-[[gnu::always_inline]] static inline void render(const float *const in[4], const float *const weights[4], unsigned channels, float *out) {
- f8 sums[4] = {};
- for(unsigned tap = 0; tap < taps; tap += 8)
-  for(unsigned i = 0; i < 4; ++i) {
-   const f8 w = load8(weights[i] + tap), first = load8(in[i] + channels * tap);
-   const f8 low = channels == 2 ? first : __builtin_shufflevector(first, first, 0, 0, 1, 1, 2, 2, 3, 3);
-   const f8 high = channels == 2 ? load8(in[i] + 2 * tap + 8) : __builtin_shufflevector(first, first, 4, 4, 5, 5, 6, 6, 7, 7);
-   sums[i] += low * __builtin_shufflevector(w, w, 0, 0, 1, 1, 4, 4, 5, 5);
-   sums[i] += high * __builtin_shufflevector(w, w, 2, 2, 3, 3, 6, 6, 7, 7);
+static f8 half(f8 a, f8 b) { return __builtin_shufflevector(a, b, 0, 2, 8, 10, 4, 6, 12, 14) + __builtin_shufflevector(a, b, 1, 3, 9, 11, 5, 7, 13, 15); }
+void resample(const resamp *r, const float *in, uint64_t have, unsigned channels, uint64_t position, unsigned count, float *out) {
+ alignas(32) float side[2][2 * framesamples + 3 * taps];
+ const uint64_t start = position * r->rate / pcmrate, lead = start < radius - 1 ? radius - 1 - start : 0;
+ for(unsigned ch = 0; ch < 2; ++ch) {
+  const float *from = in + ch * (channels - 1);
+  for(size_t i = 0; i < radius; i += 8) store8(side[ch] + i, *from - (f8){});
+  for(size_t i = 0; i < have; i += 8) {
+   const f8 x = load8(from + channels * i), y = load8(from + channels * i + 7 * (channels - 1));
+   store8(side[ch] + lead + i, channels == 1 ? x : __builtin_shufflevector(x, y, 0, 2, 4, 6, 9, 11, 13, 15));
   }
- turn2(sums);
- const f8 all = sums[0] + sums[1] + (sums[2] + sums[3]);
- if(channels == 2) store8(out, all);
- else
-  for(unsigned i = 0; i < 4; ++i) out[i] = all[2 * i];
-}
-void resample(const resamp *r, const float *in, uint64_t first, uint64_t length, unsigned channels, uint64_t position, unsigned count, float *out) {
- const unsigned hop = r->step / r->phases, turn = r->step % r->phases;
- int64_t start = (int64_t)(position * r->step / r->phases) - radius + 1;
- unsigned phase = (unsigned)(position * r->step % r->phases);
- for(unsigned i = 0; i < count; i += 4, out += 4 * channels) {
-  const float *from[4], *weights[4];
-  float edge[4][taps * 2];
-  int64_t starts[4];
-  for(unsigned lane = 0; lane < 4; ++lane) {
-   starts[lane] = start;
-   weights[lane] = r->weights[phase];
-   phase += turn;
-   start += hop + (phase >= r->phases);
-   phase -= phase >= r->phases ? r->phases : 0;
-  }
-  const bool inside = starts[0] >= 0 && (uint64_t)starts[3] + taps <= length;
-  for(unsigned lane = 0; lane < 4; ++lane) {
-   from[lane] = inside ? in + ((uint64_t)starts[lane] - first) * channels : edge[lane];
-   for(int tap = 0; !inside && tap < taps; ++tap) {
-    const int64_t last = (int64_t)length - 1, at = starts[lane] + tap, spot = at < 0 ? 0 : at > last ? last : at;
-    for(unsigned ch = 0; ch < channels; ++ch) edge[lane][(unsigned)tap * channels + ch] = in[(uint64_t)(spot - (int64_t)first) * channels + ch];
+  for(size_t i = 0; i < taps + 16; i += 8) store8(side[ch] + lead + have + i, from[channels * (have - 1)] - (f8){});
+ }
+ uint64_t row = position / 4;
+ for(unsigned i = 0, at = (unsigned)(row % r->cycle); i < count; i += 4, ++row, out += 4 * channels) {
+  const float *from = side[0] + (row * r->rate / rows - start), (*weights)[taps + 8] = r->weights[at];
+  f8 left[4] = {}, right[4] = {};
+  for(size_t tap = 0; tap < taps + 8; tap += 8) {
+   const f8 x = load8(from + tap), y = load8(from + _Countof(side[0]) + tap);
+   for(unsigned lane = 0; lane < 4; ++lane) {
+    const f8 w = load8(weights[lane] + tap);
+    left[lane] += x * w;
+    right[lane] += y * w;
    }
   }
-  if(channels == 2) render(from, weights, 2, out);
-  else render(from, weights, 1, out);
+  const f8 a = half(half(left[0], right[0]), half(left[1], right[1])), b = half(half(left[2], right[2]), half(left[3], right[3]));
+  const f8 all = __builtin_shufflevector(a, b, 0, 1, 2, 3, 8, 9, 10, 11) + __builtin_shufflevector(a, b, 4, 5, 6, 7, 12, 13, 14, 15);
+  if(channels == 2) store8(out, all);
+  else
+   for(unsigned lane = 0; lane < 4; ++lane) out[lane] = all[2 * lane];
+  if(++at == r->cycle) at = 0;
  }
 }

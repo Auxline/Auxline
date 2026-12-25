@@ -36,7 +36,6 @@ static void stuttersent(voiceconn *v, int64_t now, int64_t end_ms) {
 stutterlog stuttered(voiceconn *v) {
  mtx_lock(&v->lock);
  stutterzero(v);
- for(size_t i = 0; i < v->count; ++i) v->frames[(v->head + i) % slots].watch = false;
  const stutterlog report = v->stutter;
  v->stutter.count = 0;
  mtx_unlock(&v->lock);
@@ -63,36 +62,36 @@ static bool packet(voiceconn *v, const char *opus, size_t size, int64_t at) {
 }
 int voiceplay(voiceconn *v, int64_t now) {
  if(!v->ready || v->paused) return 0;
- const bool media = v->count;
- if(media && !v->speaking && !v->awaiting) {
+ voiceframe *f = v->first;
+ if(f && !v->speaking && !v->awaiting) {
   gwspeak(v, true);
   v->silence = 0;
  }
- if(now < v->nextframe || (v->awaiting && !media)) return 0;
- if(!media && !v->silence) {
+ if(now < v->nextframe || (v->awaiting && !f)) return 0;
+ if(!f && !v->silence) {
   if(!v->speaking || now - v->lastpacket < 250'000'000) return 0;
   v->silence = 5;
  }
  const int64_t at = v->nextframe ? v->nextframe : phase(now), next = at + slot_ns;
  const bool late = next < now - slot_ns;
- const voiceframe *f = &v->frames[v->head];
- const bool sent = !v->awaiting && (media ? packet(v, f->data, f->size, late ? now : at) : packet(v, "\xfc\xff\xfe", 3, now));
+ const bool sent = !v->awaiting && (f ? packet(v, f->data, f->size, late ? now : at) : packet(v, "\xfc\xff\xfe", 3, now));
  v->slot = v->nextframe = late ? phase(now + slot_ns) : next;
  if(sent) v->lastpacket = now;
- if(!media) {
-  if(v->streak > 0) v->streak = 0;
+ if(!f) {
+  v->streak = 0;
   if(sent && !--v->silence) {
    gwspeak(v, false);
-   free(v->frames);
-   v->frames = nullptr;
+   voicecut(&v->spare);
   }
   return 2;
  }
- v->head = (v->head + 1) % slots;
  const size_t left = --v->count;
  v->end_ms = f->end_ms;
- if(sent && left && now - at < slot_ns) v->streak += v->streak < 16;
- else if(v->streak > 0) v->streak = 0;
+ v->first = f->next;
+ if(!left) v->last = &v->first;
+ f->next = v->spare;
+ v->spare = f;
+ v->streak = sent && left && now - at < slot_ns ? v->streak + (v->streak < 16) : 0;
  const int tell = !sent || left <= 2 || v->streak < 16 ? 2 : 1;
  if(!sent) {
   if(!v->awaiting) {
@@ -101,8 +100,8 @@ int voiceplay(voiceconn *v, int64_t now) {
   }
   return tell;
  }
- if(f->watch) stuttersent(v, now, f->end_ms);
- else stutterzero(v);
+ if(v->end_ms < 0) stutterzero(v);
+ else stuttersent(v, now, v->end_ms);
  if(!left) v->nextframe = now + 250'000'000;
  v->silence = 0;
  atomic_fetch_add_explicit(&totalsent, 1, memory_order_relaxed);
@@ -114,17 +113,24 @@ int64_t voicedue(const voiceconn *v) {
  const int64_t quiet = v->lastpacket + 250'000'000;
  return !v->speaking || v->awaiting ? INT64_MAX : quiet > v->nextframe ? quiet : v->nextframe;
 }
-bool voicepush(voiceconn *v, strview opus, int64_t end_ms, bool watch) {
+bool voicepush(voiceconn *v, strview opus, int64_t end_ms) {
  mtx_lock(&v->lock);
- const bool ok = v->ready && !v->paused && v->count < slots;
+ const bool ok = v->ready && !v->paused && (v->count < slots || end_ms < 0);
  bool tell = ok && !v->count;
  if(ok) {
-  if(!v->frames) v->frames = malloc(slots * sizeof(*v->frames));
-  voiceframe *f = &v->frames[(v->head + v->count) % slots];
-  memcpy(f->data, opus.data, opus.size);
-  f->size = (uint16_t)opus.size;
+  voiceframe *f = v->spare;
+  if(f) v->spare = f->next;
+  if(!f || opus.size > f->cap) {
+   free(f);
+   f = malloc(sizeof(*f) + opus.size);
+   f->cap = opus.size;
+  }
+  f->next = nullptr;
   f->end_ms = end_ms;
-  f->watch = watch;
+  f->size = opus.size;
+  memcpy(f->data, opus.data, opus.size);
+  *v->last = f;
+  v->last = &f->next;
   if(v->nextframe > v->slot) {
    const int64_t now = mono_ns();
    const bool recent = v->slot && v->slot >= now - slot_ns, buffered = !recent && v->count && !v->awaiting;
@@ -140,15 +146,31 @@ bool voicepush(voiceconn *v, strview opus, int64_t end_ms, bool watch) {
  if(tell) voicepoke(v);
  return ok;
 }
+size_t voicecut(voiceframe **at) {
+ size_t n = 0;
+ for(voiceframe *f; (f = *at); ++n) {
+  *at = f->next;
+  free(f);
+ }
+ return n;
+}
 void voiceclear(voiceconn *v) {
  mtx_lock(&v->lock);
- v->count = 0;
+ voiceframe **at = &v->first;
+ while(*at && (*at)->end_ms < 0) at = &(*at)->next;
+ v->count -= voicecut(at);
+ v->last = at;
  v->streak = 0;
  v->end_ms = -1;
  mtx_unlock(&v->lock);
 }
-void voiceguard(voiceconn *v, unsigned ms) {
+int voicetail(voiceconn *v) {
  mtx_lock(&v->lock);
- v->streak = -1 - (int)(ms / 20);
+ const int tail = !v->ready || !v->first ? 0 : v->first->end_ms < 0 ? 1 : v->end_ms < 0 ? 0 : 2;
+ if(tail > 1) {
+  v->end_ms = -1;
+  for(voiceframe *f = v->first; f; f = f->next) f->end_ms = -1;
+ }
  mtx_unlock(&v->lock);
+ return tail;
 }

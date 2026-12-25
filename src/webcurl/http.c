@@ -48,6 +48,7 @@ void httpnext(webconn *c) {
  memmove(c->buf, c->buf + c->pos, c->len);
  c->pos = 0;
  c->state = heading;
+ c->ahead = false;
 }
 static void parse(webconn *c, strview rest) {
  webhead *h = &c->head;
@@ -106,7 +107,7 @@ webrc httpread(webconn *c, strview *body) {
    const size_t from = c->pos;
    n = (size_t)(end - at) + 4;
    c->start = c->pos = from + n;
-   reserve(c, c->start + 4096);
+   reserve(c, c->start + 2048);
    parse(c, (strview){(const char *)c->buf + from, n - 2});
    if(c->server || c->head.status >= 200 || c->head.status == 101) return wcheaders;
    c->state = heading;
@@ -254,10 +255,24 @@ webconn *dialtake(webdial *d) {
 }
 static mtx_t lock;
 static webconn *idle;
+static webrc spend(webconn *c) {
+ strview body;
+ webrc r = wcbody;
+ while(r == wcbody || r == wcheaders) {
+  if(c->state == done && c->ahead) httpnext(c);
+  r = httpread(c, &body);
+ }
+ if(r != wcdone) return r;
+ if(!c->keep) return wcbroken;
+ free(c->buf);
+ c->buf = nullptr;
+ c->cap = 0;
+ return r;
+}
 static webconn *take(const weburl *u) {
  mtx_lock(&lock);
  webconn **at = &idle, *c;
- while((c = *at) && (c->net != u->net || c->port != u->port || c->tls != u->tls || strcmp(c->host, u->host))) at = &c->next;
+ while((c = *at) && (c->net != u->net || c->port != u->port || c->tls != u->tls || strcmp(c->host, u->host) || spend(c) != wcdone)) at = &c->next;
  if(c) *at = c->next;
  mtx_unlock(&lock);
  return c;
@@ -265,10 +280,8 @@ static webconn *take(const weburl *u) {
 void webpark(webconn **conn) {
  webconn *c = *conn;
  *conn = nullptr;
- if(!c || c->state != done || !c->keep || c->pos != c->len) return httpfree(c);
- free(c->buf);
- c->buf = nullptr;
- c->cap = 0;
+ const webrc r = c ? spend(c) : wcbroken;
+ if(r != wcdone && r != wcreading) return httpfree(c);
  mtx_lock(&lock);
  c->parked = mono_ms();
  c->next = idle;
@@ -277,16 +290,13 @@ void webpark(webconn **conn) {
 }
 void webclean(void) {
  mtx_lock(&lock);
- webconn **at = &idle;
- while(*at && mono_ms() - (*at)->parked < 300000) at = &(*at)->next;
- webconn *c = *at;
- *at = nullptr;
+ for(webconn **at = &idle, *c; (c = *at);)
+  if(mono_ms() - c->parked < (spend(c) == wcdone ? 300000 : 2000)) at = &c->next;
+  else {
+   *at = c->next;
+   httpfree(c);
+  }
  mtx_unlock(&lock);
- while(c) {
-  webconn *next = c->next;
-  httpfree(c);
-  c = next;
- }
 }
 webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dialby, int64_t until) {
  webpark(conn);

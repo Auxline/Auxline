@@ -39,7 +39,10 @@ union counts {
  index8 row[11];
  int at[88];
 };
-static f8 share(f8 size, index8 y, float half) { return size / (__builtin_convertvector(y, f8) + half); }
+static f8 rank(f8 size, index8 y, bool over) {
+ const f8 count = __builtin_convertvector(y, f8);
+ return over ? (count - .5f) / size : size / (count + .5f);
+}
 static int argmax(const f8 *score, int rows) {
  index8 best = (index8)score[0], at = lanes;
  for(int i = 1; i < rows; i++) {
@@ -54,36 +57,23 @@ static int argmax(const f8 *score, int rows) {
  union counts y;
  f8 all = {};
  for(int i = 0; i < rows; i++) all += size.row[i] = (f8)((index8)load8(x + 8 * i) & INT32_MAX & (lanes + 8 * i < n));
- const float l1 = sum8(all), scale = l1 > 1e-15f ? ((float)k - .375f) / l1 : 0;
- int sum = 0;
+ const float l1 = sum8(all), scale = l1 > 1e-15f ? ((float)k + .8f * (float)(rows - 1)) / l1 : 0;
+ int left = k;
  for(int i = 0; i < rows; i++) {
-  y.row[i] = __builtin_convertvector(size.row[i] * scale, index8);
-  sum += __builtin_reduce_add(y.row[i]);
+  y.row[i] = __builtin_convertvector(size.row[i] * scale + .5f, index8);
+  left -= __builtin_reduce_add(y.row[i]);
  }
- if(sum < k && l1 == 0.f) {
+ if(l1 == 0.f) {
   y.at[0] = k;
-  sum = k;
+  left = 0;
  }
- if(sum < k) {
-  int batch = 0;
-  const float cutoff = scale > 0.f && sum + 1 < k ? 1.f / scale : INFINITY;
-  for(int i = 0; i < rows; i++) {
-   score.row[i] = share(size.row[i], y.row[i], .5f);
-   batch -= __builtin_reduce_add(score.row[i] >= cutoff);
-  }
-  if(batch && batch <= k - sum) {
-   sum += batch;
-   for(int i = 0; i < rows; i++) {
-    const index8 up = score.row[i] >= cutoff;
-    y.row[i] -= up;
-    score.row[i] = share(size.row[i], y.row[i], .5f);
-   }
-  }
-  for(; sum < k; sum++) {
-   const int best = argmax(score.row, rows);
-   y.at[best]++;
-   score.at[best] = size.at[best] / ((float)y.at[best] + .5f);
-  }
+ const bool over = left < 0;
+ const int step = over ? -1 : 1;
+ for(int i = 0; left && i < rows; i++) score.row[i] = rank(size.row[i], y.row[i], over);
+ for(; left; left -= step) {
+  const int best = argmax(score.row, rows), i = best / 8;
+  y.row[i] -= (lanes == best % 8) * step;
+  score.row[i] = rank(size.row[i], y.row[i], over);
  }
  union counts minus;
  for(int i = 0; i < rows; i++) minus.row[i] = (load8(x + 8 * i) < 0.f) & (y.row[i] > 0);
@@ -120,7 +110,7 @@ static void writelm2(struct spec *s, const float *x, int n, int b, int lm) {
   int top = s->logn + (lm - 1) * 8;
   int lev = anglelevels(b, top, 2 * half - 1, top / 2 - 4), t = tellq(s->r), theta = 0;
   if(lev > 1) {
-   theta = max(0, min(lev, (int)lrintf((float)lev * stereoangle(dot(x, x, half), dot(x + half, x + half, half)))));
+   theta = max(0, min(lev, (int)rintf((float)lev * stereoangle(dot(x, x, half), dot(x + half, x + half, half)))));
    int h = lev / 2 + 1, tot = h * h, y = min(theta, lev - theta), lo = y * (y + 1) / 2;
    if(theta >= h) lo = tot - lo - y - 1;
    symbol(s->r, (uint32_t)lo, (uint32_t)(lo + y + 1), (uint32_t)tot);
@@ -157,7 +147,7 @@ static void writestereo(struct spec *s, float *x, float *y, int n, int b, float 
    x[i] = a + z;
    y[i] = z - a;
   }
-  theta = max(0, min(lev, (int)lrintf((float)lev * stereoangle(dot(x, x, n), dot(y, y, n)))));
+  theta = max(0, min(lev, (int)rintf((float)lev * stereoangle(dot(x, x, n), dot(y, y, n)))));
   const int h = lev / 2, low = theta <= h ? 3 * theta : 3 * (h + 1) + theta - h - 1;
   symbol(s->r, (uint32_t)low, (uint32_t)(low + (theta <= h ? 3 : 1)), (uint32_t)(4 * h + 3));
  }
@@ -168,16 +158,23 @@ static void writestereo(struct spec *s, float *x, float *y, int n, int b, float 
 }
 static void scanlm2(struct nostate *s, const float *in, float x[2][480]) {
  for(int c = 0; c < 2; c++) {
-  float a[600];
-  memcpy(a, s->channel[c].old, sizeof s->channel[c].old);
-  a[120] = in[c] - .85f * s->channel[c].z;
-  for(int i = 1; i < 480; i++) a[120 + i] = in[2 * i + c] - .85f * in[2 * (i - 1) + c];
-  nomdct(a, x[c], 4 * edge[21]);
-  memcpy(s->channel[c].old, a + 480, sizeof s->channel[c].old);
+  float a[480];
+  *a = in[c] - .85f * s->channel[c].z;
+  for(int i = 1; i < 480; i++) a[i] = in[2 * i + c] - .85f * in[2 * (i - 1) + c];
+  nomdct(s->channel[c].old, a, x[c], 4 * edge[21]);
+  memcpy(s->channel[c].old, a + 360, sizeof s->channel[c].old);
   s->channel[c].z = in[2 * 479 + c];
  }
 }
-static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size, int bands, bool preferdual, const float norm[2][m]) {
+static f8 logs(f8 x) {
+ static const float poly[] = {-.146203534f, .234209851f, -.248821806f, .287075611f, -.360241986f, .480924039f, -.721352759f, 1.44269496f};
+ const index8 whole = ((index8)x - 0x3f3504f3) >> 23;
+ const f8 m = (f8)((index8)x - (whole << 23)) - 1.f;
+ f8 sum = {};
+ for(int i = 0; i < 8; i++) sum = sum * m + poly[i];
+ return __builtin_convertvector(whole, f8) + sum * m;
+}
+static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size, int bands, bool preferdual, const float norm[2][24]) {
  struct prefix p = {.r = {.dst = out, .size = size, .used = 33, .hold = -1, .r = 0x80000000}, .bands = bands, .channels = 2, .lm = 2, .intra = (s->phase & 3) == 0, .trim = 5};
  struct coder *r = &p.r;
  const int budget = 8 * size;
@@ -186,14 +183,15 @@ static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size
  bit(r, 0, 1);
  bit(r, 0, 3);
  bit(r, p.intra, 3);
- float errors[2][m], levels[2][m], memory[2] = {};
+ float goals[2][24], errors[2][m], levels[2][m], memory[2] = {};
+ for(int j = 0; j < 24; j += 8)
+  for(int c = 0; c < 2; c++) store8(goals[c] + j, .5f * logs(load8(norm[c] + j)));
  const float beta = (p.intra ? 4915.f : 12124.f) / 32768.f;
  for(int j = 0; j < bands; j++)
   for(int c = 0; c < 2; c++) {
-   const float e = norm[c][j];
-   const float goal = fmaxf(-18.f, .5f * log2f(e) - (float)normenergy[j] / 16.f);
+   const float goal = fmaxf(-18.f, goals[c][j] - (float)normenergy[j] / 16.f);
    const float prediction = p.intra ? 0 : fmaxf(-9.f, s->channel[c].energy[j]) * (21248.f / 32768.f);
-   int g = (int)lrintf(goal - prediction - memory[c]);
+   int g = (int)rintf(goal - prediction - memory[c]);
    g = coarse(r, max(-21, min(17, g)), budget - tell(r), probability[2][p.intra][j]);
    levels[c][j] = prediction + memory[c] + (float)g;
    errors[c][j] = goal - levels[c][j];
@@ -249,7 +247,7 @@ static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size
  s->phase++;
 }
 int stereopack(struct nostate *s, const float *in, uint8_t *p, int target) {
- float x[2][2][480], norm[2][2][m], power[2] = {}, high[2] = {};
+ float x[2][2][480], norm[2][2][24], power[2] = {}, high[2] = {};
  bool dual[2];
  for(int j = 0; j < 2; j++) {
   float total[2] = {};

@@ -17,6 +17,7 @@ typedef struct effects {
  bool distorted, mixed;
 } effects;
 typedef struct ramp { int left, size; } ramp;
+enum { warm = 6 };
 struct mediapipe {
  mediain *input;
  mediademux *demuxer;
@@ -27,6 +28,10 @@ struct mediapipe {
   uint8_t packet[opusmost];
   effects to;
  } *spare;
+ struct past {
+  uint8_t *data;
+  uint32_t size, cap;
+ } past[warm];
  effects fx, from;
  tape *tapes;
  stretcher *stretch;
@@ -35,11 +40,11 @@ struct mediapipe {
  float *pending, last[2];
  size_t cap, at, have;
  double step, tempo;
- unsigned fade, fading, glide;
+ unsigned fade, fading, glide, seen;
  int bitrate;
  uint64_t target, pos, end;
- int64_t length_ms, decoded, passed, offset;
- bool queued, primed, draining, eof, cut, pass, passing, blocked;
+ int64_t length_ms, decoded, passed;
+ bool queued, primed, draining, eof, cut, pass, passing;
 };
 static thread_local float frame[mixsamples], work[5760 * 2];
 static uint64_t at_ms(int64_t ms) { return (uint64_t)ms * (pcmrate / 1000); }
@@ -101,7 +106,7 @@ static void fxzero(mediapipe *p) {
  stretchzero(p->stretch);
 }
 static void releasepcm(mediapipe *p) {
- opusdecfree(p->decoder);
+ free(p->decoder);
  free(p->encoder);
  free(p->spare);
  free(p->pending);
@@ -145,11 +150,23 @@ static float *nextpcm(const mediapipe *p) {
  pad(p->have);
  return frame;
 }
+static bool keep(mediapipe *p, const packetview *packet) {
+ if(!(*(const uint8_t *)packet->data & 4) || packet->frames != framesamples) return false;
+ struct past *to = &p->past[p->seen++ % warm];
+ to->size = packet->opusbytes;
+ if(to->size > to->cap) {
+  free(to->data);
+  to->data = malloc(to->cap = to->size);
+ }
+ memcpy(to->data, packet->data, to->size);
+ return true;
+}
 static void decode(mediapipe *p, const packetview *packet) {
  const uint32_t channels = p->info->channels;
  const size_t frames = packet->frames;
  const float *samples = packet->data;
  if(p->info->codec == codecopus) {
+  if(!keep(p, packet)) p->seen = 0;
   opusdecode(p->decoder, packet->data, (int)packet->opusbytes, work);
   samples = work;
  }
@@ -160,7 +177,10 @@ static void decode(mediapipe *p, const packetview *packet) {
  int64_t start = packet->tssamples, from = 0, to = (int64_t)frames - packet->trimend;
  if(p->decoded != INT64_MIN && llabs(start - p->decoded) <= 96) start = p->decoded;
  p->decoded = start + (int64_t)frames;
- if((int64_t)p->target > start) from = (int64_t)p->target - start;
+ if((int64_t)p->target >= start) {
+  from = (int64_t)p->target - start;
+  if(from < (int64_t)frames && canpass(p)) from = 120;
+ }
  if(p->end && start + to >= (int64_t)p->end) {
   to = (int64_t)p->end - start;
   p->eof = p->cut = true;
@@ -184,17 +204,16 @@ static mediastatus fill(mediapipe *p, size_t want, const char **why) {
  }
  return p->eof && !p->have && !p->cut ? tooearly(p, why) : mediaok;
 }
-static mediastatus move(mediapipe *p, uint64_t sample, bool pass, uint64_t lead, const char **why) {
+static mediastatus move(mediapipe *p, uint64_t sample, const char **why) {
  const mediastatus status = demuxseek(p->demuxer, sample);
  if(status != mediaok) return blame(why, status, "media seek failed");
- p->pass = pass && canpass(p) && dry(p);
+ p->pass = canpass(p) && dry(p);
  p->passing = false;
- if(pass) p->blocked = false;
  if(p->pass) releasepcm(p);
  else pcmzero(p);
  p->at = p->have = 0;
- p->target = p->pos = sample + lead;
- p->offset = 0;
+ p->target = p->pos = sample;
+ p->seen = 0;
  p->decoded = INT64_MIN;
  p->eof = p->cut = false;
  fxzero(p);
@@ -205,6 +224,7 @@ void pipefree(mediapipe *p) {
  demuxclose(p->demuxer);
  releasepcm(p);
  inputfree(p->input);
+ for(int i = 0; i < warm; ++i) free(p->past[i].data);
  free(p->stretch);
  free(p->tapes);
  free(p);
@@ -223,59 +243,53 @@ mediastatus pipeopen(const pipeopts *o, mediain *input, mediapipe **out, const c
  } else {
   p->info = demuxinfo(p->demuxer);
   p->length_ms = p->info->duration_ms ? p->info->duration_ms : o->track->length_ms;
-  status = move(p, at_ms(o->start_ms), true, 0, why);
+  status = move(p, at_ms(o->start_ms), why);
  }
  if(status == mediaok) *out = p;
  else pipefree(p);
  return status;
 }
-mediastatus pipeseek(mediapipe *p, int64_t ms, const char **why) {
- const uint64_t sample = at_ms(ms), skip = sample - p->pos;
- if(sample < p->pos || skip + framesamples > p->have) return move(p, sample, true, 0, why);
- if(skip) opusreset(p->encoder);
- eat(p, (size_t)skip);
- p->pos = sample;
- fxzero(p);
- return mediaok;
-}
+mediastatus pipeseek(mediapipe *p, int64_t ms, const char **why) { return move(p, at_ms(ms), why); }
 mediastatus pipeend(mediapipe *p, int64_t end_ms, int64_t resume_ms, bool *more, const char **why) {
- const uint64_t resume = at_ms(resume_ms), end = at_ms(end_ms), queued = p->pos + p->have;
+ const uint64_t resume = at_ms(resume_ms), end = at_ms(end_ms);
  *more = !end || resume < end;
  p->end = end;
  if(!*more) return mediaok;
- if(p->pass || p->eof || resume != p->pos || (end && end < queued)) return move(p, resume, true, 0, why);
- if(end && end <= queued) {
-  p->have = end > p->pos ? (size_t)(end - p->pos) : 0;
+ if(p->eof || resume != p->pos) return move(p, resume, why);
+ if(end && end <= p->pos + p->have) {
+  p->have = (size_t)(end - p->pos);
   p->eof = p->cut = true;
  }
- *more = p->have || !p->eof;
  return mediaok;
 }
-static mediastatus stoppass(mediapipe *p, const char **why) {
+static mediastatus stoppass(mediapipe *p, const packetview *packet, const char **why) {
  p->pass = false;
- if(!p->passing) return pcmzero(p), mediaok;
- const uint64_t pos = p->pos, next = (uint64_t)p->passed;
- const bool warm = next > framesamples;
- const uint64_t from = warm ? next - framesamples : 0, lead = next - from + 120;
- const unsigned fading = p->fading, glide = p->glide;
- const double step = glide ? p->stretch->step : 0, tempo = glide ? p->stretch->tempo : 0;
- const mediastatus status = move(p, from, false, warm ? lead - framesamples : lead, why);
- p->fading = fading;
- if(glide && p->stretch) {
-  p->glide = glide;
-  p->stretch->step = step;
-  p->stretch->tempo = tempo;
+ pcmzero(p);
+ for(unsigned i = p->seen > warm ? p->seen - warm : 0; i < p->seen; ++i) opusdecode(p->decoder, p->past[i % warm].data, (int)p->past[i % warm].size, work);
+ if(p->passing) {
+  push(p, work + 240, framesamples - 120);
+  p->decoded = p->passed;
  }
- if(status == mediaok && warm) {
-  opusencode(p->encoder, nextpcm(p), p->spare->packet);
-  eat(p, framesamples);
- }
- p->pos = pos;
- p->offset = (int64_t)(from + lead) - (int64_t)pos;
- return status;
+ if(packet) decode(p, packet);
+ if(!p->passing) return mediaok;
+ const mediastatus status = fill(p, framesamples, why);
+ if(status != mediaok) return status;
+ opusencode(p->encoder, nextpcm(p), p->spare->packet);
+ eat(p, framesamples);
+ return mediaok;
+}
+static void startpass(mediapipe *p, frameview *out) {
+ const struct past *last = &p->past[(p->seen - 1) % warm];
+ releasepcm(p);
+ fxzero(p);
+ p->at = p->have = 0;
+ p->pass = p->passing = true;
+ p->passed = p->decoded;
+ *out = (frameview){.data = last->data, .size = last->size, .samplepos = p->pos};
+ p->pos += framesamples;
 }
 static mediastatus passframe(mediapipe *p, frameview *out, const char **why) {
- if(!dry(p)) return stoppass(p, why);
+ if(!dry(p)) return stoppass(p, nullptr, why);
  for(;;) {
   packetview packet;
   const mediastatus status = demuxnext(p->demuxer, &packet);
@@ -285,11 +299,7 @@ static mediastatus passframe(mediapipe *p, frameview *out, const char **why) {
   }
   if(status != mediaok) return readerror(why, status);
   const int64_t target = (int64_t)p->target, start = p->passing ? p->passed : packet.tssamples, end = start + framesamples;
-  if(packet.opusbytes > opusmost || !(((const uint8_t *)packet.data)[0] & 4) || packet.frames != framesamples || packet.trimend >= framesamples ||
-     llabs(packet.tssamples - start) > 96) {
-   p->blocked = true;
-   return p->passing ? stoppass(p, why) : move(p, p->target, false, 0, why);
-  }
+  if(llabs(packet.tssamples - start) > 96 || !keep(p, &packet)) return stoppass(p, &packet, why);
   if(!p->passing && (target ? start < target && end - packet.trimend <= (int64_t)p->pos : end <= 0)) continue;
   *out = (frameview){.data = packet.data, .size = packet.opusbytes, .samplepos = p->pos};
   p->passed = end;
@@ -379,12 +389,9 @@ static void runramp(ramp *r, float *pcm) {
 mediastatus pipenext(mediapipe *p, frameview *out, const char **why) {
  mediastatus status = mediaok;
  *out = (frameview){};
- if(!p->pass && !p->blocked && !p->eof && canpass(p) && dry(p)) {
-  const uint64_t pos = p->pos;
-  const int64_t heard = (int64_t)pos + p->offset - 120;
-  status = move(p, heard > 0 ? (uint64_t)heard : 0, true, 0, why);
-  if(status != mediaok) return status;
-  p->pos = pos;
+ if(!p->pass && p->seen && p->have < framesamples && !p->eof && canpass(p) && dry(p)) {
+  startpass(p, out);
+  return mediaok;
  }
  if(p->pass) {
   status = passframe(p, out, why);
