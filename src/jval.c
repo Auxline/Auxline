@@ -161,25 +161,25 @@ static jval *value(parser *x) {
 static jdoc *parse(jdoc *doc, char *buf, size_t size, bool own) {
  memset(buf + size, '"', 64);
  doc->buf = own ? buf : nullptr;
- doc->arena = malloc((size / 2 + 2) * sizeof(jval));
+ doc->arena = (jval *)(doc + 1);
  parser x = {buf, buf + size, doc->arena, false};
  doc->root = value(&x);
  return x.bad ? jfree(doc), nullptr : doc;
 }
 jdoc *jparseown(char *buf, size_t size, size_t cap) {
  if(cap < size + 64) buf = realloc(buf, size + 64);
- return parse(malloc(sizeof(jdoc)), buf, size, true);
+ return parse(malloc(sizeof(jdoc) + (size / 2 + 2) * sizeof(jval)), buf, size, true);
 }
-jdoc *jparsein(char *buf, size_t size) { return parse(malloc(sizeof(jdoc)), buf, size, false); }
+jdoc *jparsein(char *buf, size_t size) { return parse(malloc(sizeof(jdoc) + (size / 2 + 2) * sizeof(jval)), buf, size, false); }
 jdoc *jparse(const char *text, size_t size) {
- jdoc *doc = malloc(sizeof(*doc) + size + 64);
- char *buf = (char *)(doc + 1);
+ jdoc *doc = malloc(sizeof(*doc) + (size / 2 + 2) * sizeof(jval) + size + 64);
+ char *buf = (char *)(doc + 1) + (size / 2 + 2) * sizeof(jval);
  memcpy(buf, text, size);
  return parse(doc, buf, size, false);
 }
 void jfree(jdoc *doc) {
  if(!doc) return;
- free(doc->arena), free(doc->buf), free(doc);
+ free(doc->buf), free(doc);
 }
 static void write(json *b, const jval *v) {
  const jtag tag = (jtag)(v->tag & 15);

@@ -266,16 +266,13 @@ static mediastatus stoppass(mediapipe *p, const packetview *packet, const char *
  p->pass = false;
  pcmzero(p);
  for(unsigned i = p->seen > warm ? p->seen - warm : 0; i < p->seen; ++i) opusdecode(p->decoder, p->past[i % warm].data, (int)p->past[i % warm].size, work);
- if(p->passing) {
-  push(p, work + 240, framesamples - 120);
-  p->decoded = p->passed;
- }
+ if(p->passing) p->decoded = p->passed;
  if(packet) decode(p, packet);
  if(!p->passing) return mediaok;
  const mediastatus status = fill(p, framesamples, why);
  if(status != mediaok) return status;
- opusencode(p->encoder, nextpcm(p), p->spare->packet);
- eat(p, framesamples);
+ opuswarm(p->encoder, nextpcm(p));
+ eat(p, 120);
  return mediaok;
 }
 static void startpass(mediapipe *p, frameview *out) {

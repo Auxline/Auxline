@@ -3,7 +3,6 @@
 #include "fetch.h"
 #include "json.h"
 #include "log.h"
-#include <stdio.h>
 #include <string.h>
 #include <threads.h>
 static httpreply *github(const char *url, const char *type) {
@@ -32,7 +31,12 @@ static void newtag(unsigned long told[3]) {
  jdoc *doc = jsontake(body);
  unsigned long latest[3];
  const char *tag = jstrv(jget(jroot(doc), "tag_name"));
- const bool ok = tag && sscanf(tag, "v%lu.%lu.%lu", &latest[0], &latest[1], &latest[2]) == 3;
+ bool ok = tag && tag[0] == 'v';
+ for(size_t i = 0, at = 1; ok && i < 3; ++i) {
+  const size_t n = i < 2 ? strcspn(tag + at, ".") : strspn(tag + at, "0123456789");
+  ok = asciiuint(tag + at, n, 10, UINT64_MAX, (uint64_t *)&latest[i]);
+  at += n + 1;
+ }
  jfree(doc);
  if(!ok) return;
  const unsigned long now[3] = {vernum};

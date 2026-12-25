@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <stddef.h>
 #include <stdint.h>
 typedef struct l3frame { int framebytes, channels, hz; } l3frame;
 typedef struct mp3layer {

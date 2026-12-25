@@ -19,7 +19,6 @@ typedef struct tls {
  bool eof;
 } tls;
 webstream *streamnew(int fd) {
- if(fd < 0) return nullptr;
  webstream *s = malloc(sizeof(*s));
  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
  *s = (webstream){.fd = fd};
@@ -53,8 +52,7 @@ static void expand(const uint8_t *secret, const char *label, const uint8_t *ctx,
  uint8_t info[96];
  const size_t labellen = strlen(label) + 6;
  info[0] = (uint8_t)(n >> 8), info[1] = (uint8_t)n, info[2] = (uint8_t)labellen;
- memcpy(info + 3, "tls13 ", 6);
- memcpy(info + 9, label, labellen - 6);
+ memcpy(info + 3, "tls13 ", 6), memcpy(info + 9, label, labellen - 6);
  info[3 + labellen] = (uint8_t)ctxlen;
  memcpy(info + 4 + labellen, ctx, ctxlen);
  hkdf(out, n, secret, info, 4 + labellen + ctxlen);
@@ -65,12 +63,12 @@ static void rekey(tls *t, bool in) {
  expand(in ? t->secretin : t->secretout, "key", nullptr, 0, key, 16);
  expand(in ? t->secretin : t->secretout, "iv", nullptr, 0, in ? t->ivin : t->ivout, 12);
  aeadinit(in ? &t->in : &t->out, key, 16, 16);
- if(in) t->seqin = 0;
- else t->seqout = 0;
+ *(in ? &t->seqin : &t->seqout) = 0;
 }
 static void nonce(const uint8_t *iv, uint64_t seq, uint8_t *out) {
  memcpy(out, iv, 12);
- for(int i = 0; i < 8; ++i) out[11 - i] ^= (uint8_t)(seq >> i * 8);
+ seq = htobe64(seq);
+ for(int i = 0; i < 8; ++i) out[4 + i] ^= ((uint8_t *)&seq)[i];
 }
 static void seal(tls *t, const uint8_t *data, size_t n, uint8_t type) {
  if(!t->cipher) t->cipher = malloc(16411);
@@ -238,7 +236,6 @@ static bool leave(int fd, uint64_t net) {
 }
 static webstream *join(const struct addrinfo *a, const weburl *url, int64_t until) {
  webstream *s = streamnew(socket(a->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
- if(!s) return nullptr;
  int error = url->net && !leave(s->fd, url->net);
  if(!error && connect(s->fd, a->ai_addr, a->ai_addrlen)) {
   error = errno;

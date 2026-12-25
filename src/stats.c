@@ -1,16 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "stats.h"
 #include "clock.h"
-#include <inttypes.h>
 #include <sched.h>
-#include <stdio.h>
+#include <fcntl.h>
+#include <sys/auxv.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
+static void numbers(const char *path, uint64_t *out, size_t count) {
+ char buf[512];
+ const int file = open(path, O_RDONLY);
+ read(file, buf, sizeof(buf));
+ close(file);
+ const char *p = buf;
+ for(size_t i = 0; i < count; ++i) {
+  while(*p < '0' || *p > '9') ++p;
+  out[i] = 0;
+  while(*p >= '0' && *p <= '9') out[i] = out[i] * 10 + (uint64_t)(*p++ - '0');
+ }
+}
 static void ticks(uint64_t *total, uint64_t *idle) {
  uint64_t t[8] = {};
- FILE *file = fopen("/proc/stat", "r");
- fscanf(file, "cpu %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64, &t[0], &t[1], &t[2], &t[3], &t[4], &t[5], &t[6], &t[7]);
- fclose(file);
+ numbers("/proc/stat", t, 8);
  *total = 0;
  for(size_t i = 0; i < _Countof(t); ++i) *total += t[i];
  *idle = t[3] + t[4];
@@ -38,12 +48,11 @@ statssnap statssample(void) {
   idle = i;
   used = spent;
  }
- uint64_t all = 0, rss = 0;
- const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+ uint64_t mem[2] = {};
+ const uint64_t page = getauxval(AT_PAGESZ);
  struct sysinfo info;
- FILE *file = fopen("/proc/self/statm", "r");
- fscanf(file, "%" SCNu64 " %" SCNu64, &all, &rss);
- fclose(file);
+ numbers("/proc/self/statm", mem, 2);
+ const uint64_t all = mem[0], rss = mem[1];
  sysinfo(&info);
  s.uptime_ms = now - started;
  s.used = rss * page;

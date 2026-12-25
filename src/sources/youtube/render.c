@@ -53,8 +53,7 @@ bool ytvideo(jval *node, song *t) {
  if(!t->length_ms) t->length_ms = ytclock(jsonfield(node, "lengthSeconds"));
  size_t i, n;
  jval *item;
- jarr_foreach(jget(node, "thumbnailOverlays"), i, n, item)
-  if(!t->length_ms) t->length_ms = ytclock(yttext(dig(item, "thumbnailOverlayTimeStatusRenderer", "text"), text));
+ jarr_foreach(jget(node, "thumbnailOverlays"), i, n, item) if(!t->length_ms) t->length_ms = ytclock(yttext(dig(item, "thumbnailOverlayTimeStatusRenderer", "text"), text));
  return t->length_ms && ytisid(t->id) && ytfinite(node);
 }
 bool ytlockup(jval *node, song *t) {
@@ -64,8 +63,7 @@ bool ytlockup(jval *node, song *t) {
  jarr_foreach(jget(thumb, "overlays"), i, n, item) {
   jval *badges = dig(item, "thumbnailBottomOverlayViewModel", "badges");
   if(!badges) badges = dig(item, "thumbnailOverlayBadgeViewModel", "thumbnailBadges");
-  jarr_foreach(badges, j, m, part)
-   if(!t->length_ms) t->length_ms = ytclock(jsonfield(jget(part, "thumbnailBadgeViewModel"), "text"));
+  jarr_foreach(badges, j, m, part) if(!t->length_ms) t->length_ms = ytclock(jsonfield(jget(part, "thumbnailBadgeViewModel"), "text"));
  }
  jval *first = jget(jfirst(dig(meta, "metadata", "contentMetadataViewModel", "metadataRows")), "metadataParts");
  jarr_foreach(first, i, n, item) addname(t->authortext, &used, jsonfield(jget(item, "text"), "content"));

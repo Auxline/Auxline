@@ -23,12 +23,19 @@ opusencoder *opusenc(int bitrate) {
 }
 void opusrate(opusencoder *s, int bitrate) { s->bytes = (bitrate + 200) / 400; }
 void opusreset(opusencoder *s) { memset(&s->enc, 0, sizeof s->enc); }
+void opuswarm(opusencoder *s, const float *in) {
+ for(int i = 0; i < 2 * nosamples; i++) {
+  struct nochannel *c = &s->enc.channel[i % 2];
+  c->old[i / 2] = in[i] - .85f * c->z;
+  c->z = in[i];
+ }
+}
 int opusencode(opusencoder *s, const float *in, uint8_t *out) { return stereopack(&s->enc, in, out, s->bytes); }
 opusdecoder *opusdec(uint8_t channels, int16_t gainq8) {
  call_once(&init, noinit);
  opusdecoder *s = malloc(sizeof *s);
  wbreset(&s->state);
- s->gain = powf(10.f, (float)gainq8 / (20 * 256));
+ s->gain = exp2f((float)gainq8 * 0.00064881408f);
  s->channels = channels;
  return s;
 }

@@ -132,10 +132,7 @@ static void prepare(void) {
    for(int32_t k = 0; k < count && p->next < 0; ++k) p->total += tables.unpacked[book][-p->next - 1][k] != 0;
   }
  }
- for(int i = 0; i < pows; ++i) {
-  tables.pow43[pows - 1 - i] = -(float)pow(i, 4.0 / 3);
-  tables.pow43[pows - 1 + i] = (float)pow(i, 4.0 / 3);
- }
+ for(int i = 0; i < pows; ++i) tables.pow43[pows - 1 - i] = -(tables.pow43[pows - 1 + i] = exp2f(1.3333334f * log2f((float)i)));
  windows(&tables.fft[0], 1024, 4);
  windows(&tables.fft[1], 128, 6);
 }
@@ -158,11 +155,10 @@ static void scatter(f8 rows[8], float *to, const uint16_t *order) {
 }
 static void overlapadd(float *out, uint32_t at, f8 forward, f8 backward, const float *rise, const float *fall, float *overlap) {
  const f8 lanes[2] = {__builtin_shufflevector(forward, backward, 0, 15, 1, 14, 2, 13, 3, 12), __builtin_shufflevector(forward, backward, 4, 11, 5, 10, 6, 9, 7, 8)};
- for(uint32_t half = 0; half < 2; ++half, at += 8) {
+ for(uint32_t half = 0; half < 2; ++half, at += 8)
   if(!overlap) store8(out + at, lanes[half]);
   else if(at < 1024) store8(out + at, lanes[half] * load8(rise + at) + load8(overlap + at));
   else store8(overlap + at - 1024, lanes[half] * mirror(load8(fall + 2040 - at)));
- }
 }
 static void imdct(const float *in, float *out, uint32_t n, const float *rise, const float *fall, float *overlap) {
  static const uint8_t reversed[8] = {0, 4, 2, 6, 1, 5, 3, 7};

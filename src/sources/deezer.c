@@ -27,8 +27,7 @@ static void song(src *s, jval *t, strview cover) {
 static void songs(src *s, jval *items, strview cover, size_t max) {
  size_t i, n;
  jval *item;
- jarr_foreach(items, i, n, item)
-  if(s->list->count < max) song(s, item, cover);
+ jarr_foreach(items, i, n, item) if(s->list->count < max) song(s, item, cover);
 }
 static bool list(src *s, jval *root, strview kind, strview id) {
  const bool album = textis(kind, "album"), artist = textis(kind, "artist");

@@ -5,8 +5,9 @@
 #include "config.h"
 #include <arpa/inet.h>
 #include <endian.h>
-#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <unistd.h>
 enum { most = 65536 };
 static char text[most];
 static bool fail(const char **error, const char *message) {
@@ -14,11 +15,11 @@ static bool fail(const char **error, const char *message) {
  return false;
 }
 static size_t readfile(char *out) {
- FILE *file = fopen("auxline.conf", "r");
- if(!file) return errno == ENOENT ? 0 : most;
- const size_t size = fread(out, 1, most - 1, file);
- fclose(file);
- return size;
+ const int file = open("auxline.conf", O_RDONLY);
+ if(file < 0) return 0;
+ const ssize_t size = read(file, out, most - 1);
+ close(file);
+ return (size_t)size;
 }
 static bool setfilters(config *c, strview list, const char **error) {
  c->filters = 0;
@@ -84,7 +85,6 @@ bool readconf(config *c, const char **error) {
                .filters = (1U << filtercount) - 1,
                .level = loginfo};
  strview rest = {text, readfile(text)};
- if(rest.size == most) return fail(error, "could not read auxline.conf");
  while(rest.size) {
   strview value = texttrim(textsplit(&rest, '\n'));
   if(!value.size || textstarts(value, "//")) continue;
@@ -100,12 +100,13 @@ bool readconf(config *c, const char **error) {
 bool savetoken(const char *token) {
  char old[most];
  strview rest = {old, readfile(old)};
- FILE *file = fopen("auxline.conf", "w");
- if(!file) return false;
+ const int file = open("auxline.conf", O_WRONLY | O_CREAT | O_TRUNC, 0o644);
+ if(file < 0) return false;
  while(rest.size) {
   const strview line = textsplit(&rest, '\n');
-  if(!textstarts(line, "token")) fprintf(file, "%.*s\n", (int)line.size, line.data);
+  if(!textstarts(line, "token")) write(file, line.data, line.size), write(file, "\n", 1);
  }
- fprintf(file, "token=\"%s\"\n", token);
- return !fclose(file);
+ write(file, "token=", 6), write(file, token, strlen(token)), write(file, "\n", 1);
+ close(file);
+ return true;
 }

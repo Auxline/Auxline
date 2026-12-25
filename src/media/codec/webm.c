@@ -65,11 +65,10 @@ static void note(webm *d, uint64_t time, uint64_t at) {
 static void readtrack(webm *d, uint64_t end, mediainfo *info) {
  uint8_t codec[6] = {}, h[19] = {};
  uint64_t track = 0;
- for(ebml e; element(d, end, &e); jump(d, e.end)) {
+ for(ebml e; element(d, end, &e); jump(d, e.end))
   if(e.id == 0xd7) track = number(d, &e);
   else if(e.id == 0x86) take(d, codec, sizeof(codec));
   else if(e.id == 0x63a2) take(d, h, sizeof(h));
- }
  if(memcmp(codec, "A_OPUS", sizeof(codec))) return;
  *info = (mediainfo){.codec = codecopus, .channels = h[9], .gain = (int16_t)(h[16] | h[17] << 8)};
  d->delay = (uint32_t)(h[10] | h[11] << 8);
@@ -89,10 +88,9 @@ static mediastatus webmnext(void *state, packetview *packet) {
    d->time = number(d, &e);
    if(!d->count || d->time > d->cues[d->count - 1].time) note(d, d->time, d->cluster);
   } else if(e.id == 0xa0) {
-   for(ebml c; element(d, after, &c); jump(d, c.end)) {
+   for(ebml c; element(d, after, &c); jump(d, c.end))
     if(c.id == 0xa1) e = c;
     else if(c.id == 0x75a2) pad = number(d, &c);
-   }
    jump(d, e.data);
   }
   if((e.id != 0xa3 && e.id != 0xa1) || vint(d, false) != d->track) {

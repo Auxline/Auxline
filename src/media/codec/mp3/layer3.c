@@ -675,10 +675,9 @@ static void mp3dct2(const float *left, const float *right, float *out) {
 }
 static f8 pairsat(const float *pairs, int i) { return load8(pairs + 2 * i); }
 static void mp3put(float *pcm, int nch, f8 v) {
- for(int i = 0; i < 4; i++, pcm += 32 * nch) {
+ for(int i = 0; i < 4; i++, pcm += 32 * nch)
   if(nch == 2) memcpy(pcm, (float *)&v + 2 * i, 2 * sizeof(float));
   else pcm[0] = v[2 * i];
- }
 }
 static void synthmid(float *pcm, int nch, const float *low, const float *mid) {
  f8 a = (pairsat(mid, 14) - pairsat(mid, 0)) * 29, b = pairsat(low, 14) * 104;

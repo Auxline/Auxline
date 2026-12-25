@@ -19,8 +19,7 @@ static jdoc *details(src *s, uint64_t band, uint64_t track) {
 static jval *find(jval *root, uint64_t track) {
  size_t i, n;
  jval *item;
- jarr_foreach(jget(root, "tracks"), i, n, item)
-  if(juintv(jget(item, "track_id")) == track && jistrue(jget(item, "is_streamable"))) return item;
+ jarr_foreach(jget(root, "tracks"), i, n, item) if(juintv(jget(item, "track_id")) == track && jistrue(jget(item, "is_streamable"))) return item;
  return nullptr;
 }
 static void adddetails(src *s, const jdoc *doc, uint64_t band, uint64_t track) {
@@ -105,8 +104,8 @@ bool bcsearch(src *s, strview query) {
  hit hits[50] = {};
  size_t used = 0, i, n;
  jval *item;
- jarr_foreach(dig(jroot(doc), "auto", "results"), i, n, item)
-  if(used < searchmax && textis(jsonfield(item, "type"), "t")) hits[used++] = (hit){.band = juintv(jget(item, "band_id")), .track = juintv(jget(item, "id"))};
+ jarr_foreach(dig(jroot(doc), "auto", "results"), i, n, item) if(used < searchmax && textis(jsonfield(item, "type"), "t")) hits[used++] =
+ (hit){.band = juintv(jget(item, "band_id")), .track = juintv(jget(item, "id"))};
  jfree(doc);
  pullall(s, used, look, hits);
  bool any = !used;
