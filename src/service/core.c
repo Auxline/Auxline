@@ -97,8 +97,8 @@ static void oninfo(Service *s, wsreply *reply) {
  json b = {};
  add(&b,
      "{\"version\":{\"semver\":\"" appver "\",\"major\":%lu,\"minor\":%lu,\"patch\":%lu,\"preRelease\":null,\"build\":null},\"buildTime\":%llu,\"git\":{\"branch\":\"" gitbranch
-     "\",\"commit\":\"" gitrev "\",\"commitTime\":%llu},\"jvm\":\"not-applicable\",\"lavaplayer\":\"not-applicable\",\"plugins\":[],",
-     vernum, buildms, commitms);
+     "\",\"commit\":\"" gitrev "\",\"commitTime\":0},\"jvm\":\"not-applicable\",\"lavaplayer\":\"not-applicable\",\"plugins\":[],",
+     vernum, buildms);
  list(&b, "sourceManagers", sources, catalognames(sources));
  add(&b, ",");
  list(&b, "filters", filters, on);

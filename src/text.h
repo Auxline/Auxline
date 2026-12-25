@@ -2,7 +2,6 @@
 #pragma once
 #include "ascii.h"
 #include <stddef.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 typedef struct strview {

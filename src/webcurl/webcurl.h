@@ -40,7 +40,7 @@ typedef struct webconn {
  size_t cap, pos, len, start;
  uint64_t left;
  int state;
- bool server, keep, line, ext;
+ bool server, keep, ahead, line, ext;
  webhead head;
  int64_t parked;
  uint64_t net;

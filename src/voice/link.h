@@ -10,10 +10,10 @@
 static constexpr int64_t slot_ns = 20'000'000;
 enum { slots = 8 };
 typedef struct voiceframe {
- char data[opusmost];
- uint16_t size;
- bool watch;
+ struct voiceframe *next;
  int64_t end_ms;
+ size_t size, cap;
+ char data[];
 } voiceframe;
 struct voiceconn {
  voiceconn *next;
@@ -37,8 +37,8 @@ struct voiceconn {
  uint16_t sequence, closecode;
  int64_t nextframe, slot, lastpacket, rtpclock;
  int silence, streak;
- voiceframe *frames;
- size_t head, count;
+ voiceframe *first, **last, *spare;
+ size_t count;
  uint64_t sent, lost;
  int64_t end_ms;
  int64_t mediaat, media_ms, gapat;
@@ -50,5 +50,6 @@ void gwstep(voiceconn *v, int64_t now);
 void gwclose(voiceconn *v);
 void gwspeak(voiceconn *v, bool on);
 void stutterzero(voiceconn *v);
+size_t voicecut(voiceframe **at);
 int voiceplay(voiceconn *v, int64_t now);
 int64_t voicedue(const voiceconn *v);

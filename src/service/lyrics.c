@@ -46,7 +46,8 @@ void lyricsfree(livelyrics *live) {
 static bool stamp(const char **at, int64_t *time) {
  char *end;
  if(**at != '[' || !asciidigit((unsigned char)at[0][1])) return false;
- const long minutes = strtol(*at + 1, &end, 10);
+ long minutes = 0;
+ for(end = (char *)(uintptr_t)*at + 1; *end >= '0' && *end <= '9'; ++end) minutes = minutes * 10 + *end - '0';
  if(*end != ':') return false;
  const double seconds = strtod(end + 1, &end);
  if(*end != ']') return false;

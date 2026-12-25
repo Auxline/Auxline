@@ -12,7 +12,7 @@ typedef struct mp3 {
  uint32_t bps;
  bool eof;
  mp3layer layer3;
- uint8_t input[16384];
+ uint8_t input[8192];
 } mp3;
 static mediastatus fill(mp3 *m, size_t wanted) {
  if(m->have - m->used >= wanted) return mediaok;
@@ -37,7 +37,6 @@ static mediastatus mp3jump(void *state, uint64_t sample) {
  mp3 *m = state;
  const uint64_t target = (m->lead + sample) / step, frame = target > 8 ? target - 8 : 0;
  const uint64_t at = m->begin + frame * step * m->bps / m->pcm.rate;
- if(at >= m->size) return mediaeof;
  m->frame = frame;
  l3init(&m->layer3);
  return go(m, frame ? at - 1 : at);
@@ -59,11 +58,11 @@ static mediastatus mp3more(void *state, float *out, int64_t *at, size_t *frames)
   return mediaok;
  }
 }
-static bool readtag(const uint8_t *p, size_t n, const l3head *h, uint64_t *frames, uint64_t *delay, uint64_t *trim) {
+static bool readtag(const uint8_t *p, const l3head *h, uint64_t *frames, uint64_t *delay, uint64_t *trim) {
  size_t at = 4U + (h->crc ? 2 : 0) + h->sidebytes;
  *delay = 0;
  *trim = 529;
- if(n < at + 144 || (memcmp(p + at, "Xing", 4) && memcmp(p + at, "Info", 4))) return false;
+ if(memcmp(p + at, "Xing", 4) && memcmp(p + at, "Info", 4)) return false;
  const uint32_t flags = readbe32(p + at + 4);
  at += 8;
  if(flags & 1) *frames = readbe32(p + at);
@@ -83,20 +82,17 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
  const uint8_t *p = m->input;
  uint64_t tag = !memcmp(p, "ID3", 3) ? 10 + ((p[6] & 127U) << 21 | (p[7] & 127U) << 14 | (p[8] & 127U) << 7 | (p[9] & 127U)) + (p[5] & 16 ? 10 : 0) : 0;
  if(status == mediaok && tag) status = go(m, tag);
- l3head h;
- const uint8_t *frame = nullptr;
- for(size_t wanted = 4096; status == mediaok && !frame && wanted <= sizeof(m->input); wanted *= 4) {
-  status = fill(m, wanted);
-  if(status == mediaok) frame = l3find(m->input + m->used, (int)(m->have - m->used), &h);
- }
+ if(status == mediaok) status = fill(m, sizeof(m->input));
  if(status != mediaok) return status;
+ l3head h;
+ const uint8_t *frame = l3find(m->input, (int)m->have, &h);
  if(!frame) return nosource;
  m->used = (size_t)(frame - m->input);
  m->pcm = (pcmfeed){.rate = h.samplerate, .channels = h.channels, .most = step * 2, .jump = mp3jump, .more = mp3more};
  l3init(&m->layer3);
  uint64_t frames = 0, delay = 0, trim = 0;
  m->begin = m->io->position - (m->have - m->used);
- if(readtag(frame, m->have - m->used, &h, &frames, &delay, &trim)) {
+ if(readtag(frame, &h, &frames, &delay, &trim)) {
   m->used += h.framebytes;
   m->begin += h.framebytes;
   m->lead = 529 + delay;
@@ -108,7 +104,6 @@ static mediastatus mp3open(void *state, const demuxin *source, mediainfo *info) 
   info->duration_ms = source->want_ms > 0 && source->want_ms < ms ? source->want_ms : ms;
   return pcmlive(&m->pcm, info);
  }
- if(frames * step <= trim) return nosource;
  return pcmopen(&m->pcm, frames * step - trim, info);
 }
 static void mp3close(void *state) {

@@ -28,9 +28,8 @@ static void addinfo(json *b, const results *load) {
  add(b, "\"collection\":{\"sourceName\":");
  quote(b, c->sourcename);
  add(b, ",\"loadedTracks\":%zu", load->count);
- for(size_t i = 0; i < _Countof(fields); ++i) {
+ for(size_t i = 0; i < _Countof(fields); ++i)
   if(fields[i].value.size) pair(b, fields[i].key, fields[i].value);
- }
  if(c->hastotal) add(b, ",\"totalTracks\":%" PRIu64, c->totaltracks);
  add(b, ",\"partial\":%s", yes(load->partial));
  if(c->haslen) add(b, ",\"loadedDurationMs\":%" PRIu64, c->known_ms);
@@ -95,11 +94,8 @@ static void done(job *j) {
  json b = {};
  ++*(l->ran ? &l->service->processed : &l->service->skipped);
  metrictime(metricresolve, ms);
- if(l->status == mediaok) {
-  logline(logdebug, "load", "%s · %zu track%s · %s", logid(l->id), l->found->count, l->found->count == 1 ? "" : "s", log_ms(ms).text);
- } else if(!gaveup(&l->cancel)) {
-  logline(empty ? logdebug : logwarn, "load", "failed · %s · %s", logid(l->id), l->why);
- }
+ if(l->status == mediaok) logline(logdebug, "load", "%s · %zu track%s · %s", logid(l->id), l->found->count, l->found->count == 1 ? "" : "s", log_ms(ms).text);
+ else if(!gaveup(&l->cancel)) logline(empty ? logdebug : logwarn, "load", "failed · %s · %s", logid(l->id), l->why);
  if(l->status == mediaok || empty) addload(&b, l->found);
  else add(&b, "{\"loadType\":\"error\",\"data\":{\"message\":\"%s\",\"severity\":\"fault\",\"cause\":\"load failed\",\"causeStackTrace\":\"\"}}", errtext(l->status, l->why));
  replyjson(l->reply, &b);

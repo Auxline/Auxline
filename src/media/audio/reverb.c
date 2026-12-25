@@ -4,7 +4,7 @@
 static constexpr size_t lengths[verblines] = {1423, 1877, 2237, 2591};
 void reverbset(reverb *r, const fxreverb *to) {
  if(r->mix == 0) *r->tape = (tape){};
- for(size_t i = 0; i < verblines; ++i) r->feedback[i] = powf(0.001f, (float)lengths[i] / ((float)pcmrate * to->decay));
+ for(size_t i = 0; i < verblines; ++i) r->feedback[i] = exp2f(-9.9657843f * (float)lengths[i] / ((float)pcmrate * to->decay));
  r->mix = to->mix;
  r->damping = to->damping * 0.95f;
 }

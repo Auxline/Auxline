@@ -17,7 +17,7 @@ static void staff(void) {
  const unsigned demand = queued - lazy + running;
  if(demand < workers || demand < 2) return;
  pressure = mono_ms();
- if(demand > workers && workers < 96) hire();
+ if(demand > workers) hire();
 }
 static void enqueue(Deck *d) {
  deckline *line = d->hot ? &hot : &cold;
@@ -82,6 +82,7 @@ static int worker(void *) {
   line->first = d->next;
   burst = line == &hot ? burst + 1 : 0;
   lazy -= d->lazy;
+  if(d->lazy && queued - 1 > lazy) staff(), cnd_signal(&work);
   d->lazy = false;
   --queued;
   ++running;

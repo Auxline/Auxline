@@ -6,7 +6,7 @@
 static float ka[eqbands];
 static f8 kb[4], kg[4];
 static void setband(size_t band, double center) {
- const double middle = cos(2 * M_PI * center / pcmrate), angle = 2 * M_PI * center / sqrt(pow(2, 2.0 / 3)) / pcmrate, edge = cos(angle), slope = sin(angle) * sin(angle);
+ const double middle = cos(2 * M_PI * center / pcmrate), angle = 2 * M_PI * center / 1.2599210498948732 / pcmrate, edge = cos(angle), slope = sin(angle) * sin(angle);
  const double shared = 0.5 * middle * middle - edge * middle + 0.5, a = shared - slope, b = edge * edge + 0.5 * middle * middle - edge * middle - 0.5 + slope;
  const double vertex = -b / (2 * a), spread = sqrt(-(0.25 * a - b * b / (4 * a)) / a), root = fmin(vertex - spread, vertex + spread);
  ka[band] = (float)(2 - 4 * root);

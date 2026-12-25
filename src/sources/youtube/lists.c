@@ -81,8 +81,7 @@ bool ytplaylist(src *s, strview id, strview video, int64_t position_ms) {
 static jval *shelfof(jval *content, const char *name) {
  size_t i, n;
  jval *item;
- jarr_foreach(dig(content, "sectionListRenderer", "contents"), i, n, item)
-  if(jget(item, name)) return jget(item, name);
+ jarr_foreach(dig(content, "sectionListRenderer", "contents"), i, n, item) if(jget(item, name)) return jget(item, name);
  return nullptr;
 }
 bool ytalbum(src *s, strview id) {

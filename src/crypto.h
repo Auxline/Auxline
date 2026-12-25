@@ -41,3 +41,6 @@ size_t p256sign(const p256key *key, const uint8_t digest[32], uint8_t *out);
 void p256dh(uint8_t out[32], const uint8_t priv[32], const uint8_t peer[65]);
 size_t hpkeseal(const uint8_t to[65], const uint8_t *info, size_t infolen, const uint8_t *text, size_t n, uint8_t enc[65], uint8_t *out);
 size_t hpkeopen(const p256key *key, const uint8_t *info, size_t infolen, const uint8_t *enc, size_t enclen, const uint8_t *box, size_t n, uint8_t *out);
+typedef struct { uint32_t p[18], s[1024]; } bfkey;
+void bfinit(bfkey *key, const uint8_t *data);
+void bfopen(const bfkey *key, uint8_t *data);

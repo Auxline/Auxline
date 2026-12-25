@@ -6,7 +6,7 @@ typedef struct pcmfeed {
  uint64_t length, total, position, start;
  uint32_t rate, channels;
  float *cache;
- size_t cap, frames, most;
+ size_t frames, most;
  mediastatus (*jump)(void *state, uint64_t sample);
  mediastatus (*more)(void *state, float *out, int64_t *at, size_t *frames);
 } pcmfeed;

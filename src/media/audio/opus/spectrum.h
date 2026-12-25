@@ -355,10 +355,9 @@ static void layout(float *x, const float *src, int n, int count, int had, int de
  float a[plen], *dst = x == src ? a : x;
  for(int i = 0; i < count; i++) {
   int p = had ? order[count - 2 + i] : i;
-  for(int j = 0; j < n; j++) {
+  for(int j = 0; j < n; j++)
    if(deinterleave) dst[p * n + j] = src[j * count + i];
    else dst[j * count + i] = src[p * n + j];
-  }
  }
  if(dst == a) memcpy(x, a, (size_t)n * (size_t)count * sizeof *x);
 }

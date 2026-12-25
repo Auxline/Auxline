@@ -11,20 +11,20 @@ void mdctinit(float *weights) {
   weights[j] = win[j] * win[j];
  }
 }
-void nomdct(const float *in, float *coeff, int active) {
+void nomdct(const float *old, const float *in, float *coeff, int active) {
  enum { n = 480, overlaphalf = nooverlap / 2 };
  float x[n];
- const int half = n / 2;
+ const int half = n / 2, last = n - 1 - overlaphalf;
  for(int j = 0; j < overlaphalf; j++) {
-  const float a = in[n + overlaphalf + j] * win[overlaphalf - 1 - j];
-  const float b = in[n + overlaphalf - 1 - j] * win[overlaphalf + j];
+  const float a = in[last + 1 + j] * win[overlaphalf - 1 - j];
+  const float b = in[last - j] * win[overlaphalf + j];
   x[j] = -a - b;
  }
- for(int j = overlaphalf; j < half; j++) x[j] = -0.f - in[n + overlaphalf - 1 - j];
- for(int j = half; j < n - overlaphalf; j++) x[j] = 0.f - in[n + overlaphalf - 1 - j];
+ for(int j = overlaphalf; j < half; j++) x[j] = -0.f - in[last - j];
+ for(int j = half; j < n - overlaphalf; j++) x[j] = 0.f - in[last - j];
  for(int j = 0; j < overlaphalf; j++) {
   const int mirror = nooverlap - 1 - j;
-  x[n - overlaphalf + j] = in[j] * win[j] - in[mirror] * win[mirror];
+  x[n - overlaphalf + j] = old[j] * win[j] - old[mirror] * win[mirror];
  }
  dctrun(x, coeff, n);
  float scale = 2.f / (float)n;

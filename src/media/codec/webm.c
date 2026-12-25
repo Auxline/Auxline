@@ -12,21 +12,20 @@ typedef struct ebml {
 typedef struct cue { uint64_t time, at; } cue;
 typedef struct webm {
  mediain *io;
- uint64_t size, segment, first, cuesat, cluster, time, scale, track;
+ uint64_t size, segment, first, cluster, time, scale, track;
  int64_t origin, from;
  uint32_t delay;
  mediastatus fail;
- bool started, looked;
+ bool started;
  cue *cues;
  size_t count, cap, room;
  uint8_t *block;
 } webm;
 static void take(webm *d, void *out, size_t n) {
  if(d->fail == mediaok) d->fail = ioexact(d->io, out, n);
- if(d->fail != mediaok) memset(out, 0, n);
 }
 static void jump(webm *d, uint64_t at) {
- if(d->fail == mediaok) d->fail = at > d->size ? badmedia : ioseek(d->io, at);
+ if(d->fail == mediaok) d->fail = ioseek(d->io, at);
 }
 static uint64_t vint(webm *d, bool id) {
  uint8_t b[8];
@@ -64,14 +63,12 @@ static void note(webm *d, uint64_t time, uint64_t at) {
  d->cues[d->count++] = (cue){time, at};
 }
 static void readtrack(webm *d, uint64_t end, mediainfo *info) {
- uint8_t codec[6] = {}, h[32] = {};
+ uint8_t codec[6] = {}, h[19] = {};
  uint64_t track = 0;
- for(ebml e; element(d, end, &e); jump(d, e.end)) {
-  const uint64_t size = e.end - e.data;
+ for(ebml e; element(d, end, &e); jump(d, e.end))
   if(e.id == 0xd7) track = number(d, &e);
-  else if(e.id == 0x86) take(d, codec, size < sizeof(codec) ? size : sizeof(codec));
-  else if(e.id == 0x63a2) take(d, h, size < sizeof(h) ? size : sizeof(h));
- }
+  else if(e.id == 0x86) take(d, codec, sizeof(codec));
+  else if(e.id == 0x63a2) take(d, h, sizeof(h));
  if(memcmp(codec, "A_OPUS", sizeof(codec))) return;
  *info = (mediainfo){.codec = codecopus, .channels = h[9], .gain = (int16_t)(h[16] | h[17] << 8)};
  d->delay = (uint32_t)(h[10] | h[11] << 8);
@@ -89,12 +86,11 @@ static mediastatus webmnext(void *state, packetview *packet) {
   }
   if(e.id == 0xe7) {
    d->time = number(d, &e);
-   if(!d->cuesat && (!d->count || d->time > d->cues[d->count - 1].time)) note(d, d->time, d->cluster);
+   if(!d->count || d->time > d->cues[d->count - 1].time) note(d, d->time, d->cluster);
   } else if(e.id == 0xa0) {
-   for(ebml c; element(d, after, &c); jump(d, c.end)) {
+   for(ebml c; element(d, after, &c); jump(d, c.end))
     if(c.id == 0xa1) e = c;
     else if(c.id == 0x75a2) pad = number(d, &c);
-   }
    jump(d, e.data);
   }
   if((e.id != 0xa3 && e.id != 0xa1) || vint(d, false) != d->track) {
@@ -102,7 +98,6 @@ static mediastatus webmnext(void *state, packetview *packet) {
    continue;
   }
   take(d, h, sizeof(h));
-  if(d->fail != mediaok || d->io->position >= e.end) break;
   const size_t n = e.end - d->io->position;
   size_t left = 0;
   const uint8_t *data = d->io->ops->borrow(d->io, &left);
@@ -123,31 +118,14 @@ static mediastatus webmnext(void *state, packetview *packet) {
   d->started = true;
   const int64_t sample = at - d->origin - d->delay;
   if(sample + frames <= d->from) continue;
-  const uint64_t trim = (pad * 48 + 500'000) / 1'000'000;
-  *packet =
-  (packetview){.data = data, .tssamples = sample, .frames = (uint32_t)frames, .opusbytes = (uint32_t)n, .trimend = trim < (uint64_t)frames ? (uint32_t)trim : (uint32_t)frames};
+  *packet = (packetview){.data = data, .tssamples = sample, .frames = (uint32_t)frames, .opusbytes = (uint32_t)n, .trimend = (uint32_t)((pad * 48 + 500'000) / 1'000'000)};
   return mediaok;
  }
  return d->fail == mediaok ? mediaeof : d->fail;
 }
-static void loadcues(webm *d) {
- ebml e;
- d->looked = true;
- if(!d->cuesat) return;
- jump(d, d->cuesat);
- if(!element(d, d->size, &e) || e.id != 0x1c53bb6b) return;
- const uint64_t end = e.end;
- for(uint64_t time = 0; element(d, end, &e);) {
-  if(e.id == 0xbb || e.id == 0xb7) continue;
-  if(e.id == 0xb3) time = number(d, &e);
-  else if(e.id == 0xf1) note(d, time, d->segment + number(d, &e));
-  jump(d, e.end);
- }
-}
 static mediastatus webmseek(void *state, uint64_t sample) {
  webm *d = state;
  const int64_t from = (int64_t)sample - 12000;
- if(from > 0 && !d->looked) loadcues(d);
  const double want = (double)(from + d->origin + d->delay) / (double)d->scale / 48e-6;
  cue best = {.at = d->first};
  for(size_t i = 0; i < d->count; ++i)
@@ -159,29 +137,27 @@ static mediastatus webmseek(void *state, uint64_t sample) {
 static mediastatus webmopen(void *state, const demuxin *source, mediainfo *info) {
  webm *d = state;
  double length = 0;
- uint64_t target = 0;
+ uint64_t time = 0;
  *d = (webm){.io = source->io, .size = source->size, .scale = 1'000'000, .from = INT64_MIN};
  for(ebml e; !d->first && element(d, d->size, &e); jump(d, e.end)) switch(e.id) {
   case 0x18538067: d->segment = e.data; [[fallthrough]];
   case 0x1549a966:
   case 0x1654ae6b:
-  case 0x114d9b74:
-  case 0x4dbb: e.end = e.data; break;
+  case 0x1c53bb6b:
+  case 0xbb:
+  case 0xb7: e.end = e.data; break;
   case 0x2ad7b1: d->scale = number(d, &e); break;
   case 0x4489: length = real(d, &e); break;
   case 0xae: readtrack(d, e.end, info); break;
-  case 0x53ab: target = number(d, &e); break;
-  case 0x53ac:
-   if(target == 0x1c53bb6b) d->cuesat = d->segment + number(d, &e);
-   break;
-  case 0x1c53bb6b: d->cuesat = e.start; break;
+  case 0xb3: time = number(d, &e); break;
+  case 0xf1: note(d, time, d->segment + number(d, &e)); break;
   case 0x1f43b675: e.end = d->first = e.start; break;
   }
  if(d->fail != mediaok) return d->fail;
  if(!d->first || !d->track) return nosource;
  packetview packet;
  const mediastatus status = webmnext(d, &packet);
- if(status != mediaok) return status == mediaeof ? badmedia : status;
+ if(status != mediaok) return status;
  const double ms = length * (double)d->scale / 1e6 - (double)d->origin / 48;
  if(ms > 0) info->duration_ms = llrint(ms);
  jump(d, d->first);

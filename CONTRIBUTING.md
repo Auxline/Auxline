@@ -25,11 +25,10 @@ clang-format -i $(find src -type f)
 docker build .
 ```
 
-building without docker needs clang 23 with lld, cmake 4.3+ and ninja
+building without docker needs clang 23 with lld and a musl system like alpine
 
 ```sh
-CC=clang-23 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+CC=clang-23 ./build.sh
 ```
 
 if you touched playback, voice or a source, test it with a real bot playing audio

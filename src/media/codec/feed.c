@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../audio/resampler.h"
-#include "grow.h"
 #include "feed.h"
+#include <stdlib.h>
 #include <string.h>
 static thread_local float buf[mixsamples];
 static void setlength(pcmfeed *p, uint64_t length) {
@@ -11,6 +11,7 @@ static void setlength(pcmfeed *p, uint64_t length) {
 static mediastatus start(pcmfeed *p, mediainfo *info) {
  info->codec = codecpcm;
  info->channels = p->channels;
+ p->cache = malloc(((framesamples * p->rate / pcmrate + taps + 8) * p->channels + p->most) * sizeof(*p->cache));
  if(p->rate != pcmrate) p->resampler = resamplerat(p->rate);
  return mediaok;
 }
@@ -33,9 +34,7 @@ static mediastatus feed(pcmfeed *p, uint64_t first) {
  p->start += played;
  p->frames -= played;
  if(played) memmove(p->cache, p->cache + played * p->channels, p->frames * p->channels * sizeof(float));
- const size_t used = p->frames * p->channels, needed = used + p->most;
- if(needed > p->cap) p->cache = growarray(p->cache, &p->cap, needed, 1024, sizeof(float));
- float *out = p->cache + used;
+ float *out = p->cache + p->frames * p->channels;
  const int64_t from = (int64_t)(p->start + p->frames);
  int64_t at;
  size_t n;
@@ -72,7 +71,7 @@ mediastatus pcmnext(void *state, packetview *packet) {
   if(status != mediaok) return status;
   const float *data = p->cache + (first - p->start) * p->channels;
   if(p->resampler) {
-   resample(p->resampler, data, first, p->length, p->channels, p->position, count, buf);
+   resample(p->resampler, data, last - first + 1, p->channels, p->position, count, buf);
    data = buf;
   }
   *packet = (packetview){.data = data, .tssamples = (int64_t)p->position, .frames = count};

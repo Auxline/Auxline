@@ -41,9 +41,12 @@ static void finish(Deck *d, endreason reason) {
  drop(d);
 }
 static void fail(Deck *d, mediastatus code, const char *why) {
- if(d->pipe && d->pos != d->lost_ms && (code == nonetwork || code == timedout || code == noaccess)) {
-  d->lost_ms = d->pos;
-  drop(d);
+ if(gaveup(&d->cancel)) return;
+ if(d->pipe && d->tail_ms != d->lost_ms && (code == nonetwork || code == timedout || code == noaccess)) {
+  d->lost_ms = d->start_ms = d->tail_ms;
+  pipefree(d->pipe);
+  d->pipe = nullptr;
+  d->eof = false;
   return;
  }
  deckemit(d, &(deckevent){.kind = trackerror, .position_ms = d->pos, .code = code, .why = why});
@@ -125,21 +128,33 @@ static void rewire(Deck *d) {
             &(voicecreds){.user = textfrom(d->user), .guild = textfrom(p->guild), .channel = v->channel, .session = v->session, .token = v->token, .endpoint = v->endpoint});
  else voicehangup(d->voice);
 }
+static bool fade(Deck *d, unsigned ms) {
+ const int tail = voicetail(d->voice);
+ const char *why;
+ int64_t end = d->tail_ms;
+ if(!tail) return false;
+ if(tail > 1) {
+  piperamp(d->pipe, ms, false);
+  while(d->hasframe || (piperamping(d->pipe) < 0 && pipenext(d->pipe, &d->frame, &why) == mediaok && d->frame.size)) {
+   voicepush(d->voice, (strview){(const char *)d->frame.data, d->frame.size}, -1);
+   end = (int64_t)(d->frame.samplepos / (pcmrate / 1000)) + frame_ms;
+   d->hasframe = false;
+  }
+ }
+ seekat(d, end);
+ return true;
+}
 void deckapply(Deck *d, plr *next) {
  plr *old = d->now;
  const bool had = old && old->track, swapped = (old ? old->track : nullptr) != next->track, rewired = !old || old->voicegen != next->voicegen;
  const bool sought = had && !swapped && old->seekgen != next->seekgen, trimmed = had && !swapped && old->end_ms != next->end_ms;
- const bool waspaused = old && old->paused, toggled = waspaused != next->paused || (old && old->pausegen != next->pausegen), faded = d->later;
+ const bool waspaused = old && old->paused, toggled = waspaused != next->paused || (old && old->pausegen != next->pausegen);
  const int own = swapped || sought ? next->seekfade : next->pausefade;
  const unsigned ramp = own < 0 ? d->service->config->fade : (unsigned)own;
- if(!faded && (swapped || sought || next->paused) && ramp && d->started && d->pipe && !waspaused) {
-  voiceguard(d->voice, ramp);
-  piperamp(d->pipe, ramp, false);
-  d->later = next;
-  return;
- }
- if(d->later != next) plrfree(d->later);
- d->later = nullptr;
+ const bool again = d->later == next, faded = d->later || ((swapped || sought || next->paused) && ramp && d->pipe && !waspaused && !rewired && fade(d, ramp));
+ if(!again) plrfree(d->later);
+ d->later = faded && !again && (!next->track || next->paused) ? next : nullptr;
+ if(d->later) return;
  if(swapped || rewired || sought || toggled) {
   if(old) stutter(d, stuttered(d->voice));
   d->waited = 0;
@@ -197,7 +212,7 @@ static void listen(Deck *d, const voicestat *s) {
  if(now - d->report_ms >= 1000) report(d, !d->now->paused && s->ready);
 }
 static bool push(Deck *d) {
- if(!voicepush(d->voice, (strview){(const char *)d->frame.data, d->frame.size}, d->frameend, !d->later && !d->now->paused)) return false;
+ if(!voicepush(d->voice, (strview){(const char *)d->frame.data, d->frame.size}, d->frameend)) return false;
  d->hasframe = false;
  d->tail_ms = d->frameend;
  return true;
@@ -228,21 +243,16 @@ bool deckstep(Deck *d) {
  const voicestat s = voicestats(d->voice);
  listen(d, &s);
  const plr *p = d->now;
- if(d->later && (!s.ready || !d->pipe)) return deckapply(d, d->later), true;
- if(!p->track || d->done || !s.ready || p->paused) {
+ if(d->later) return (!s.ready || !s.queued) && (deckapply(d, d->later), true);
+ if(!p->track || d->done || !p->voice || p->paused || (!s.ready && (d->pipe || d->eof))) {
   d->waited = 0;
   return false;
  }
  if(!d->started && !d->waited) d->waited = mono_ms();
- if(d->eof || (d->later && piperamping(d->pipe) >= 0)) {
-  if(d->hasframe) return push(d);
+ if(!d->pipe && !d->eof) return load(d), true;
+ if(d->eof) {
   if(s.queued) return false;
-  if(d->later) deckapply(d, d->later);
-  else finish(d, endfinished);
-  return true;
- }
- if(!d->pipe) {
-  load(d);
+  finish(d, endfinished);
   return true;
  }
  if(s.full) return false;

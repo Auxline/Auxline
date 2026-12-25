@@ -76,8 +76,7 @@ static void playlist(src *s, jval *p) {
   }
   size_t k, count;
   jval *found = jroot(batches[missing++ / 50].doc), *full;
-  jarr_foreach(found, k, count, full)
-   if(jeq(jget(full, "id"), jget(item, "id"))) song(s, full);
+  jarr_foreach(found, k, count, full) if(jeq(jget(full, "id"), jget(item, "id"))) song(s, full);
  }
  for(i = 0; i < _Countof(batches); ++i) jfree(batches[i].doc);
  char id[48];
@@ -131,8 +130,7 @@ bool scsearch(src *s, strview query) {
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc = ask(s, url);
  jval *item;
- jarr_foreach(jget(jroot(doc), "collection"), i, n, item)
-  if(playable(item)) song(s, item);
+ jarr_foreach(jget(jroot(doc), "collection"), i, n, item) if(playable(item)) song(s, item);
  jfree(doc);
  return doc;
 }

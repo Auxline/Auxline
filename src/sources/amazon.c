@@ -40,8 +40,7 @@ static jdoc *ask(src *s, strview host, strview body) {
 static strview artists(jval *t, char names[1024]) {
  size_t used = 0, i, n;
  jval *artist;
- jarr_foreach(dig(t, "contributingArtists", "edges"), i, n, artist)
-  if(textis(jsonfield(artist, "role"), "PRIMARY")) addname(names, &used, jsonfield(jget(artist, "node"), "name"));
+ jarr_foreach(dig(t, "contributingArtists", "edges"), i, n, artist) if(textis(jsonfield(artist, "role"), "PRIMARY")) addname(names, &used, jsonfield(jget(artist, "node"), "name"));
  return (strview){names, used};
 }
 static void song(src *s, strview host, jval *t) {
@@ -85,8 +84,7 @@ bool amazonload(src *s, strview id) {
   size_t i, n;
   if(!root) ok = doc && lose(s, nomatch, "amazon music resource unavailable");
   else if(one) song(s, host, root);
-  jarr_foreach(items, i, n, item)
-   if((i || !*last) && s->list->count < listmax) song(s, host, album ? item : jget(item, "node"));
+  jarr_foreach(items, i, n, item) if((i || !*last) && s->list->count < listmax) song(s, host, album ? item : jget(item, "node"));
   if(ok && !one) {
    const uint64_t total = juintv(jget(root, "trackCount"));
    addlist(s, jsonfield(root, "title"),

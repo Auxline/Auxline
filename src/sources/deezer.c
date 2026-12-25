@@ -27,8 +27,7 @@ static void song(src *s, jval *t, strview cover) {
 static void songs(src *s, jval *items, strview cover, size_t max) {
  size_t i, n;
  jval *item;
- jarr_foreach(items, i, n, item)
-  if(s->list->count < max) song(s, item, cover);
+ jarr_foreach(items, i, n, item) if(s->list->count < max) song(s, item, cover);
 }
 static bool list(src *s, jval *root, strview kind, strview id) {
  const bool album = textis(kind, "album"), artist = textis(kind, "artist");
@@ -126,7 +125,10 @@ static jdoc *gw(src *s, size_t at, const char *method, strview body) {
  snprintf(url, sizeof(url), "https://www.deezer.com/ajax/gw-light.php?method=%s&input=3&api_version=1.0&api_token=%s", method, sessions[at].api);
  snprintf(header, sizeof(header), "Cookie: arl=%.*s%s%s", (int)cookies[at].size, cookies[at].data, sessions[at].sid[0] ? "; sid=" : "", sessions[at].sid);
  const strview head[] = {textfrom(header), textfrom("Content-Type: application/json")};
+ const bool in = sessions[at].until;
+ if(in) mtx_unlock(&lock);
  jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = head, .headercount = 2, .body = body, .want = "Set-Cookie", .got = set, .gotmax = sizeof(set)}, nullptr);
+ if(in) mtx_lock(&lock);
  if(between(textfrom(set), "sid=", ";").size) textcopyz(sessions[at].sid, between(textfrom(set), "sid=", ";"));
  return doc ? (gwerror(doc, method), doc) : nullptr;
 }
@@ -145,14 +147,16 @@ static bool stream(src *s, size_t at, strview id) {
  jdoc *doc = (snprintf(body, sizeof(body), "{\"sng_ids\":[\"%.*s\"]}", (int)id.size, id.data), gw(s, at, "song.getListData", textfrom(body)));
  jval *song = jfirst(dig(jroot(doc), "results", "data"));
  const strview token = jsonfield(song, "TRACK_TOKEN"), fallback = jsonfield(jget(song, "FALLBACK"), "SNG_ID");
- if(!token.size) return sessions[at].until = 0, jfree(doc), doc ? lose(s, nomatch, "deezer track has no stream") : false;
+ if(!token.size) return doc ? (sessions[at].until = 0, jfree(doc), lose(s, nomatch, "deezer track has no stream")) : false;
  snprintf(body, sizeof(body),
           "{\"license_token\":\"%s\",\"media\":[{\"type\":\"FULL\",\"formats\":[{\"cipher\":\"BF_CBC_STRIPE\",\"format\":\"MP3_320\"},{\"cipher\":\"BF_CBC_STRIPE\",\"format\":"
           "\"MP3_128\"},{\"cipher\":\"BF_CBC_STRIPE\",\"format\":\"MP3_64\"}]}],\"track_tokens\":[\"%.*s\"]}",
           sessions[at].license, (int)token.size, token.data);
  textcopyz(s->media->stripe, fallback.size ? fallback : id), textcopyz(s->media->dzkey, textfrom(dzkey)), jfree(doc);
  const strview headers[] = {textfrom("Content-Type: application/json")};
+ mtx_unlock(&lock);
  doc = pulljson(s, (fetchreq){.url = textfrom("https://media.deezer.com/v1/get_url"), .headers = headers, .headercount = 1, .body = textfrom(body)}, nullptr);
+ mtx_lock(&lock);
  jval *first = jfirst(jget(jroot(doc), "data")), *error = jfirst(jget(first, "errors"));
  const strview url = jsonfield(jfirst(jget(jarrat(jget(first, "media"), 0), "sources")), "url");
  const bool ok = url.size && publish(s, url, false);

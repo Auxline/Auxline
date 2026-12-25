@@ -105,6 +105,7 @@ voiceconn *voiceopen(wake *w) {
  v->wake = w;
  v->udp = -1;
  v->end_ms = -1;
+ v->last = &v->first;
  v->live = true;
  gwclose(v);
  randbytes((uint8_t *)&v->sequence, sizeof(v->sequence));
@@ -152,7 +153,8 @@ void voicefree(voiceconn *v) {
  while(v->live) cnd_wait(&v->gone, &v->lock);
  mtx_unlock(&v->lock);
  free(v->identify);
- free(v->frames);
+ voicecut(&v->first);
+ voicecut(&v->spare);
  free(v);
 }
 voicestat voicestats(voiceconn *v) {
@@ -168,7 +170,7 @@ voicestat voicestats(voiceconn *v) {
  .closecode = v->closecode,
  .ready = v->ready,
  .waitdave = v->awaiting,
- .full = v->count == slots,
+ .full = v->count >= slots,
  .stutter = v->stutter,
  };
  v->stutter.count = 0;

@@ -36,8 +36,9 @@ void noinit(void) {
 struct coder {
  uint8_t *dst;
  const uint8_t *source;
- int size, front, raw, used, hold, follows;
+ int size, front, raw, used, hold, follows, held;
  uint32_t lo, r;
+ uint64_t tail;
 };
 static void byte(struct coder *s, int v) { s->dst[s->front++] |= (uint8_t)v; }
 static void boundary(struct coder *s, int x) {
@@ -131,14 +132,14 @@ static void bit(struct coder *s, int value, int exp) {
  renorm(s);
 }
 static void raw(struct coder *s, uint32_t x, int n) {
- for(int left = n; left > 0;) {
-  int shift = s->raw & 7, bits = min(8 - shift, left);
-  s->dst[s->size - 1 - s->raw / 8] |= (uint8_t)((x & ((1u << bits) - 1)) << shift);
-  x >>= bits;
-  left -= bits;
-  s->raw += bits;
- }
+ s->tail |= (uint64_t)(x & ((1u << n) - 1)) << s->held;
+ s->held += n;
  s->used += n;
+ if(s->held < 32) return;
+ s->raw += 32;
+ writebe32(s->dst + s->size - s->raw / 8, (uint32_t)s->tail);
+ s->tail >>= 32;
+ s->held -= 32;
 }
 static void integer(struct coder *s, uint32_t value, uint32_t total) {
  int low = max(0, bits(total - 1) - 8);
@@ -168,6 +169,7 @@ static void finish(struct coder *s) {
   l -= 8;
  }
  if(s->hold >= 0 || s->follows) boundary(s, 0);
+ for(uint8_t *to = s->dst + s->size - s->raw / 8; s->held > 0; s->held -= 8, s->tail >>= 8) *--to |= (uint8_t)s->tail;
 }
 static int cwidth(int j) { return edge[j + 1] - edge[j]; }
 struct plan { int coded, balance, shape[m], fine[m], prio[m]; };

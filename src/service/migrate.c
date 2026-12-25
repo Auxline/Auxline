@@ -74,7 +74,7 @@ void migrateend(Service *s, unsigned status, const char *text) {
 static void addsettings(json *b, const plr *p) {
  add(b, "{\"track\":{\"encoded\":");
  quote(b, p->track->encoded);
- if(p->track->dub.size) { pair(b, "audioTrackId", p->track->dub); }
+ if(p->track->dub.size) pair(b, "audioTrackId", p->track->dub);
  if(p->userdata.size) {
   add(b, ",\"userData\":");
   raw(b, p->userdata);

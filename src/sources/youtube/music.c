@@ -33,8 +33,7 @@ bool ytrow(jval *node, song *t) {
  *t = (song){.id = jsonfield(jget(node, "playlistItemData"), "videoId"), .artwork = ytimage(dig(node, "thumbnail", "musicThumbnailRenderer", "thumbnail")), .music = true};
  t->title = yttext(dig(jfirst(columns), "musicResponsiveListItemFlexColumnRenderer", "text"), t->titletext);
  t->author = ytartists(jget(details, "runs"), t->authortext);
- jarr_foreach(jget(node, "fixedColumns"), i, n, item)
-  if(!t->length_ms) t->length_ms = ytclock(yttext(dig(item, "musicResponsiveListItemFixedColumnRenderer", "text"), text));
+ jarr_foreach(jget(node, "fixedColumns"), i, n, item) if(!t->length_ms) t->length_ms = ytclock(yttext(dig(item, "musicResponsiveListItemFixedColumnRenderer", "text"), text));
  for(strview rest = yttext(details, text); rest.size;) {
   const strview part = ytbullet(&rest);
   bool kind = false;

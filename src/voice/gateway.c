@@ -65,7 +65,6 @@ static void openudp(voiceconn *v, jval *d, int64_t now) {
  voicewatch(v->udp, EPOLLIN, v);
  v->probing = true;
  v->nextprobe = now;
- v->giveup = now + 15 * second;
 }
 static void discover(voiceconn *v, int64_t now) {
  uint8_t p[74] = {};
@@ -74,7 +73,6 @@ static void discover(voiceconn *v, int64_t now) {
   v->probing = false;
   v->nextprobe = INT64_MAX;
   v->nextping = now + 5 * second;
-  v->giveup = now + 15 * second;
   say(v, "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%.64s\",\"port\":%u,\"mode\":\"aead_aes256_gcm_rtpsize\"}}}", (const char *)p + 8,
       (unsigned)readbe16(p + 72));
  } else if(now >= v->nextprobe) {
@@ -144,8 +142,8 @@ static void dial(voiceconn *v, int64_t now) {
  urlparse(textfrom(v->url), &url);
  v->nexttry = INT64_MAX;
  v->closecode = 0;
- v->giveup = now + 30 * second;
- v->dial = dialstart(&url, mono_ms() + 30'000, true);
+ v->giveup = now + 5 * second;
+ v->dial = dialstart(&url, v->giveup / 1'000'000, true);
  voicewatch(dialfd(v->dial), EPOLLIN, v);
 }
 static webconn *hang(voiceconn *v) {
