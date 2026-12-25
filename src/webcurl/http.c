@@ -297,7 +297,7 @@ webrc webask(webconn **conn, const webreq *q, const webcheck *check, int64_t dia
    webdial *d = dialstart(q->url, dialby, false);
    while(!over(check, dialby) && poll(&(struct pollfd){.fd = d->bell, .events = POLLIN}, 1, 50) <= 0) {}
    webconn *c = *conn = dialtake(d);
-   if(!c) return over(check, dialby) ? wctimeout : wcbroken;
+   if(!c) return wcbroken;
    c->net = q->url->net;
    c->port = q->url->port;
    c->tls = q->url->tls;
