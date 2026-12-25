@@ -41,6 +41,7 @@ static void finish(Deck *d, endreason reason) {
  drop(d);
 }
 static void fail(Deck *d, mediastatus code, const char *why) {
+ if(gaveup(&d->cancel)) return;
  if(d->pipe && d->pos != d->lost_ms && (code == nonetwork || code == timedout || code == noaccess)) {
   d->lost_ms = d->pos;
   drop(d);
@@ -209,6 +210,7 @@ static bool fetch(Deck *d) {
  const mediastatus rc = pipenext(d->pipe, &d->frame, &why);
  atomic_store_explicit(&d->waiting, 0, memory_order_relaxed);
  if(gaveup(&d->cancel)) return true;
+ if(rc != mediaok && d->later) return deckapply(d, d->later), true;
  if(rc != mediaok || !d->frame.size) {
   if(rc == mediaok) d->eof = true;
   else fail(d, rc, why);
