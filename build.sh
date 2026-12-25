@@ -2,7 +2,7 @@
 set -e
 VERSION=1.3.1
 CC=${CC:-clang}
-case $(uname -m) in x86_64) arch="-march=x86-64-v3 -maes -mpclmul" ;; *) arch=-march=armv8-a+crypto ;; esac
+case $(uname -m) in x86_64) arch="-march=x86-64-v3 -maes -mpclmul" ;; *) arch="-march=armv8-a+crypto -mno-outline-atomics" ;; esac
 rm -rf aux
 find src -type d -exec mkdir -p aux/{} \;
 cat > aux/flags <<EOF
