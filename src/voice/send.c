@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "bytes.h"
 #include "link.h"
-#include <errno.h>
 #include <sys/socket.h>
 static atomic_uint_fast64_t totalsent, totallost;
 pkttotals vtotals(void) { return (pkttotals){atomic_load_explicit(&totalsent, memory_order_relaxed), atomic_load_explicit(&totallost, memory_order_relaxed)}; }
@@ -40,8 +39,29 @@ stutlog stuttered(vconn *v) {
  mtx_unlock(&v->lock);
  return report;
 }
-static bool packet(vconn *v, const char *opus, size_t size, int64_t at) {
- uint8_t p[12 + opusmost + 64], nonce[12]= {};
+void vflush(vline *l) {
+ vbatch *b= l->batch;
+ for(unsigned at= 0; at < l->held;) {
+  const int n= sendmmsg(l->udp, b->all + at, l->held - at, 0);
+  if(n > 0) {
+   at+= (unsigned)n;
+   continue;
+  }
+  vconn *v= b->who[at++];
+  v->fault= "udp transport";
+  mtx_lock(&v->lock);
+  ++v->lost;
+  mtx_unlock(&v->lock);
+  atomic_fetch_add_explicit(&totallost, 1, memory_order_relaxed);
+ }
+ l->held= 0;
+}
+static void packet(vconn *v, const char *opus, size_t size, int64_t at) {
+ vline *l= v->line;
+ if(l->held == 64) vflush(l);
+ vbatch *b= l->batch;
+ const unsigned i= l->held++;
+ uint8_t *p= b->data[i], nonce[12]= {};
  const int64_t gap= v->rtpclock ? at - v->rtpclock : 0;
  if(gap >= slotns * 2) v->timestamp+= ((uint32_t)((gap + slotns / 2) / slotns) - 1) * framelen;
  v->rtpclock= at;
@@ -55,9 +75,9 @@ static bool packet(vconn *v, const char *opus, size_t size, int64_t at) {
  size_t n= daveseal(v->dave, (const uint8_t *)opus, size, p + 12);
  n= aeadseal(&v->aead, p + 12, nonce, p + 12, n, p, 12);
  memcpy(p + 12 + n, nonce, 4);
- if(send(v->udp, p, n + 16, 0) >= 0) return true;
- if(errno != EAGAIN && errno != ENOBUFS) v->fault= "udp transport";
- return false;
+ b->who[i]= v;
+ b->parts[i]= (struct iovec){p, n + 16};
+ b->all[i].msg_hdr= (struct msghdr){.msg_name= &v->to, .msg_namelen= sizeof(v->to), .msg_iov= &b->parts[i], .msg_iovlen= 1};
 }
 int vplay(vconn *v, int64_t now) {
  if(!v->ready || v->paused) return 0;
@@ -72,12 +92,13 @@ int vplay(vconn *v, int64_t now) {
   v->silence= 5;
  }
  const int64_t lag= now - v->nextframe, at= lag > slotns * 2 ? now : v->nextframe;
- const bool sent= !v->awaiting && (f ? packet(v, f->data, f->size, at) : packet(v, "\xfc\xff\xfe", 3, now));
- v->slot= v->nextframe= at - at % (slotns / 2) + slotns;
+ const bool sent= !v->awaiting;
+ if(sent) packet(v, f ? f->data : "\xfc\xff\xfe", f ? f->size : 3, f ? at : now);
+ v->slot= v->nextframe= at - at % slotns + slotns;
  if(sent) v->lastpkt= now;
  if(!f) {
   v->slot= v->streak= 0;
-  if(sent && !--v->silence) {
+  if(!--v->silence) {
    gwspeak(v, false);
    vcut(&v->spare);
   }
@@ -90,14 +111,8 @@ int vplay(vconn *v, int64_t now) {
  f->next= v->spare;
  v->spare= f;
  v->streak= sent && left && lag < slotns ? v->streak + (v->streak < 16) : 0;
- const int tell= !sent || left <= 2 || v->streak < 16 ? 2 : 1;
- if(!sent) {
-  if(!v->awaiting) {
-   ++v->lost;
-   atomic_fetch_add_explicit(&totallost, 1, memory_order_relaxed);
-  }
-  return tell;
- }
+ if(!sent) return 2;
+ const int tell= left <= 2 || v->streak < 16 ? 2 : 1;
  if(v->endms < 0) stutzero(v);
  else stutsent(v, now, v->endms);
  if(!left) v->nextframe= now + 250'000'000;

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "bytes.h"
 #include "link.h"
-#include <arpa/inet.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stddefer.h>
@@ -56,31 +55,39 @@ void davesend(vconn *v, uint8_t op, const uint8_t *data, size_t n) {
 }
 static void openudp(vconn *v, jval *d, int64_t now) {
  const char *ip= jstrv(jget(d, "ip"));
- struct sockaddr_in to= {.sin_family= AF_INET, .sin_port= htons((uint16_t)juintv(jget(d, "port")))};
+ v->to= (struct sockaddr_in){.sin_family= AF_INET, .sin_port= htons((uint16_t)juintv(jget(d, "port")))};
  v->ssrc= (uint32_t)juintv(jget(d, "ssrc"));
- v->udp= socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
- setsockopt(v->udp, SOL_SOCKET, SO_RCVBUF, &(int){0}, sizeof(int));
- inet_pton(AF_INET, ip, &to.sin_addr);
- connect(v->udp, (const struct sockaddr *)&to, sizeof(to));
+ v->udp= dup(v->line->udp);
+ inet_pton(AF_INET, ip, &v->to.sin_addr);
  vwatch(v->udp, EPOLLIN, v);
  v->probing= true;
  v->nextprobe= now;
 }
+static void unwatch(vconn *v) {
+ vwatch(v->udp, 0, v);
+ close(v->udp);
+ v->probing= false;
+}
 static void discover(vconn *v, int64_t now) {
- uint8_t p[74]= {};
- if((size_t)recv(v->udp, p, sizeof(p), 0) == sizeof(p) && p[1] == 2) {
-  vwatch(v->udp, 0, v);
-  v->probing= false;
-  v->nextprobe= INT64_MAX;
-  v->nextping= now + 5 * second;
-  say(v, "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%.64s\",\"port\":%u,\"mode\":\"aead_aes256_gcm_rtpsize\"}}}", (const char *)p + 8,
-      (unsigned)readbe16(p + 72));
- } else if(now >= v->nextprobe) {
-  uint8_t ask[74]= {0, 1, 0, 70};
-  writebe32(ask + 4, v->ssrc);
-  send(v->udp, ask, sizeof(ask), 0);
-  v->nextprobe= now + second / 2;
- }
+ vline *l= v->line;
+ uint8_t p[74];
+ struct sockaddr_in from;
+ while(recvfrom(l->udp, p, sizeof(p), MSG_DONTWAIT, &from, &(socklen_t){sizeof(from)}) > 0)
+  for(size_t i= 1; i <= l->seats; ++i) {
+   vconn *to= l->live[i].v;
+   if(!to->probing || to->ssrc != readbe32(p + 4) || memcmp(&to->to, &from, 8)) continue;
+   unwatch(to);
+   to->nextprobe= INT64_MAX;
+   to->nextping= now + 5 * second;
+   say(to, "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"%.64s\",\"port\":%u,\"mode\":\"aead_aes256_gcm_rtpsize\"}}}", (const char *)p + 8,
+       (unsigned)readbe16(p + 72));
+   wsflush(to->ws);
+  }
+ if(now < v->nextprobe) return;
+ uint8_t ask[74]= {0, 1, 0, 70};
+ writebe32(ask + 4, v->ssrc);
+ sendto(l->udp, ask, sizeof(ask), 0, &v->to, sizeof(v->to));
+ v->nextprobe= now + second / 2;
 }
 static void usekey(vconn *v, jval *d) {
  uint8_t key[32]= {};
@@ -192,7 +199,7 @@ void gwstep(vconn *v, int64_t now) {
  if(now >= v->nextping) {
   v->attempts= 0;
   uint32_t count[2]= {v->pings++};
-  send(v->udp, count, sizeof(count), 0);
+  sendto(v->line->udp, count, sizeof(count), 0, &v->to, sizeof(v->to));
   v->nextping= now + 5 * second;
  }
 }
@@ -203,11 +210,10 @@ void gwclose(vconn *v) {
  v->ws= nullptr;
  davefree(v->dave);
  v->dave= nullptr;
- if(v->udp >= 0) close(v->udp);
- v->udp= -1;
+ if(v->probing) unwatch(v);
  stutzero(v);
  v->rev+= v->ready;
- v->io= v->ready= v->awaiting= v->probing= v->keyed= v->speaking= false;
+ v->io= v->ready= v->awaiting= v->keyed= v->speaking= false;
  v->nexttry= v->giveup= v->nextbeat= v->nextprobe= v->nextping= INT64_MAX;
  v->nextframe= v->slot= v->lastpkt= v->rtpclock= 0;
  v->silence= 0;

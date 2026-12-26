@@ -9,7 +9,7 @@ typedef unsigned socklen_t;
 typedef unsigned short sa_family_t;
 typedef uint64_t eventfd_t;
 extern thread_local int errno;
-enum { EAGAIN= 11, ENOBUFS= 105, EINPROGRESS= 115 };
+enum { EAGAIN= 11, EINPROGRESS= 115 };
 enum { O_RDONLY= 0, O_WRONLY= 1, O_CREAT= 64, O_TRUNC= 512 };
 enum { CLOCK_REALTIME= 0, CLOCK_MONOTONIC= 1, CLOCK_PROCESS_CPUTIME_ID= 2, TIME_UTC= 1 };
 enum { SIGINT= 2, SIGPIPE= 13, SIGTERM= 15 };
@@ -23,6 +23,7 @@ enum {
  SOCK_DGRAM= 2,
  SOCK_NONBLOCK= 2048,
  SOCK_CLOEXEC= 524288,
+ MSG_DONTWAIT= 64,
  SOL_SOCKET= 1,
  SO_REUSEADDR= 2,
  SO_ERROR= 4,
@@ -73,6 +74,23 @@ struct sockaddr_in {
  uint16_t sin_port;
  struct in_addr sin_addr;
  uint8_t sin_zero[8];
+};
+struct iovec {
+ void *iov_base;
+ size_t iov_len;
+};
+struct msghdr {
+ void *msg_name;
+ socklen_t msg_namelen;
+ struct iovec *msg_iov;
+ size_t msg_iovlen;
+ void *msg_control;
+ size_t msg_controllen;
+ int msg_flags;
+};
+struct mmsghdr {
+ struct msghdr msg_hdr;
+ unsigned msg_len;
 };
 struct sockaddr_in6 {
  sa_family_t sin6_family;
@@ -162,6 +180,7 @@ static inline long long llabs(long long x) { return x < 0 ? -x : x; }
 float sinf(float), cosf(float), tanf(float), exp2f(float), log2f(float);
 void sincos(double, double *, double *);
 int open(const char *, int, ...);
+int dup(int);
 int close(int);
 ssize_t read(int, void *, size_t);
 ssize_t write(int, const void *, size_t);
@@ -173,6 +192,9 @@ int accept4(int, struct sockaddr *, socklen_t *, int);
 int connect(int, const struct sockaddr *, socklen_t);
 ssize_t send(int, const void *, size_t, int);
 ssize_t recv(int, void *, size_t, int);
+ssize_t sendto(int, const void *, size_t, int, const void *, socklen_t);
+int sendmmsg(int, struct mmsghdr *, unsigned, int);
+ssize_t recvfrom(int, void *, size_t, int, void *, socklen_t *);
 int setsockopt(int, int, int, const void *, socklen_t);
 int getsockopt(int, int, int, void *, socklen_t *);
 int epoll_create1(int);

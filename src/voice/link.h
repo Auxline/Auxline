@@ -6,6 +6,7 @@
 #include "voice.h"
 #include "webcurl.h"
 #include "crypto.h"
+#include <arpa/inet.h>
 #include <threads.h>
 static constexpr int64_t slotns= 20'000'000;
 enum { slots= 8 };
@@ -15,11 +16,25 @@ typedef struct vframe {
  size_t size, cap;
  char data[];
 } vframe;
+typedef struct vseat {
+ int64_t due;
+ vconn *v;
+} vseat;
+typedef struct vbatch {
+ struct mmsghdr all[64];
+ struct iovec parts[64];
+ vconn *who[64];
+ uint8_t data[64][12 + opusmost + 64];
+} vbatch;
 typedef struct vline {
  mtx_t lock;
  vconn *poked;
  size_t count;
- int poller, bell, alarm;
+ vseat *live;
+ size_t seats;
+ unsigned held;
+ vbatch *batch;
+ int poller, bell, alarm, udp;
 } vline;
 struct vconn {
  vconn *next;
@@ -37,6 +52,7 @@ struct vconn {
  aead aead;
  int64_t nexttry, giveup, nextbeat, nextprobe, nextping, beatns, pingms;
  int udp, seq;
+ struct sockaddr_in to;
  unsigned beats, attempts;
  uint32_t rev, nonce, ssrc, timestamp, pings;
  uint16_t sequence, closecode;
@@ -56,6 +72,7 @@ static inline void warm(const void *at, size_t n) {
  for(size_t i= 0; i < n; i+= 64) __builtin_prefetch((const char *)at + i, 1);
 }
 void vpoke(vconn *v);
+void vflush(vline *l);
 void vwatch(int fd, uint32_t events, vconn *v);
 void gwstep(vconn *v, int64_t now);
 void gwclose(vconn *v);

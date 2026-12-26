@@ -18,10 +18,12 @@ enum {
  sys_mprotect= 10,
  sys_munmap= 11,
  sys_madvise= 28,
+ sys_dup= 32,
  sys_sigaction= 13,
  sys_socket= 41,
  sys_connect= 42,
  sys_sendto= 44,
+ sys_sendmmsg= 307,
  sys_recvfrom= 45,
  sys_bind= 49,
  sys_listen= 50,
@@ -58,6 +60,7 @@ enum {
  sys_epoll_create= 20,
  sys_epoll_ctl= 21,
  sys_epoll_wait= 22,
+ sys_dup= 23,
  sys_timer_create= 85,
  sys_timer_set= 86,
  sys_open= 56,
@@ -80,6 +83,7 @@ enum {
  sys_listen= 201,
  sys_connect= 203,
  sys_sendto= 206,
+ sys_sendmmsg= 269,
  sys_recvfrom= 207,
  sys_setsockopt= 208,
  sys_getsockopt= 209,
@@ -413,6 +417,7 @@ int open(const char *path, int flags, ...) {
  return (int)sys4(sys_open, -100, path, flags, mode);
 #endif
 }
+int dup(int fd) { return (int)sys1(sys_dup, fd); }
 int close(int fd) { return (int)sys1(sys_close, fd); }
 ssize_t read(int fd, void *buf, size_t n) { return sys3(sys_read, fd, buf, n); }
 ssize_t write(int fd, const void *buf, size_t n) { return sys3(sys_write, fd, buf, n); }
@@ -431,6 +436,9 @@ int accept4(int fd, struct sockaddr *addr, socklen_t *n, int flags) { return (in
 int connect(int fd, const struct sockaddr *addr, socklen_t n) { return (int)wrap(sys3(sys_connect, fd, addr, n)); }
 ssize_t send(int fd, const void *buf, size_t n, int flags) { return wrap(sys6(sys_sendto, fd, buf, n, flags, 0, 0)); }
 ssize_t recv(int fd, void *buf, size_t n, int flags) { return wrap(sys6(sys_recvfrom, fd, buf, n, flags, 0, 0)); }
+ssize_t sendto(int fd, const void *buf, size_t n, int flags, const void *to, socklen_t size) { return wrap(sys6(sys_sendto, fd, buf, n, flags, to, size)); }
+int sendmmsg(int fd, struct mmsghdr *all, unsigned n, int flags) { return (int)wrap(sys4(sys_sendmmsg, fd, all, n, flags)); }
+ssize_t recvfrom(int fd, void *buf, size_t n, int flags, void *from, socklen_t *size) { return wrap(sys6(sys_recvfrom, fd, buf, n, flags, from, size)); }
 int setsockopt(int fd, int level, int name, const void *value, socklen_t n) { return (int)sys5(sys_setsockopt, fd, level, name, value, n); }
 int getsockopt(int fd, int level, int name, void *value, socklen_t *n) { return (int)sys5(sys_getsockopt, fd, level, name, value, n); }
 int epoll_create1(int flags) { return (int)sys1(sys_epoll_create, flags); }

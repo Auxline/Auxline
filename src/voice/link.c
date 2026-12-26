@@ -65,43 +65,40 @@ static int64_t step(vconn *v, int64_t now) {
 }
 static int loop(void *arg) {
  vline *l= arg;
- struct {
-  int64_t due;
-  vconn *v;
- } *live= nullptr;
  vconn **ready= nullptr;
- size_t count= 0, livecap= 0, readycap= 0;
+ size_t livecap= 0, readycap= 0;
  for(;;) {
   mtx_lock(&l->lock);
   for(vconn *v; (v= l->poked);) {
    l->poked= v->next;
    v->woken= false;
    if(!v->seat) {
-    v->seat= ++count;
-    live= growarray(live, &livecap, count + 1, 64, sizeof(*live));
-    ready= growarray(ready, &readycap, count, 64, sizeof(vconn *));
-    live[count].v= v;
+    v->seat= ++l->seats;
+    l->live= growarray(l->live, &livecap, l->seats + 1, 64, sizeof(*l->live));
+    ready= growarray(ready, &readycap, l->seats, 64, sizeof(vconn *));
+    l->live[l->seats].v= v;
    }
-   live[v->seat].due= 0;
+   l->live[v->seat].due= 0;
    if(!v->stop) continue;
-   live[v->seat]= live[count--];
-   live[v->seat].v->seat= v->seat;
+   l->live[v->seat]= l->live[l->seats--];
+   l->live[v->seat].v->seat= v->seat;
    quit(v);
   }
   mtx_unlock(&l->lock);
   const int64_t now= monons();
   size_t n= 0;
-  for(size_t i= 1; i <= count; ++i)
-   if(live[i].due <= now) ready[n++]= live[i].v;
+  for(size_t i= 1; i <= l->seats; ++i)
+   if(l->live[i].due <= now) ready[n++]= l->live[i].v;
   for(size_t i= 0; i < n; ++i) {
    vconn *v= ready[i];
    if(i + 2 < n) warm(ready[i + 2], offsetof(vconn, user));
    if(i + 1 < n) warm(ready[i + 1]->first, 640);
-   live[v->seat].due= step(v, now);
+   l->live[v->seat].due= step(v, now);
   }
+  vflush(l);
   int64_t due= INT64_MAX;
-  for(size_t i= 1; i <= count; ++i)
-   if(live[i].due < due) due= live[i].due;
+  for(size_t i= 1; i <= l->seats; ++i)
+   if(l->live[i].due < due) due= l->live[i].due;
   timerfd_settime(l->alarm, TFD_TIMER_ABSTIME, &(struct itimerspec){.it_value= {due / 1'000'000'000, due % 1'000'000'000}}, nullptr);
   struct epoll_event events[64];
   const int hits= epoll_wait(l->poller, events, _Countof(events), -1);
@@ -109,7 +106,7 @@ static int loop(void *arg) {
    vconn *v= events[i].data.ptr;
    if(!v) continue;
    v->io= true;
-   live[v->seat].due= 0;
+   l->live[v->seat].due= 0;
   }
  }
 }
@@ -143,6 +140,9 @@ static vline *pick(void) {
   l->alarm= timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
   epoll_ctl(l->poller, EPOLL_CTL_ADD, l->bell, &(struct epoll_event){.events= EPOLLIN | EPOLLET});
   epoll_ctl(l->poller, EPOLL_CTL_ADD, l->alarm, &(struct epoll_event){.events= EPOLLIN | EPOLLET});
+  l->batch= malloc(sizeof(*l->batch));
+  l->udp= socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  setsockopt(l->udp, SOL_SOCKET, SO_RCVBUF, &(int){16384}, sizeof(int));
   thrd_create(&thread, loop, l);
   thrd_detach(thread);
  }
@@ -153,7 +153,6 @@ vconn *vopen(wake *w) {
  vconn *v= calloc(1, sizeof(*v));
  v->wake= w;
  v->line= pick();
- v->udp= -1;
  v->endms= -1;
  v->last= &v->first;
  v->live= true;
