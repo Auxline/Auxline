@@ -3,7 +3,6 @@
 #include "config.h"
 #include "../playback/deck.h"
 #include "../protocol/writer.h"
-#include "stats.h"
 #include "server.h"
 #include <threads.h>
 #include "jval.h"
@@ -45,6 +44,14 @@ typedef struct Service {
  size_t threads, idle, active, queued;
  uint64_t accepted, rejected, processed, skipped;
 } Service;
+typedef struct statssnap {
+ int64_t upms;
+ uint64_t free, used, allocated, resv;
+ int cores;
+ double sysload, cpuload;
+} statssnap;
+statssnap statstick(void);
+void uptick(int64_t now);
 static inline bool stopping(const void *s) { return atomic_load_explicit(&((const Service *)s)->stopping, memory_order_relaxed); }
 [[nodiscard]] Service *svcnew(const config *config, const char **error);
 void svcfree(Service *s);

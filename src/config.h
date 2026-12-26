@@ -3,7 +3,7 @@
 #include "log.h"
 typedef struct config {
  const char *host, *password, *playback, *sources, *clients, *token, *arl, *dzkey;
- unsigned port, searchlimit, listlimit, opuskbps, fade, filters;
+ unsigned port, searchlimit, listlimit, bitrate, fade, filters;
  uint64_t net, nets;
  bool oauth, lyrics;
  loglevel level;

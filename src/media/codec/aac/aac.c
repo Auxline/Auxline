@@ -18,7 +18,7 @@ typedef struct aac {
  aacdec *decoder;
 } aac;
 static bool fail(aac *a, mstatus why) {
- if(a->fail == mediaok) a->fail = why;
+ if(a->fail == mediaok) a->fail= why;
  return false;
 }
 static const uint8_t *peek(aac *a, uint64_t at, size_t n) {
@@ -27,9 +27,9 @@ static const uint8_t *peek(aac *a, uint64_t at, size_t n) {
   fail(a, badmedia);
   return nullptr;
  }
- if(n > a->cap) a->buf = growarray(a->buf, &a->cap, n, 1024, 1);
- mstatus status = ioseek(a->io, at);
- if(status == mediaok) status = ioexact(a->io, a->buf, n);
+ if(n > a->cap) a->buf= growarray(a->buf, &a->cap, n, 1024, 1);
+ mstatus status= ioseek(a->io, at);
+ if(status == mediaok) status= ioexact(a->io, a->buf, n);
  if(status == mediaok) return a->buf;
  fail(a, status);
  return nullptr;
@@ -38,159 +38,159 @@ static strview cut(strview s, size_t n) { return n < s.size ? (strview){s.data +
 static uint32_t word(strview s, size_t at) { return at + 4 <= s.size ? readbe32((const uint8_t *)s.data + at) : 0; }
 static strview box(strview in, const char *type) {
  while(in.size >= 8) {
-  const uint32_t size = word(in, 0);
+  const uint32_t size= word(in, 0);
   if(size < 8 || size > in.size) break;
   if(!memcmp(in.data + 4, type, 4)) return (strview){in.data + 8, size - 8};
-  in = cut(in, size);
+  in= cut(in, size);
  }
  return (strview){};
 }
 static strview tagged(strview s, char tag) {
- size_t size = 0;
+ size_t size= 0;
  if(!s.size || *s.data != tag) return (strview){};
  do {
-  s = cut(s, 1);
-  size = size << 7 | (*s.data & 127);
+  s= cut(s, 1);
+  size= size << 7 | (*s.data & 127);
  } while(*s.data & 128);
- s = cut(s, 1);
+ s= cut(s, 1);
  return (strview){s.data, size < s.size ? size : s.size};
 }
 static bool find(aac *a, uint64_t *at, uint64_t end, const char *type, uint32_t *size) {
  while(*at + 8 <= end) {
-  const uint8_t *head = peek(a, *at, 8);
+  const uint8_t *head= peek(a, *at, 8);
   if(!head) return false;
-  const uint32_t whole = readbe32(head);
+  const uint32_t whole= readbe32(head);
   if(whole < 8 || whole > end - *at) break;
-  const bool hit = !memcmp(head + 4, type, 4);
-  *size = whole - 8;
-  *at += hit ? 8 : whole;
+  const bool hit= !memcmp(head + 4, type, 4);
+  *size= whole - 8;
+  *at+= hit ? 8 : whole;
   if(hit) return true;
  }
  return fail(a, nosource);
 }
 static void push(aac *a, uint64_t offset, uint32_t size) {
- if(a->unitcount == a->unitcap) a->units = growarray(a->units, &a->unitcap, a->unitcount + 1, 256, sizeof(*a->units));
- a->units[a->unitcount++] = (unit){offset, size};
+ if(a->unitcount == a->unitcap) a->units= growarray(a->units, &a->unitcap, a->unitcount + 1, 256, sizeof(*a->units));
+ a->units[a->unitcount++]= (unit){offset, size};
 }
 static bool openmoov(aac *a, uint64_t *at, uint64_t end) {
  uint32_t size;
- const uint8_t *body = find(a, at, end, "moov", &size) ? peek(a, *at, size) : nullptr;
+ const uint8_t *body= find(a, at, end, "moov", &size) ? peek(a, *at, size) : nullptr;
  if(!body) return false;
- const strview trak = box((strview){(const char *)body, size}, "trak"), stbl = box(box(box(trak, "mdia"), "minf"), "stbl"), elst = box(box(trak, "edts"), "elst");
- const strview esds = box(cut(box(cut(box(stbl, "stsd"), 8), "mp4a"), 28), "esds"), config = tagged(cut(tagged(cut(tagged(cut(esds, 4), 3), 3), 4), 13), 5);
- const unsigned bits = config.size >= 2 ? readbe16((const uint8_t *)config.data) : 0;
- if(elst.size >= 20) a->lead = *elst.data ? word(elst, 20) : word(elst, 12);
- a->rateindex = bits >> 7 & 15;
- a->channels = bits >> 3 & 15;
- *at += size;
+ const strview trak= box((strview){(const char *)body, size}, "trak"), stbl= box(box(box(trak, "mdia"), "minf"), "stbl"), elst= box(box(trak, "edts"), "elst");
+ const strview esds= box(cut(box(cut(box(stbl, "stsd"), 8), "mp4a"), 28), "esds"), config= tagged(cut(tagged(cut(tagged(cut(esds, 4), 3), 3), 4), 13), 5);
+ const unsigned bits= config.size >= 2 ? readbe16((const uint8_t *)config.data) : 0;
+ if(elst.size >= 20) a->lead= *elst.data ? word(elst, 20) : word(elst, 12);
+ a->rateindex= bits >> 7 & 15;
+ a->channels= bits >> 3 & 15;
+ *at+= size;
  return (bits >> 11 == 2 && !(bits & 7) && a->rateindex < _Countof(aacrates) && a->channels && a->channels <= 2) || fail(a, nosource);
 }
 static void reserve(aac *a, size_t count) {
- a->count = count;
- a->loaded = SIZE_MAX;
- a->ends = malloc((2 * count + 1) * sizeof(*a->ends));
- a->offsets = a->ends + count;
+ a->count= count;
+ a->loaded= SIZE_MAX;
+ a->ends= malloc((2 * count + 1) * sizeof(*a->ends));
+ a->offsets= a->ends + count;
 }
 static void opendash(aac *a, uint64_t end) {
- uint64_t at = 0;
+ uint64_t at= 0;
  uint32_t size;
- const uint8_t *body = openmoov(a, &at, end) && find(a, &at, end, "sidx", &size) ? peek(a, at, size) : nullptr;
+ const uint8_t *body= openmoov(a, &at, end) && find(a, &at, end, "sidx", &size) ? peek(a, at, size) : nullptr;
  if(!body) return;
- strview s = {(const char *)body, size};
- const uint32_t gap = *body ? word(s, 24) : word(s, 16), count = word(s, *body ? 28 : 20) & 0xffff;
+ strview s= {(const char *)body, size};
+ const uint32_t gap= *body ? word(s, 24) : word(s, 16), count= word(s, *body ? 28 : 20) & 0xffff;
  reserve(a, count);
- s = cut(s, *body ? 32 : 24);
- *a->offsets = at + size + gap;
- for(size_t i = 0; i < count; ++i, s = cut(s, 12)) {
-  a->ends[i] = (i ? a->ends[i - 1] : a->lead) + word(s, 4);
-  a->offsets[i + 1] = a->offsets[i] + word(s, 0);
+ s= cut(s, *body ? 32 : 24);
+ *a->offsets= at + size + gap;
+ for(size_t i= 0; i < count; ++i, s= cut(s, 12)) {
+  a->ends[i]= (i ? a->ends[i - 1] : a->lead) + word(s, 4);
+  a->offsets[i + 1]= a->offsets[i] + word(s, 0);
  }
 }
 static void openhls(aac *a) {
  const uint64_t *ends;
- uint64_t at = 0;
+ uint64_t at= 0;
  size_t count;
- a->fail = a->io->ops->segments(a->io, &ends, &count);
- if(a->fail == mediaok) a->fail = a->io->ops->segment(a->io, SIZE_MAX, &a->data, &a->size);
+ a->fail= a->io->ops->segments(a->io, &ends, &count);
+ if(a->fail == mediaok) a->fail= a->io->ops->segment(a->io, SIZE_MAX, &a->data, &a->size);
  if(a->fail != mediaok || !openmoov(a, &at, a->size)) return;
  reserve(a, count);
- for(size_t i = 0; i < count; ++i) {
-  const uint64_t samples = (ends[i] * aacrates[a->rateindex] + 500'000) / 1'000'000;
-  a->ends[i] = i + 1 < count ? (samples + aacframe / 2) / aacframe * aacframe : samples;
+ for(size_t i= 0; i < count; ++i) {
+  const uint64_t samples= (ends[i] * aacrates[a->rateindex] + 500'000) / 1'000'000;
+  a->ends[i]= i + 1 < count ? (samples + aacframe / 2) / aacframe * aacframe : samples;
  }
 }
 static bool load(aac *a, size_t segment) {
- uint64_t at = 0;
+ uint64_t at= 0;
  uint32_t size;
- a->loaded = SIZE_MAX;
- a->unitcount = 0;
+ a->loaded= SIZE_MAX;
+ a->unitcount= 0;
  if(a->io->ops->segments) {
-  a->data = nullptr;
-  a->fail = a->io->ops->segment(a->io, segment, &a->data, &a->size);
+  a->data= nullptr;
+  a->fail= a->io->ops->segment(a->io, segment, &a->data, &a->size);
   if(a->fail != mediaok) return false;
  } else {
-  at = a->offsets[segment];
+  at= a->offsets[segment];
  }
- const uint8_t *body = find(a, &at, a->size, "moof", &size) ? peek(a, at, size) : nullptr;
+ const uint8_t *body= find(a, &at, a->size, "moof", &size) ? peek(a, at, size) : nullptr;
  if(!body) return false;
- const strview trun = box(box((strview){(const char *)body, size}, "traf"), "trun");
- const uint32_t flags = word(trun, 0), count = word(trun, 4), stride = 4U * (uint32_t)__builtin_popcount(flags & 0xf00);
- strview rows = cut(trun, 8U + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0));
- uint64_t offset = 0;
- for(uint32_t i = 0; i < count && rows.size >= stride; ++i, rows = cut(rows, stride)) {
-  const uint32_t bytes = word(rows, flags & 0x100 ? 4 : 0);
+ const strview trun= box(box((strview){(const char *)body, size}, "traf"), "trun");
+ const uint32_t flags= word(trun, 0), count= word(trun, 4), stride= 4U * (uint32_t)__builtin_popcount(flags & 0xf00);
+ strview rows= cut(trun, 8U + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0));
+ uint64_t offset= 0;
+ for(uint32_t i= 0; i < count && rows.size >= stride; ++i, rows= cut(rows, stride)) {
+  const uint32_t bytes= word(rows, flags & 0x100 ? 4 : 0);
   push(a, offset, bytes);
-  offset += bytes;
+  offset+= bytes;
  }
- at += size;
+ at+= size;
  if(!find(a, &at, a->size, "mdat", &size)) return false;
- a->base = at;
- a->loaded = segment;
+ a->base= at;
+ a->loaded= segment;
  return true;
 }
 static mstatus aacmore(void *state, float *out, int64_t *at, size_t *frames) {
- aac *a = state;
- const uint64_t sample = a->frame * aacframe;
- size_t k = a->loaded < a->count && a->loaded && sample >= a->ends[a->loaded - 1] ? a->loaded : 0;
+ aac *a= state;
+ const uint64_t sample= a->frame * aacframe;
+ size_t k= a->loaded < a->count && a->loaded && sample >= a->ends[a->loaded - 1] ? a->loaded : 0;
  while(k < a->count && sample >= a->ends[k]) ++k;
  if(k == a->count) return mediaeof;
  if(k != a->loaded && !load(a, k)) return a->fail;
- const size_t i = (sample - (k ? a->ends[k - 1] : 0)) / aacframe;
+ const size_t i= (sample - (k ? a->ends[k - 1] : 0)) / aacframe;
  if(i >= a->unitcount) return badmedia;
- const uint8_t *payload = peek(a, a->base + a->units[i].offset, a->units[i].size);
+ const uint8_t *payload= peek(a, a->base + a->units[i].offset, a->units[i].size);
  if(!payload) return a->fail;
- if(!a->decoder) a->decoder = aacnew(a->rateindex, a->channels);
+ if(!a->decoder) a->decoder= aacnew(a->rateindex, a->channels);
  aacdecode(a->decoder, payload, a->units[i].size, out);
  if(a->io->ops->segments && k + 1 < a->count && a->ends[k] - sample <= UINT64_C(3) * a->pcm.rate) a->io->ops->prefetch(a->io, k + 1);
- *at = (int64_t)(a->frame++ * aacframe) - (int64_t)a->lead;
- *frames = aacframe;
+ *at= (int64_t)(a->frame++ * aacframe) - (int64_t)a->lead;
+ *frames= aacframe;
  return mediaok;
 }
 static mstatus aacjump(void *state, uint64_t sample) {
- aac *a = state;
- const uint64_t frame = (a->lead + sample) / aacframe;
- a->frame = frame > 4 ? frame - 4 : 0;
- a->fail = mediaok;
+ aac *a= state;
+ const uint64_t frame= (a->lead + sample) / aacframe;
+ a->frame= frame > 4 ? frame - 4 : 0;
+ a->fail= mediaok;
  free(a->decoder);
- a->decoder = nullptr;
+ a->decoder= nullptr;
  return mediaok;
 }
 static mstatus aacopen(void *state, const demuxin *source, mediainfo *info) {
- aac *a = state;
- a->io = source->io;
- a->size = source->size;
+ aac *a= state;
+ a->io= source->io;
+ a->size= source->size;
  if(a->io->ops->segments) openhls(a);
  else opendash(a, source->size);
  if(a->fail != mediaok) return a->fail;
- a->pcm = (pcmfeed){.rate = aacrates[a->rateindex], .channels = a->channels, .most = (size_t)aacframe * a->channels, .jump = aacjump, .more = aacmore};
+ a->pcm= (pcmfeed){.rate= aacrates[a->rateindex], .channels= a->channels, .most= (size_t)aacframe * a->channels, .jump= aacjump, .more= aacmore};
  return pcmopen(&a->pcm, a->ends[a->count - 1] - a->lead, info);
 }
 static void aacclose(void *state) {
- aac *a = state;
+ aac *a= state;
  free(a->pcm.cache);
  free(a->decoder);
  free(a->ends);
  free(a->units);
  free(a->buf);
 }
-const demuxops aacops = {sizeof(aac), aacopen, aacclose, pcmseek, pcmnext};
+const demuxops aacops= {sizeof(aac), aacopen, aacclose, pcmseek, pcmnext};

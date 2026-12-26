@@ -12,17 +12,17 @@ static bool find(src *s, char *out) {
 }
 static jdoc *ask(src *s, const char *url) {
  char text[tokenmax + 1], header[tokenmax + 32];
- for(bool renew = false;; renew = true) {
+ for(bool renew= false;; renew= true) {
   if(!tokenget(s, &bearer, renew, text, find)) return nullptr;
   snprintf(header, sizeof(header), "Authorization: Bearer %s", text);
-  const strview headers[] = {textfrom(header), textfrom("Origin: https://music.apple.com")};
-  long code = 0;
-  jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = headers, .nheads = 2, .v6 = true}, &code);
+  const strview headers[]= {textfrom(header), textfrom("Origin: https://music.apple.com")};
+  long code= 0;
+  jdoc *doc= pulljson(s, (fetchreq){.url= textfrom(url), .headers= headers, .nheads= 2, .v6= true}, &code);
   if(doc || renew || (code != 401 && code != 403)) return doc;
  }
 }
 static strview artwork(jval *attributes, char out[1024]) {
- const strview url = jsonfield(jget(attributes, "artwork"), "url"), tail = after(url, "{w}x{h}");
+ const strview url= jsonfield(jget(attributes, "artwork"), "url"), tail= after(url, "{w}x{h}");
  if(!tail.size) return (strview){};
  snprintf(out, 1024, "%.*s600x600%.*s", (int)(url.size - tail.size - 7), url.data, (int)tail.size, tail.data);
  return textfrom(out);
@@ -32,47 +32,46 @@ static void songs(src *s, jval *items, size_t max) {
  size_t i, n;
  jval *item;
  jarreach(items, i, n, item) {
-  jval *a = jget(item, "attributes");
+  jval *a= jget(item, "attributes");
   if(s->list->count == max) break;
-  addsong(s, (trackref){.ident = jsonfield(item, "id"),
-                        .uri = jsonfield(a, "url"),
-                        .title = jsonfield(a, "name"),
-                        .author = jsonfield(a, "artistName"),
-                        .lenms = jsonint(a, "durationInMillis"),
-                        .arturl = artwork(a, art),
-                        .isrc = jsonfield(a, "isrc")});
+  addsong(s, (trackref){.ident= jsonfield(item, "id"),
+                        .uri= jsonfield(a, "url"),
+                        .title= jsonfield(a, "name"),
+                        .author= jsonfield(a, "artistName"),
+                        .lenms= jsonint(a, "durationInMillis"),
+                        .arturl= artwork(a, art),
+                        .isrc= jsonfield(a, "isrc")});
  }
 }
 bool appleload(src *s, strview id) {
  urlhost(&id);
- strview path = urlpath(&id);
- const strview store = textsplit(&path, '/'), kind = textsplit(&path, '/'), slug = textsplit(&path, '/'), picked = begins(id, "i=") ? id : after(id, "&i=");
- strview key = path.size ? path : slug, rest = picked;
+ strview path= urlpath(&id);
+ const strview store= textsplit(&path, '/'), kind= textsplit(&path, '/'), slug= textsplit(&path, '/'), picked= begins(id, "i=") ? id : after(id, "&i=");
+ strview key= path.size ? path : slug, rest= picked;
  texttake(&rest, "i=");
- const bool album = textis(kind, "album") && !rest.size, playlist = textis(kind, "playlist"), artist = textis(kind, "artist"), song = textis(kind, "song") || rest.size;
- if(rest.size) key = textsplit(&rest, '&');
+ const bool album= textis(kind, "album") && !rest.size, playlist= textis(kind, "playlist"), artist= textis(kind, "artist"), song= textis(kind, "song") || rest.size;
+ if(rest.size) key= textsplit(&rest, '&');
  if(!key.size || (!album && !playlist && !artist && !song)) return unsupported(s, "unsupported apple music link");
- const char *type = song ? "song" : album ? "album" : artist ? "artist" : "playlist";
+ const char *type= song ? "song" : album ? "album" : artist ? "artist" : "playlist";
  char url[1024], art[1024];
  snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/%.*s/%ss/%.*s%s", (int)store.size, store.data, type, (int)key.size, key.data,
           artist ? "?views=top-songs&limit[artists:top-songs]=50" : "");
- jdoc *doc = ask(s, url);
- jval *data = jget(jroot(doc), "data"), *item = jfirst(data), *a = jget(item, "attributes"),
-      *tracks = artist ? dig(item, "views", "top-songs") : dig(item, "relationships", "tracks");
- jval *items = jget(tracks, "data"), *total = jget(a, "trackCount");
- const strview by = jsonfield(a, album ? "artistName" : artist ? "name" : "curatorName");
+ jdoc *doc= ask(s, url);
+ jval *data= jget(jroot(doc), "data"), *item= jfirst(data), *a= jget(item, "attributes"), *tracks= artist ? dig(item, "views", "top-songs") : dig(item, "relationships", "tracks");
+ jval *items= jget(tracks, "data"), *total= jget(a, "trackCount");
+ const strview by= jsonfield(a, album ? "artistName" : artist ? "name" : "curatorName");
  begin(s, song ? loadtrack : loadlist);
  songs(s, song ? data : items, listmax);
- const listinfo info = {.kind = type, .hastotal = total, .alltracks = juintv(total), .ident = key, .uri = jsonfield(a, "url"), .arturl = artwork(a, art), .author = by};
+ const listinfo info= {.kind= type, .hastotal= total, .alltracks= juintv(total), .ident= key, .uri= jsonfield(a, "url"), .arturl= artwork(a, art), .author= by};
  addlist(s, jsonfield(a, "name"), info, s->list->count < jarrsize(items) || jget(tracks, "next"));
  jfree(doc);
  return doc;
 }
 bool applefind(src *s, strview query) {
  char url[2048];
- size_t n = (size_t)snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/us/search?types=songs&limit=%zu&term=", searchmax < 25 ? searchmax : 25);
+ size_t n= (size_t)snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/us/search?types=songs&limit=%zu&term=", searchmax < 25 ? searchmax : 25);
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
- jdoc *doc = ask(s, url);
+ jdoc *doc= ask(s, url);
  songs(s, dig(jroot(doc), "results", "songs", "data"), searchmax);
  jfree(doc);
  return doc;

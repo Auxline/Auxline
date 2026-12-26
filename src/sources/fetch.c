@@ -5,10 +5,10 @@
 #include <stddefer.h>
 #include <stdio.h>
 bool urlencode(char *output, size_t cap, size_t *length, strview input) {
- for(size_t i = 0; i < input.size; ++i) {
+ for(size_t i= 0; i < input.size; ++i) {
   if(cap - *length < 4) return false;
-  const unsigned char c = (unsigned char)input.data[i];
-  *length += (size_t)sprintf(output + *length, asciiword(c) || memchr("-_.~", c, 4) ? "%c" : "%%%02X", c);
+  const unsigned char c= (unsigned char)input.data[i];
+  *length+= (size_t)sprintf(output + *length, asciiword(c) || memchr("-_.~", c, 4) ? "%c" : "%%%02X", c);
  }
  return true;
 }
@@ -17,32 +17,32 @@ typedef struct progress {
  int step;
 } progress;
 static bool enough(const fetchreq *q, strview text, progress seen[2]) {
- bool all = q->htmlcount;
- for(size_t i = 0; i < q->htmlcount; ++i)
-  for(progress *p = &seen[i]; p->step < 2; ++p->step) {
-   const char *mark = p->step ? q->htmlparts[i].close : q->htmlparts[i].open;
-   const size_t size = strlen(mark);
-   const char *hit = memmem(text.data + p->at, text.size - p->at, mark, size);
+ bool all= q->htmlcount;
+ for(size_t i= 0; i < q->htmlcount; ++i)
+  for(progress *p= &seen[i]; p->step < 2; ++p->step) {
+   const char *mark= p->step ? q->htmlparts[i].close : q->htmlparts[i].open;
+   const size_t size= strlen(mark);
+   const char *hit= memmem(text.data + p->at, text.size - p->at, mark, size);
    if(!hit) {
-    if(text.size - p->at >= size) p->at = text.size - size + 1;
-    all = false;
+    if(text.size - p->at >= size) p->at= text.size - size + 1;
+    all= false;
     break;
    }
-   p->at = (size_t)(hit - text.data) + size;
+   p->at= (size_t)(hit - text.data) + size;
   }
  return all;
 }
 static webrc receive(const fetchreq *q, webconn *conn, int64_t until, httpreply *r) {
  if(q->want) {
-  const strview value = httpfind(&conn->head, q->want);
+  const strview value= httpfind(&conn->head, q->want);
   snprintf(q->got, q->gotmax, "%.*s", (int)value.size, value.data);
  }
- const bool packed = httphas(&conn->head, "Content-Encoding", "gzip");
- zip z = {};
- progress seen[2] = {};
+ const bool packed= httphas(&conn->head, "Content-Encoding", "gzip");
+ zip z= {};
+ progress seen[2]= {};
  for(;;) {
   strview part;
-  const webrc rc = webstep(conn, q->check, until, &part);
+  const webrc rc= webstep(conn, q->check, until, &part);
   if(rc != wcbody) return rc;
   if(packed) unzip(&z, part, r);
   else replyadd(r, part);
@@ -50,26 +50,26 @@ static webrc receive(const fetchreq *q, webconn *conn, int64_t until, httpreply 
  }
 }
 mstatus grab(const fetchreq *q, httpreply **body, long *httpcode, const char **why) {
- *body = nullptr;
- *httpcode = 0;
+ *body= nullptr;
+ *httpcode= 0;
  weburl url;
  urlparse(q->url, &url);
- url.net = q->net;
- bool accept = false;
- for(size_t i = 0; i < q->nheads; ++i) accept |= startsci(q->headers[i], "Accept:");
- const strview agent = q->agent.size ? q->agent : textfrom(useragent);
+ url.net= q->net;
+ bool accept= false;
+ for(size_t i= 0; i < q->nheads; ++i) accept|= startsci(q->headers[i], "Accept:");
+ const strview agent= q->agent.size ? q->agent : textfrom(useragent);
  char fields[512];
  snprintf(fields, sizeof(fields), "User-Agent: %.*s\r\nAccept-Encoding: gzip\r\n%s", (int)agent.size, agent.data, accept ? "" : "Accept: */*\r\n");
- const webreq ask = {.url = &url, .method = q->body.size ? "POST" : "GET", .fields = fields, .lines = q->headers, .count = q->nheads, .body = q->body};
- const int64_t now = monoms(), wait = q->waitms ? q->waitms : 10000;
- httpreply *reply = calloc(1, sizeof(*reply));
- webconn *conn = nullptr;
+ const webreq ask= {.url= &url, .method= q->body.size ? "POST" : "GET", .fields= fields, .lines= q->headers, .count= q->nheads, .body= q->body};
+ const int64_t now= monoms(), wait= q->waitms ? q->waitms : 10000;
+ httpreply *reply= calloc(1, sizeof(*reply));
+ webconn *conn= nullptr;
  defer webpark(&conn);
- webrc rc = webask(&conn, &ask, q->check, now + (wait < 5000 ? wait : 5000), now + wait);
- if(rc == wcheaders) rc = receive(q, conn, now + wait, reply);
+ webrc rc= webask(&conn, &ask, q->check, now + (wait < 5000 ? wait : 5000), now + wait);
+ if(rc == wcheaders) rc= receive(q, conn, now + wait, reply);
  if(rc == wcdone) {
-  *httpcode = conn->head.status;
-  *body = reply;
+  *httpcode= conn->head.status;
+  *body= reply;
   return mediaok;
  }
  replyfree(reply);

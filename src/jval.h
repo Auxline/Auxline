@@ -40,15 +40,15 @@ static inline bool jisarr(const jval *v) { return v && (v->tag & 15) == jarr; }
 static inline bool jisobj(const jval *v) { return v && (v->tag & 15) == jobj; }
 static inline uint64_t juintv(const jval *v) {
  if(!jisuint(v)) return 0;
- uint64_t n = 0;
- for(size_t i = 0; i < (v->tag >> 8 & 0xffffff); ++i) n = n * 10 + (uint64_t)(v->s[i] - '0');
+ uint64_t n= 0;
+ for(size_t i= 0; i < (v->tag >> 8 & 0xffffff); ++i) n= n * 10 + (uint64_t)(v->s[i] - '0');
  return n;
 }
 static inline int64_t jintv(const jval *v) {
  if(!jisint(v)) return 0;
- const bool neg = v->s[0] == '-';
- uint64_t n = 0;
- for(size_t i = neg; i < (v->tag >> 8 & 0xffffff); ++i) n = n * 10 + (uint64_t)(v->s[i] - '0');
+ const bool neg= v->s[0] == '-';
+ uint64_t n= 0;
+ for(size_t i= neg; i < (v->tag >> 8 & 0xffffff); ++i) n= n * 10 + (uint64_t)(v->s[i] - '0');
  return (int64_t)(neg ? 0 - n : n);
 }
 static inline int jinti(const jval *v) { return (int)jintv(v); }
@@ -62,26 +62,26 @@ static inline size_t jobjsize(const jval *v) { return jisobj(v) ? jlen(v) : 0; }
 static inline jval *jnext(const jval *v) { return v && v->tag >> 32 ? (jval *)((uintptr_t)v + (v->tag >> 32) * sizeof(jval)) : nullptr; }
 static inline jval *jfirst(const jval *v) { return v && (v->tag & 15) >= jarr && v->u ? (jval *)((uintptr_t)v + v->u * sizeof(jval)) : nullptr; }
 static inline jval *jlast(const jval *v) {
- jval *child = jfirst(v);
+ jval *child= jfirst(v);
  if(!child) return nullptr;
  if(jisobj(v)) {
-  while(jnext(child + 1)) child = jnext(child + 1);
+  while(jnext(child + 1)) child= jnext(child + 1);
   return child + 1;
  }
- while(jnext(child)) child = jnext(child);
+ while(jnext(child)) child= jnext(child);
  return child;
 }
 static inline jval *jarrat(const jval *v, size_t index) {
- jval *child = jfirst(v);
- while(child && index--) child = jnext(child);
+ jval *child= jfirst(v);
+ while(child && index--) child= jnext(child);
  return child;
 }
 static inline jval *jget(const jval *v, const char *key) {
  if(!jisobj(v)) return nullptr;
- const size_t len = strlen(key);
- for(jval *child = jfirst(v); child; child = jnext(child + 1))
+ const size_t len= strlen(key);
+ for(jval *child= jfirst(v); child; child= jnext(child + 1))
   if(jlen(child) == len && !memcmp(child->s, key, len)) return child + 1;
  return nullptr;
 }
 static inline bool jeq(const jval *a, const jval *b) { return jlen(a) == jlen(b) && !memcmp(a->s, b->s, jlen(a)); }
-#define jarreach(arr, idx, max, val) for((idx) = 0, (max) = jarrsize(arr), (val) = jfirst(arr); (idx) < (max); ++(idx), (val) = jnext(val))
+#define jarreach(arr, idx, max, val) for((idx)= 0, (max)= jarrsize(arr), (val)= jfirst(arr); (idx) < (max); ++(idx), (val)= jnext(val))

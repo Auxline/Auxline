@@ -9,45 +9,45 @@ typedef unsigned socklen_t;
 typedef unsigned short sa_family_t;
 typedef uint64_t eventfd_t;
 extern thread_local int errno;
-enum { EAGAIN = 11, ENOBUFS = 105, EINPROGRESS = 115 };
-enum { O_RDONLY = 0, O_WRONLY = 1, O_CREAT = 64, O_TRUNC = 512 };
-enum { CLOCK_REALTIME = 0, CLOCK_MONOTONIC = 1, CLOCK_PROCESS_CPUTIME_ID = 2, TIME_UTC = 1 };
-enum { SIGINT = 2, SIGPIPE = 13, SIGTERM = 15 };
+enum { EAGAIN= 11, ENOBUFS= 105, EINPROGRESS= 115 };
+enum { O_RDONLY= 0, O_WRONLY= 1, O_CREAT= 64, O_TRUNC= 512 };
+enum { CLOCK_REALTIME= 0, CLOCK_MONOTONIC= 1, CLOCK_PROCESS_CPUTIME_ID= 2, TIME_UTC= 1 };
+enum { SIGINT= 2, SIGPIPE= 13, SIGTERM= 15 };
 #define SIG_IGN ((void (*)(int))1)
-enum { RLIMIT_NOFILE = 7, AT_PAGESZ = 6 };
+enum { RLIMIT_NOFILE= 7, AT_PAGESZ= 6 };
 enum {
- AF_UNSPEC = 0,
- AF_INET = 2,
- AF_INET6 = 10,
- SOCK_STREAM = 1,
- SOCK_DGRAM = 2,
- SOCK_NONBLOCK = 2048,
- SOCK_CLOEXEC = 524288,
- SOL_SOCKET = 1,
- SO_REUSEADDR = 2,
- SO_ERROR = 4,
- SO_RCVBUF = 8,
- IPPROTO_TCP = 6,
- IPPROTO_IPV6 = 41,
- TCP_NODELAY = 1,
- IPV6_FREEBIND = 78,
- SOMAXCONN = 4096,
- INET6_ADDRSTRLEN = 46
+ AF_UNSPEC= 0,
+ AF_INET= 2,
+ AF_INET6= 10,
+ SOCK_STREAM= 1,
+ SOCK_DGRAM= 2,
+ SOCK_NONBLOCK= 2048,
+ SOCK_CLOEXEC= 524288,
+ SOL_SOCKET= 1,
+ SO_REUSEADDR= 2,
+ SO_ERROR= 4,
+ SO_RCVBUF= 8,
+ IPPROTO_TCP= 6,
+ IPPROTO_IPV6= 41,
+ TCP_NODELAY= 1,
+ IPV6_FREEBIND= 78,
+ SOMAXCONN= 4096,
+ INET6_ADDRSTRLEN= 46
 };
-enum { POLLIN = 1, POLLOUT = 4 };
+enum { POLLIN= 1, POLLOUT= 4 };
 enum {
- EPOLLIN = 1,
- EPOLLOUT = 4,
- EPOLLERR = 8,
- EPOLLHUP = 16,
- EPOLLRDHUP = 8192,
- EPOLL_CTL_ADD = 1,
- EPOLL_CTL_DEL = 2,
- EPOLL_CLOEXEC = 524288,
- EFD_NONBLOCK = 2048,
- EFD_CLOEXEC = 524288,
- TFD_CLOEXEC = 524288,
- TFD_TIMER_ABSTIME = 1
+ EPOLLIN= 1,
+ EPOLLOUT= 4,
+ EPOLLERR= 8,
+ EPOLLHUP= 16,
+ EPOLLRDHUP= 8192,
+ EPOLL_CTL_ADD= 1,
+ EPOLL_CTL_DEL= 2,
+ EPOLL_CLOEXEC= 524288,
+ EFD_NONBLOCK= 2048,
+ EFD_CLOEXEC= 524288,
+ TFD_CLOEXEC= 524288,
+ TFD_TIMER_ABSTIME= 1
 };
 #define EPOLLET (1u << 31)
 #define M_PI 3.14159265358979323846
@@ -113,10 +113,10 @@ typedef struct cnd { _Atomic unsigned seq; } cnd_t;
 typedef struct thread *thrd_t;
 typedef struct once { _Atomic int state; } once_flag;
 #define ONCE_FLAG_INIT {0}
-enum { thrd_success = 0 };
+enum { thrd_success= 0 };
 static inline int cpucount(const cpu_set_t *set) {
- int n = 0;
- for(int i = 0; i < 16; ++i) n += __builtin_popcountl(set->bits[i]);
+ int n= 0;
+ for(int i= 0; i < 16; ++i) n+= __builtin_popcountl(set->bits[i]);
  return n;
 }
 #define CPU_COUNT(set) cpucount(set)

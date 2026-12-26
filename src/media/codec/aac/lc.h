@@ -2,7 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-static constexpr uint32_t aacframe = 1024;
+static constexpr uint32_t aacframe= 1024;
 extern const uint32_t aacrates[13];
 typedef struct aacdec aacdec;
 [[nodiscard]] aacdec *aacnew(uint32_t rateindex, uint32_t channels);

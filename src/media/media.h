@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "fxnames.h"
 #include "../trackref.h"
 #include "../audio.h"
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
-static constexpr uint32_t envbins = 32, bandcount = 8;
+static constexpr uint32_t envbins= 32, bandcount= 8;
 typedef atomic_bool stopflag;
 typedef struct playid playid;
 typedef struct mediain mediain;
 typedef struct mediapipe mediapipe;
 typedef enum mstatus : uint8_t { mediaok, nosource, nomatch, badmedia, nonetwork, noaccess, nomemory, cancelled, timedout, mediaeof } mstatus;
 static inline mstatus blame(const char **why, mstatus status, const char *text) {
- *why = text;
+ *why= text;
  return status;
 }
 typedef struct frameview {

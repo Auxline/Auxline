@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "audio.h"
-#include "fxnames.h"
 #include "text.h"
 #include "config.h"
 #include <arpa/inet.h>
@@ -8,34 +7,34 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
-enum { most = 65536 };
+enum { most= 65536 };
 static char text[most];
 static bool fail(const char **error, const char *message) {
- *error = message;
+ *error= message;
  return false;
 }
 static size_t readfile(char *out) {
- const int file = open("auxline.conf", O_RDONLY);
+ const int file= open("auxline.conf", O_RDONLY);
  if(file < 0) return 0;
- const ssize_t size = read(file, out, most - 1);
+ const ssize_t size= read(file, out, most - 1);
  close(file);
  return (size_t)size;
 }
 static bool setflt(config *c, strview list, const char **error) {
- c->filters = 0;
+ c->filters= 0;
  while(list.size) {
-  const strview name = texttrim(textsplit(&list, ','));
-  size_t i = 0;
-  while(i < nfilters && !textis(name, fltnames[i])) ++i;
-  if(i == nfilters) return fail(error, "unknown filter in auxline.conf");
-  c->filters |= 1U << i;
+  const strview name= texttrim(textsplit(&list, ','));
+  size_t i= 0;
+  while(i < nflt && !textis(name, fltnames[i])) ++i;
+  if(i == nflt) return fail(error, "unknown filter in auxline.conf");
+  c->filters|= 1U << i;
  }
  return true;
 }
 static bool number(strview value, unsigned max, unsigned *out, const char **error) {
  uint64_t n;
  if(!asciiuint(value.data, value.size, 10, max, &n) || (max == opusbps && n < 32000)) return fail(error, "number out of range in auxline.conf");
- *out = (unsigned)n;
+ *out= (unsigned)n;
  return true;
 }
 static bool setblock(config *c, strview value, const char **error) {
@@ -43,67 +42,67 @@ static bool setblock(config *c, strview value, const char **error) {
  char ip[INET6_ADDRSTRLEN];
  struct in6_addr a;
  uint64_t bits;
- const strview first = textsplit(&value, '/');
+ const strview first= textsplit(&value, '/');
  snprintf(ip, sizeof(ip), "%.*s", (int)first.size, first.data);
  if(inet_pton(AF_INET6, ip, &a) != 1 || !asciiuint(value.data, value.size, 10, 63, &bits)) return fail(error, "ipv6 must be a block bigger than /64");
  memcpy(&c->net, &a, 8);
- c->net = be64toh(c->net);
- c->nets = UINT64_MAX >> bits;
+ c->net= be64toh(c->net);
+ c->nets= UINT64_MAX >> bits;
  return true;
 }
 static bool set(config *c, strview key, strview value, const char **error) {
- static const char *const levels[] = {"debug", "info", "warn", "error"}, *const keys[] = {"host", "password", "playback", "sources", "clients", "token", "arl", "dzkey"};
- for(size_t i = 0; i < _Countof(keys); ++i)
-  if(textis(key, keys[i])) return ((const char **)c)[i] = value.data, true;
- static const char *const nums[] = {"port", "search", "playlist", "bitrate", "fade"}, *const flags[] = {"oauth", "lyrics"};
- static const unsigned caps[] = {65535, 50, -1U, opusbps, -1U};
- for(size_t i = 0; i < _Countof(nums); ++i)
+ static const char *const levels[]= {"debug", "info", "warn", "error"}, *const keys[]= {"host", "password", "playback", "sources", "clients", "token", "arl", "dzkey"};
+ for(size_t i= 0; i < _Countof(keys); ++i)
+  if(textis(key, keys[i])) return ((const char **)c)[i]= value.data, true;
+ static const char *const nums[]= {"port", "search", "playlist", "bitrate", "fade"}, *const flags[]= {"oauth", "lyrics"};
+ static const unsigned caps[]= {65535, 50, -1U, opusbps, -1U};
+ for(size_t i= 0; i < _Countof(nums); ++i)
   if(textis(key, nums[i])) return number(value, caps[i], &c->port + i, error);
- for(size_t i = 0; i < _Countof(flags); ++i)
-  if(textis(key, flags[i])) return (&c->oauth)[i] = textis(value, "true"), true;
+ for(size_t i= 0; i < _Countof(flags); ++i)
+  if(textis(key, flags[i])) return (&c->oauth)[i]= textis(value, "true"), true;
  if(textis(key, "ipv6")) return setblock(c, value, error);
  if(textis(key, "filters")) return setflt(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");
- for(size_t i = 0; i < _Countof(levels); ++i)
-  if(textis(value, levels[i])) return c->level = (loglevel)i, true;
+ for(size_t i= 0; i < _Countof(levels); ++i)
+  if(textis(value, levels[i])) return c->level= (loglevel)i, true;
  return fail(error, "log must be debug, info, warn or error");
 }
 bool readconf(config *c, const char **error) {
- *c = (config){.host = "0.0.0.0",
-               .password = "youshallnotpass",
-               .sources = "youtube,spotify,applemusic,soundcloud,deezer,amazonmusic,bandcamp",
-               .clients = "visionos,cast,tv",
-               .token = "",
-               .playback = "",
-               .arl = "",
-               .dzkey = "",
-               .port = 2777,
-               .opuskbps = 128000,
-               .searchlimit = 20,
-               .listlimit = 100,
-               .fade = 250,
-               .filters = (1U << nfilters) - 1,
-               .level = loginfo};
- strview rest = {text, readfile(text)};
+ *c= (config){.host= "0.0.0.0",
+              .password= "youshallnotpass",
+              .sources= "youtube,spotify,applemusic,soundcloud,deezer,amazonmusic,bandcamp",
+              .clients= "visionos,cast,tv",
+              .token= "",
+              .playback= "",
+              .arl= "",
+              .dzkey= "",
+              .port= 2777,
+              .bitrate= 128000,
+              .searchlimit= 20,
+              .listlimit= 100,
+              .fade= 250,
+              .filters= (1U << nflt) - 1,
+              .level= loginfo};
+ strview rest= {text, readfile(text)};
  while(rest.size) {
-  strview value = texttrim(textsplit(&rest, '\n'));
+  strview value= texttrim(textsplit(&rest, '\n'));
   if(!value.size || begins(value, "//")) continue;
-  const strview key = texttrim(textsplit(&value, '='));
-  value = texttrim(value);
-  if(value.size > 1 && *value.data == '"' && value.data[value.size - 1] == '"') value = (strview){value.data + 1, value.size - 2};
+  const strview key= texttrim(textsplit(&value, '='));
+  value= texttrim(value);
+  if(value.size > 1 && *value.data == '"' && value.data[value.size - 1] == '"') value= (strview){value.data + 1, value.size - 2};
   if(!value.data) return fail(error, "lines in auxline.conf must be key = value");
-  text[value.data - text + (ptrdiff_t)value.size] = 0;
+  text[value.data - text + (ptrdiff_t)value.size]= 0;
   if(!set(c, key, value, error)) return false;
  }
  return true;
 }
 bool savetoken(const char *token) {
  char old[most];
- strview rest = {old, readfile(old)};
- const int file = open("auxline.conf", O_WRONLY | O_CREAT | O_TRUNC, 0o644);
+ strview rest= {old, readfile(old)};
+ const int file= open("auxline.conf", O_WRONLY | O_CREAT | O_TRUNC, 0o644);
  if(file < 0) return false;
  while(rest.size) {
-  const strview line = textsplit(&rest, '\n');
+  const strview line= textsplit(&rest, '\n');
   if(!begins(line, "token")) write(file, line.data, line.size), write(file, "\n", 1);
  }
  write(file, "token=", 6), write(file, token, strlen(token)), write(file, "\n", 1);

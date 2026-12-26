@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "opus.h"
-enum { nosamples = 120, nobands = 21 };
+enum { nosamples= 120, nobands= 21, nooverlap= 120 };
 struct nochannel {
  float old[nosamples];
  float z, energy[nobands];
@@ -30,3 +30,7 @@ struct nocelt {
 };
 void wbreset(struct nocelt *s);
 void wbdec48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels);
+void dctrun(const float *in, float *out, int n);
+void mdctinit(float *weights);
+void nomdct(const float *old, const float *in, float *coeff, int active);
+void unmdct(const float *x, float *pcm, float *tail, int n);

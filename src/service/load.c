@@ -19,16 +19,15 @@ typedef struct loadjob {
  char id[];
 } loadjob;
 static void addinfo(json *b, const results *load) {
- const listinfo *c = &load->list;
+ const listinfo *c= &load->list;
  const struct {
   const char *key;
   strview value;
- } fields[] = {
- {"kind", textfrom(c->kind ? c->kind : "")}, {"identifier", c->ident}, {"uri", c->uri}, {"artworkUrl", c->arturl}, {"author", c->author}, {"authorUrl", c->authorurl}};
+ } fields[]= {{"kind", textfrom(c->kind ? c->kind : "")}, {"identifier", c->ident}, {"uri", c->uri}, {"artworkUrl", c->arturl}, {"author", c->author}, {"authorUrl", c->authorurl}};
  add(b, "\"collection\":{\"sourceName\":");
  quote(b, c->srcname);
  add(b, ",\"loadedTracks\":%zu", load->count);
- for(size_t i = 0; i < _Countof(fields); ++i)
+ for(size_t i= 0; i < _Countof(fields); ++i)
   if(fields[i].value.size) pair(b, fields[i].key, fields[i].value);
  if(c->hastotal) add(b, ",\"totalTracks\":%" PRIu64, c->alltracks);
  add(b, ",\"partial\":%s", yes(load->partial));
@@ -46,7 +45,7 @@ static void addload(json *b, const results *load) {
   add(b, "}");
   return;
  }
- const bool playlist = load->type == loadlist;
+ const bool playlist= load->type == loadlist;
  if(playlist) {
   add(b, "{\"loadType\":\"playlist\",\"data\":{\"info\":{\"selectedTrack\":%d,\"name\":", load->selected);
   quote(b, load->list.name);
@@ -56,7 +55,7 @@ static void addload(json *b, const results *load) {
  } else {
   add(b, "{\"loadType\":\"search\",\"data\":[");
  }
- for(size_t i = 0; i < load->count; ++i) {
+ for(size_t i= 0; i < load->count; ++i) {
   if(i) add(b, ",");
   puttrack(b, &load->tracks[i], (strview){}, false, (strview){});
  }
@@ -73,25 +72,25 @@ static const char *errtext(mstatus status, const char *why) {
 }
 static char *logid(char *id) {
  if(strncmp(id, "https://", 8) && strncmp(id, "http://", 7)) return id;
- char *param = strpbrk(id, "?#");
+ char *param= strpbrk(id, "?#");
  while(param && (*param == '?' || *param == '&')) {
-  char *end = param + 1 + strcspn(param + 1, "&#");
-  if(strncmp(param + 1, "si=", 3) && strncmp(param + 1, "drli=", 5) && !(end - param == 8 && !strncmp(param + 1, "list=LM", 7))) param = end;
+  char *end= param + 1 + strcspn(param + 1, "&#");
+  if(strncmp(param + 1, "si=", 3) && strncmp(param + 1, "drli=", 5) && !(end - param == 8 && !strncmp(param + 1, "list=LM", 7))) param= end;
   else if(*end == '&') memmove(param + 1, end + 1, strlen(end + 1) + 1);
   else memmove(param, end, strlen(end) + 1);
  }
  return id;
 }
 static void work(job *j) {
- loadjob *l = (loadjob *)j;
- l->ran = !gaveup(&l->cancel);
- if(l->ran) l->status = catload(l->source, (strview){l->id, l->size}, &l->cancel, &l->found, &l->why);
+ loadjob *l= (loadjob *)j;
+ l->ran= !gaveup(&l->cancel);
+ if(l->ran) l->status= catload(l->source, (strview){l->id, l->size}, &l->cancel, &l->found, &l->why);
 }
 static void done(job *j) {
- loadjob *l = (loadjob *)j;
- const int64_t ms = monoms() - l->begun;
- const bool empty = l->status == nomatch || l->status == nosource;
- json b = {};
+ loadjob *l= (loadjob *)j;
+ const int64_t ms= monoms() - l->begun;
+ const bool empty= l->status == nomatch || l->status == nosource;
+ json b= {};
  ++*(l->ran ? &l->service->processed : &l->service->skipped);
  mettime(metresolve, ms);
  if(l->status == mediaok) logline(logdebug, "load", "%s · %zu track%s · %s", logid(l->id), l->found->count, l->found->count == 1 ? "" : "s", logms(ms).text);
@@ -113,14 +112,14 @@ void onload(Service *s, const wsreq *req, wsreply *reply) {
   return;
  }
  if(!cathit(id, &source)) {
-  json b = {};
+  json b= {};
   ++s->rejected;
   addload(&b, nullptr);
   replyjson(reply, &b);
   return;
  }
- loadjob *l = malloc(sizeof(*l) + id.size + 1);
- *l = (loadjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .source = source, .status = cancelled, .why = "load failed", .begun = monoms(), .size = id.size};
+ loadjob *l= malloc(sizeof(*l) + id.size + 1);
+ *l= (loadjob){.job= {.work= work, .done= done}, .service= s, .reply= reply, .source= source, .status= cancelled, .why= "load failed", .begun= monoms(), .size= id.size};
  textcopyz(l->id, id);
  ++s->accepted;
  replyquit(reply, gone, l);

@@ -14,33 +14,33 @@ static void hire(void) {
  ++workers;
 }
 static void staff(void) {
- const unsigned demand = queued - lazy + running;
+ const unsigned demand= queued - lazy + running;
  if(demand < workers || demand < 2) return;
- pressure = monoms();
+ pressure= monoms();
  if(demand > workers) hire();
 }
 static void enqueue(Deck *d) {
- deckline *line = d->hot ? &hot : &cold;
- d->busy = true;
- d->next = nullptr;
+ deckline *line= d->hot ? &hot : &cold;
+ d->busy= true;
+ d->next= nullptr;
  wakeoff(&d->signal);
- if(line->first) line->last->next = d;
- else line->first = d;
- line->last = d;
+ if(line->first) line->last->next= d;
+ else line->first= d;
+ line->last= d;
  ++queued;
 }
 static void nudge(wake *w, bool now) {
- Deck *d = (Deck *)w;
+ Deck *d= (Deck *)w;
  mtx_lock(&pool);
- const bool idle = !d->busy;
- now = now && (idle || d->lazy);
+ const bool idle= !d->busy;
+ now= now && (idle || d->lazy);
  if(idle) {
   enqueue(d);
-  d->lazy = true;
+  d->lazy= true;
   ++lazy;
  }
  if(now) {
-  d->lazy = false;
+  d->lazy= false;
   --lazy;
   staff();
  }
@@ -56,7 +56,7 @@ static bool await(void) {
   if(monoms() - pressure >= 5000) return false;
   struct timespec until;
   timespec_get(&until, TIME_UTC);
-  until.tv_sec += 5;
+  until.tv_sec+= 5;
   cnd_timedwait(&work, &pool, &until);
  }
  return true;
@@ -64,8 +64,8 @@ static bool await(void) {
 static plr *take(Deck *d) {
  if(!atomic_load_explicit(&d->pending, memory_order_relaxed)) return nullptr;
  mtx_lock(&d->lock);
- plr *next = atomic_exchange_explicit(&d->pending, nullptr, memory_order_acquire);
- d->rev = next->track ? next->srcrev : 0;
+ plr *next= atomic_exchange_explicit(&d->pending, nullptr, memory_order_acquire);
+ d->rev= next->track ? next->srcrev : 0;
  if(!deckquit(d)) atomic_store_explicit(&d->cancel, false, memory_order_release);
  mtx_unlock(&d->lock);
  return next;
@@ -74,39 +74,39 @@ static int worker(void *) {
 #ifdef __x86_64__
  __builtin_ia32_ldmxcsr(0x9fc0);
 #endif
- unsigned burst = 0;
+ unsigned burst= 0;
  mtx_lock(&pool);
  while(await()) {
-  deckline *line = hot.first && (!cold.first || burst < 8) ? &hot : &cold;
-  Deck *d = line->first;
-  line->first = d->next;
-  burst = line == &hot ? burst + 1 : 0;
-  lazy -= d->lazy;
+  deckline *line= hot.first && (!cold.first || burst < 8) ? &hot : &cold;
+  Deck *d= line->first;
+  line->first= d->next;
+  burst= line == &hot ? burst + 1 : 0;
+  lazy-= d->lazy;
   if(d->lazy && queued - 1 > lazy) staff(), cnd_signal(&work);
-  d->lazy = false;
+  d->lazy= false;
   --queued;
   ++running;
   mtx_unlock(&pool);
-  bool progress = true;
-  uint64_t seen = 0;
-  for(int i = 0; i < 12 && progress && !deckquit(d); ++i) {
-   seen = wakegen(&d->signal);
-   plr *next = take(d);
+  bool progress= true;
+  uint64_t seen= 0;
+  for(int i= 0; i < 12 && progress && !deckquit(d); ++i) {
+   seen= wakegen(&d->signal);
+   plr *next= take(d);
    if(next) deckapply(d, next);
-   else progress = deckstep(d);
+   else progress= deckstep(d);
   }
-  const bool over = deckquit(d);
+  const bool over= deckquit(d);
   if(over) deckclose(d);
   mtx_lock(&pool);
   --running;
   if(over) {
-   Service *service = d->service;
+   Service *service= d->service;
    atomic_store_explicit(&d->finished, true, memory_order_release);
    svcwake(service);
    continue;
   }
-  d->busy = false;
-  d->hot = d->started && d->pipe && !d->eof && d->status.ready && !d->now->paused;
+  d->busy= false;
+  d->hot= d->started && d->pipe && !d->eof && d->status.ready && !d->now->paused;
   if(!progress && wakearm(&d->signal, seen)) continue;
   enqueue(d);
   staff();
@@ -120,21 +120,21 @@ Deck *decknew(Service *service, strview user, plr *first) {
  mtx_lock(&pool);
  if(!workers) hire();
  mtx_unlock(&pool);
- Deck *d = calloc(1, sizeof(*d));
- d->signal.ready = nudge;
- d->service = service;
- d->tail = &d->events;
- d->rev = first->srcrev;
+ Deck *d= calloc(1, sizeof(*d));
+ d->signal.ready= nudge;
+ d->service= service;
+ d->tail= &d->events;
+ d->rev= first->srcrev;
  textcopyz(d->user, user);
  atomic_init(&d->lrcms, INT64_MAX);
- d->voice = vopen(&d->signal);
+ d->voice= vopen(&d->signal);
  atomic_init(&d->pending, first);
  wakeup(&d->signal, true);
  return d;
 }
 void decksync(Deck *d, plr *next) {
  mtx_lock(&d->lock);
- plr *old = atomic_exchange_explicit(&d->pending, next, memory_order_release);
+ plr *old= atomic_exchange_explicit(&d->pending, next, memory_order_release);
  if(!next->track || next->srcrev != d->rev) cancelnow(&d->cancel);
  mtx_unlock(&d->lock);
  plrfree(old);
@@ -143,7 +143,7 @@ void decksync(Deck *d, plr *next) {
 void deckstop(Deck *d, bool announce) {
  if(!d) return;
  mtx_lock(&d->lock);
- d->announce |= announce;
+ d->announce|= announce;
  atomic_store_explicit(&d->stopping, true, memory_order_release);
  cancelnow(&d->cancel);
  mtx_unlock(&d->lock);
@@ -160,43 +160,43 @@ void deckfree(Deck *d) {
  free(d);
 }
 void deckemit(Deck *d, const deckevent *e) {
- deckevent *event = malloc(sizeof(*event));
- *event = *e;
+ deckevent *event= malloc(sizeof(*event));
+ *event= *e;
  mtx_lock(&d->lock);
- event->who = d->now;
+ event->who= d->now;
  atomic_fetch_add_explicit(&d->now->refs, 1, memory_order_relaxed);
- *d->tail = event;
- d->tail = &event->next;
+ *d->tail= event;
+ d->tail= &event->next;
  mtx_unlock(&d->lock);
  if(e->kind != plrupdate) svcwake(d->service);
 }
 deckevent *deckevs(Deck *d) {
  mtx_lock(&d->lock);
- deckevent *events = d->events;
- d->events = nullptr;
- d->tail = &d->events;
+ deckevent *events= d->events;
+ d->events= nullptr;
+ d->tail= &d->events;
  mtx_unlock(&d->lock);
  return events;
 }
 void deckstuck(Deck *d, int64_t now) {
- int_fast64_t since = atomic_load_explicit(&d->waiting, memory_order_relaxed);
+ int_fast64_t since= atomic_load_explicit(&d->waiting, memory_order_relaxed);
  if(!since || now < since + 10000 || !atomic_compare_exchange_strong_explicit(&d->waiting, &since, 0, memory_order_relaxed, memory_order_relaxed)) return;
- deckemit(d, &(deckevent){.kind = trackjam, .posms = atomic_load_explicit(&d->sentms, memory_order_acquire)});
+ deckemit(d, &(deckevent){.kind= trackjam, .posms= atomic_load_explicit(&d->sentms, memory_order_acquire)});
 }
 void decklyric(Deck *d, int64_t posms) {
  if(d) atomic_store_explicit(&d->lrcms, posms, memory_order_relaxed);
 }
 bool deckpos(Deck *d, uint64_t gen, int64_t *posms) {
  mtx_lock(&d->lock);
- const bool current = d->now && d->now->trackgen == gen && !atomic_load_explicit(&d->pending, memory_order_relaxed);
- if(current) *posms = atomic_load_explicit(&d->sentms, memory_order_acquire);
+ const bool current= d->now && d->now->trackgen == gen && !atomic_load_explicit(&d->pending, memory_order_relaxed);
+ if(current) *posms= atomic_load_explicit(&d->sentms, memory_order_acquire);
  mtx_unlock(&d->lock);
  return current;
 }
 bool deckhang(const Deck *d) { return !atomic_load_explicit(&d->pending, memory_order_relaxed) && vclosed(d->voice); }
 bool deckmin(const Deck *d, uint64_t *sent, uint64_t *lost) {
- const uint64_t minute = atomic_load_explicit(&d->minute, memory_order_relaxed);
- *sent = minute >> 32;
- *lost = minute & UINT32_MAX;
+ const uint64_t minute= atomic_load_explicit(&d->minute, memory_order_relaxed);
+ *sent= minute >> 32;
+ *lost= minute & UINT32_MAX;
  return minute;
 }

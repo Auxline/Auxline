@@ -7,8 +7,8 @@
 #include "webcurl.h"
 #include "crypto.h"
 #include <threads.h>
-static constexpr int64_t slotns = 20'000'000;
-enum { slots = 8 };
+static constexpr int64_t slotns= 20'000'000;
+enum { slots= 8 };
 typedef struct vframe {
  struct vframe *next;
  int64_t endms;
@@ -46,7 +46,7 @@ struct vconn {
  char *identify, url[288];
 };
 static inline void warm(const void *at, size_t n) {
- for(size_t i = 0; i < n; i += 64) __builtin_prefetch((const char *)at + i, 1);
+ for(size_t i= 0; i < n; i+= 64) __builtin_prefetch((const char *)at + i, 1);
 }
 void vpoke(vconn *v);
 void vwatch(int fd, uint32_t events, vconn *v);

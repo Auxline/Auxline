@@ -19,54 +19,50 @@ typedef struct migjob {
  int64_t until, position;
 } migjob;
 static unsigned remote(migjob *m, bool patch, httpreply **out, int64_t until) {
- const strview password = textfrom(m->password);
- const webreq req = {.url = &m->url,
-                     .method = patch ? "PATCH" : "GET",
-                     .fields = "Content-Type: application/json\r\n",
-                     .lines = &password,
-                     .count = 1,
-                     .body = patch ? jsonview(&m->body) : (strview){}};
- const webcheck check = {.stop = stopping, .ctx = m->service};
+ const strview password= textfrom(m->password);
+ const webreq req= {
+ .url= &m->url, .method= patch ? "PATCH" : "GET", .fields= "Content-Type: application/json\r\n", .lines= &password, .count= 1, .body= patch ? jsonview(&m->body) : (strview){}};
+ const webcheck check= {.stop= stopping, .ctx= m->service};
  if(webask(&m->conn, &req, &check, until, until) != wcheaders) return 0;
  return webbody(m->conn, &check, out) == wcdone ? m->conn->head.status : 0;
 }
 static bool playing(const httpreply *reply, int64_t from) {
- jdoc *doc = jparse((const char *)reply->data, reply->size);
- jval *root = jroot(doc), *state = jget(root, "state");
- const bool ok = jisobj(jget(root, "track")) && jistrue(jget(state, "ready")) && jintv(jget(state, "position")) > from;
+ jdoc *doc= jparse((const char *)reply->data, reply->size);
+ jval *root= jroot(doc), *state= jget(root, "state");
+ const bool ok= jisobj(jget(root, "track")) && jistrue(jget(state, "ready")) && jintv(jget(state, "position")) > from;
  jfree(doc);
  return ok;
 }
 static void work(job *j) {
- migjob *m = (migjob *)j;
- const int64_t until = monoms() + 8000;
- const bool stage = m->phase == staging;
- httpreply *reply = nullptr;
- unsigned code = stage ? remote(m, false, &reply, until) : 404;
+ migjob *m= (migjob *)j;
+ const int64_t until= monoms() + 8000;
+ const bool stage= m->phase == staging;
+ httpreply *reply= nullptr;
+ unsigned code= stage ? remote(m, false, &reply, until) : 404;
  replyfree(reply);
- reply = nullptr;
- code = code == 404 ? remote(m, true, &reply, until) : 0;
+ reply= nullptr;
+ code= code == 404 ? remote(m, true, &reply, until) : 0;
  replyfree(reply);
- m->ok = stage && code == 200;
+ m->ok= stage && code == 200;
  while(!stage && code == 200 && !m->ok && monoms() < until) {
-  thrd_sleep(&(struct timespec){.tv_nsec = 250'000'000}, nullptr);
-  reply = nullptr;
-  code = remote(m, false, &reply, until);
-  m->ok = code == 200 && playing(reply, m->position);
+  thrd_sleep(&(struct timespec){.tv_nsec= 250'000'000}, nullptr);
+  reply= nullptr;
+  code= remote(m, false, &reply, until);
+  m->ok= code == 200 && playing(reply, m->position);
   replyfree(reply);
  }
  webpark(&m->conn);
 }
-static void done(job *j) { ((migjob *)j)->busy = false; }
+static void done(job *j) { ((migjob *)j)->busy= false; }
 static void launch(migjob *m, enum phase phase) {
- m->phase = phase;
- m->busy = true;
+ m->phase= phase;
+ m->busy= true;
  jobadd(m->service, &m->job);
 }
 void migend(Service *s, unsigned status, const char *text) {
- migjob *m = s->migjob;
+ migjob *m= s->migjob;
  if(!m) return;
- s->migjob = nullptr;
+ s->migjob= nullptr;
  replysend(m->reply, status, "application/json", textfrom(text));
  httpfree(m->conn);
  free(m->body.data);
@@ -104,45 +100,45 @@ static void addstart(json *b, const plr *p) {
  add(b, "}}");
 }
 static void change(Service *s, player *p, bool hangup) {
- plr *next = plrclone(p->now);
+ plr *next= plrclone(p->now);
  if(hangup) {
   plrvoice(next, nullptr);
-  next->vgen = ++s->vgens;
+  next->vgen= ++s->vgens;
  } else {
-  next->paused = true;
+  next->paused= true;
   ++next->pausegen;
  }
  plrcommit(s, p->owner, p, next);
 }
 void migtick(Service *s, int64_t now) {
- migjob *m = s->migjob;
+ migjob *m= s->migjob;
  if(!m || m->busy) return;
  if(!m->ok && (m->phase == staging || m->phase == starting)) {
   migend(s, 502,
          m->phase == staging ? "{\"error\":\"destination rejected preparation, source unchanged\"}" : "{\"error\":\"destination did not confirm playback, source left paused\"}");
   return;
  }
- const sess *c = sessfind(s, textfrom(m->session));
- player *p = plrfind(s, c, textfrom(m->guild));
- const plr *live = p ? p->now : nullptr;
- const bool cut = m->phase == detaching || m->phase == starting;
+ const sess *c= sessfind(s, textfrom(m->session));
+ player *p= plrfind(s, c, textfrom(m->guild));
+ const plr *live= p ? p->now : nullptr;
+ const bool cut= m->phase == detaching || m->phase == starting;
  if(!live || !live->track || live->srcrev != m->rev || live->seekgen != m->seekgen || (cut ? live->voice != nullptr : !live->voice || live->vgen != m->vgen)) {
   migend(s, 409, "{\"error\":\"source player changed during migration\"}");
   return;
  }
  switch(m->phase) {
  case staging:
-  m->phase = pausing;
-  m->until = now + 3000;
+  m->phase= pausing;
+  m->until= now + 3000;
   change(s, p, false);
   return;
  case pausing:
   if(live->playing && now < m->until) return;
   free(m->body.data);
-  m->body = (json){};
-  m->position = live->posms;
-  m->phase = detaching;
-  m->until = now + 3000;
+  m->body= (json){};
+  m->position= live->posms;
+  m->phase= detaching;
+  m->until= now + 3000;
   addstart(&m->body, live);
   if(live->playing) migend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
   else change(s, p, true);
@@ -153,7 +149,7 @@ void migtick(Service *s, int64_t now) {
   return;
  case starting: break;
  }
- json b = {};
+ json b= {};
  add(&b, "{\"op\":\"event\",\"type\":\"PlayerMigratedEvent\",\"guildId\":\"%s\",\"node\":", m->guild);
  quote(&b, textfrom(m->node));
  add(&b, ",\"sessionId\":\"%s\"}", m->target);
@@ -162,12 +158,12 @@ void migtick(Service *s, int64_t now) {
  migend(s, 204, "");
 }
 bool migbusy(const Service *s, const sess *c, strview guild) {
- const migjob *m = s->migjob;
+ const migjob *m= s->migjob;
  return m && !strcmp(m->session, c->id) && textis(guild, m->guild);
 }
 void miggo(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply) {
- const player *p = plrfind(s, c, guild);
- const plr *live = p ? p->now : nullptr;
+ const player *p= plrfind(s, c, guild);
+ const plr *live= p ? p->now : nullptr;
  if(s->migjob) {
   replybad(reply, 409, "migration in progress", req->path);
   return;
@@ -176,10 +172,10 @@ void miggo(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply)
   replybad(reply, live ? 409 : 404, live ? "player must be playing a seekable track" : "player not found", req->path);
   return;
  }
- jdoc *doc = jsonbody(req->body);
- jval *root = jroot(doc);
- const char *node = jstrv(jget(root, "node")), *target = jstrv(jget(root, "sessionId")), *password = jstrv(jget(root, "password"));
- migjob *m = node && target && password ? calloc(1, sizeof(*m)) : nullptr;
+ jdoc *doc= jsonbody(req->body);
+ jval *root= jroot(doc);
+ const char *node= jstrv(jget(root, "node")), *target= jstrv(jget(root, "sessionId")), *password= jstrv(jget(root, "password"));
+ migjob *m= node && target && password ? calloc(1, sizeof(*m)) : nullptr;
  if(!m || !urlparse(textfrom(node), &m->url)) {
   jfree(doc);
   free(m);
@@ -193,13 +189,13 @@ void miggo(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply)
  snprintf(m->url.target, sizeof(m->url.target), "%.3s/sessions/%s/players/%s", req->path.data, m->target, live->guild);
  memcpy(m->session, c->id, sizeof(c->id));
  memcpy(m->guild, live->guild, sizeof(m->guild));
- m->job = (job){.work = work, .done = done};
- m->service = s;
- m->reply = reply;
- m->rev = live->srcrev;
- m->vgen = live->vgen;
- m->seekgen = live->seekgen;
+ m->job= (job){.work= work, .done= done};
+ m->service= s;
+ m->reply= reply;
+ m->rev= live->srcrev;
+ m->vgen= live->vgen;
+ m->seekgen= live->seekgen;
  addset(&m->body, live);
- s->migjob = m;
+ s->migjob= m;
  launch(m, staging);
 }

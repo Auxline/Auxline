@@ -2,7 +2,7 @@
 #pragma once
 #include "../media.h"
 #include "vec.h"
-static constexpr int vibsize = 192, verblines = 4, hop = 1200, overlap = 240;
+static constexpr int vibsize= 192, verblines= 4, hop= 1200, overlap= 240;
 typedef struct lfo {
  double phase;
  float hz, depth;

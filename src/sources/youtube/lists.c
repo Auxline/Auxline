@@ -2,8 +2,8 @@
 #include "youtube.h"
 #include <stdio.h>
 static void keep(strview *text, char out[1024]) {
- if(text->size > 1023) text->size = 1023;
- if(text->data != out) *text = textcopyz(out, *text);
+ if(text->size > 1023) text->size= 1023;
+ if(text->data != out) *text= textcopyz(out, *text);
 }
 typedef struct progress {
  strview video;
@@ -13,7 +13,7 @@ typedef struct progress {
  char more[2048];
 } progress;
 static void oncommand(jval *command, progress *p) {
- const strview token = jsonfield(jget(command, "continuationCommand"), "token");
+ const strview token= jsonfield(jget(command, "continuationCommand"), "token");
  size_t i, n;
  jval *item;
  if(token.size < sizeof(p->more) && !*p->more) textcopyz(p->more, token);
@@ -24,48 +24,48 @@ static void entries(src *s, jval *items, progress *p) {
  size_t i, n;
  jval *item;
  jarreach(items, i, n, item) {
-  jval *next = jget(item, "continuationItemRenderer"), *section = dig(item, "itemSectionRenderer", "contents");
+  jval *next= jget(item, "continuationItemRenderer"), *section= dig(item, "itemSectionRenderer", "contents");
   entries(s, section, p);
   oncommand(jget(next, "continuationEndpoint"), p);
   oncommand(dig(next, "button", "buttonRenderer", "command"), p);
   oncommand(dig(item, "continuationItemViewModel", "continuationCommand", "innertubeCommand"), p);
-  jval *video = jget(item, p->mix ? "playlistPanelVideoRenderer" : "playlistVideoRenderer"), *lockup = jget(item, "lockupViewModel");
+  jval *video= jget(item, p->mix ? "playlistPanelVideoRenderer" : "playlistVideoRenderer"), *lockup= jget(item, "lockupViewModel");
   if(!video && !lockup) continue;
-  const bool ok = ytvideo(video, &t) || ytlockup(lockup, &t);
+  const bool ok= ytvideo(video, &t) || ytlockup(lockup, &t);
   if(p->mix && ok && hasid(s->list, t.id)) continue;
   if(!ok || s->list->count == listmax) {
-   p->partial = true;
+   p->partial= true;
    continue;
   }
   if(p->picked < 0 && textequal(t.id, p->video)) {
-   p->picked = (int32_t)s->list->count;
-   if(p->posms < t.lenms) t.posms = p->posms;
+   p->picked= (int32_t)s->list->count;
+   if(p->posms < t.lenms) t.posms= p->posms;
   }
   ytadd(s, &t);
-  p->lenms += t.lenms;
+  p->lenms+= t.lenms;
  }
 }
 bool ytlist(src *s, strview id, strview video, int64_t posms) {
- progress p = {.video = video, .posms = posms, .picked = -1, .mix = begins(id, "RD") && !begins(id, "RDCL")};
+ progress p= {.video= video, .posms= posms, .picked= -1, .mix= begins(id, "RD") && !begins(id, "RDCL")};
  char browse[256], uri[256], nametext[1024], authorbuf[1024];
  snprintf(browse, sizeof(browse), "VL%.*s", (int)id.size, id.data);
- jdoc *doc = p.mix ? ytask(s, ytweb, "next", "playlistId", id, nullptr, video) : ytask(s, ytweb, "browse", "browseId", textfrom(browse), nullptr, (strview){});
+ jdoc *doc= p.mix ? ytask(s, ytweb, "next", "playlistId", id, nullptr, video) : ytask(s, ytweb, "browse", "browseId", textfrom(browse), nullptr, (strview){});
  if(!doc) return false;
- jval *root = jroot(doc), *panel = dig(root, "contents", "twoColumnWatchNextResults", "playlist", "playlist"), *meta = dig(root, "metadata", "playlistMetadataRenderer");
- jval *tab = yttab(dig(root, "contents", "twoColumnBrowseResultsRenderer", "tabs")), *list = ytfind(tab, "playlistVideoListRenderer"),
-      *header = dig(root, "header", "playlistHeaderRenderer");
- strview name = jsonfield(p.mix ? panel : meta, "title"), author = yttext(jget(header, "ownerText"), authorbuf);
- if(!name.size) name = yttext(jget(p.mix ? panel : header, "title"), nametext);
- if(!name.size) name = textfrom("youtube playlist");
- if(!author.size) author = jsonfield(meta, "ownerName");
+ jval *root= jroot(doc), *panel= dig(root, "contents", "twoColumnWatchNextResults", "playlist", "playlist"), *meta= dig(root, "metadata", "playlistMetadataRenderer");
+ jval *tab= yttab(dig(root, "contents", "twoColumnBrowseResultsRenderer", "tabs")), *list= ytfind(tab, "playlistVideoListRenderer"),
+      *header= dig(root, "header", "playlistHeaderRenderer");
+ strview name= jsonfield(p.mix ? panel : meta, "title"), author= yttext(jget(header, "ownerText"), authorbuf);
+ if(!name.size) name= yttext(jget(p.mix ? panel : header, "title"), nametext);
+ if(!name.size) name= textfrom("youtube playlist");
+ if(!author.size) author= jsonfield(meta, "ownerName");
  keep(&name, nametext);
  keep(&author, authorbuf);
  begin(s, loadlist);
  entries(s, p.mix ? jget(panel, "contents") : list ? jget(list, "contents") : dig(tab, "sectionListRenderer", "contents"), &p);
- for(int page = 0; doc && *p.more && page < 3 && s->list->count < listmax; ++page) {
+ for(int page= 0; doc && *p.more && page < 3 && s->list->count < listmax; ++page) {
   jfree(doc);
-  doc = ytask(s, ytweb, "browse", "continuation", textfrom(p.more), nullptr, (strview){});
-  *p.more = 0;
+  doc= ytask(s, ytweb, "browse", "continuation", textfrom(p.more), nullptr, (strview){});
+  *p.more= 0;
   entries(s, jget(ytfind(jroot(doc), "appendContinuationItemsAction"), "continuationItems"), &p);
  }
  jfree(doc);
@@ -73,8 +73,8 @@ bool ytlist(src *s, strview id, strview video, int64_t posms) {
  if(!s->list->count) return unsupported(s, "no available youtube playlist tracks");
  if(p.mix) snprintf(uri, sizeof(uri), "https://www.youtube.com/watch?v=%.*s&list=%.*s", (int)video.size, video.data, (int)id.size, id.data);
  else snprintf(uri, sizeof(uri), "https://www.youtube.com/playlist?list=%.*s", (int)id.size, id.data);
- s->list->selected = p.picked;
- addlist(s, name, (listinfo){.kind = p.mix ? "mix" : "playlist", .haslen = true, .knownms = (uint64_t)p.lenms, .ident = id, .uri = textfrom(uri), .author = author},
+ s->list->selected= p.picked;
+ addlist(s, name, (listinfo){.kind= p.mix ? "mix" : "playlist", .haslen= true, .knownms= (uint64_t)p.lenms, .ident= id, .uri= textfrom(uri), .author= author},
          p.partial || *p.more);
  return true;
 }
@@ -86,27 +86,27 @@ static jval *shelfof(jval *content, const char *name) {
 }
 bool ytalbum(src *s, strview id) {
  char nametext[1024], authorbuf[1024], label[1024], uri[256];
- jdoc *doc = ytask(s, ytremix, "browse", "browseId", id, nullptr, (strview){});
+ jdoc *doc= ytask(s, ytremix, "browse", "browseId", id, nullptr, (strview){});
  if(!doc) return false;
- jval *layout = dig(jroot(doc), "contents", "twoColumnBrowseResultsRenderer"), *header = shelfof(yttab(jget(layout, "tabs")), "musicResponsiveHeaderRenderer");
- const strview name = yttext(jget(header, "title"), nametext), author = yttext(jget(header, "straplineTextOne"), authorbuf),
-               art = ytimage(dig(header, "thumbnail", "musicThumbnailRenderer", "thumbnail"));
- strview type = yttext(jget(header, "subtitle"), label);
+ jval *layout= dig(jroot(doc), "contents", "twoColumnBrowseResultsRenderer"), *header= shelfof(yttab(jget(layout, "tabs")), "musicResponsiveHeaderRenderer");
+ const strview name= yttext(jget(header, "title"), nametext), author= yttext(jget(header, "straplineTextOne"), authorbuf),
+               art= ytimage(dig(header, "thumbnail", "musicThumbnailRenderer", "thumbnail"));
+ strview type= yttext(jget(header, "subtitle"), label);
  size_t seen, i;
- uint64_t length = 0;
+ uint64_t length= 0;
  jval *item;
  begin(s, loadlist);
  jarreach(jget(shelfof(jget(layout, "secondaryContents"), "musicShelfRenderer"), "contents"), i, seen, item) {
   song t;
   if(s->list->count == listmax || !ytrow(jget(item, "musicResponsiveListItemRenderer"), &t)) continue;
-  if(!t.author.size) t.author = author.size ? author : textfrom("unknown artist");
-  if(!t.artwork.size) t.artwork = art;
+  if(!t.author.size) t.author= author.size ? author : textfrom("unknown artist");
+  if(!t.artwork.size) t.artwork= art;
   ytadd(s, &t);
-  length += (uint64_t)t.lenms;
+  length+= (uint64_t)t.lenms;
  }
  snprintf(uri, sizeof(uri), "https://music.youtube.com/browse/%.*s", (int)id.size, id.data);
- const char *kind = textis(ytbullet(&type), "Album") ? "album" : nullptr;
- addlist(s, name, (listinfo){.kind = kind, .haslen = true, .knownms = length, .ident = id, .uri = textfrom(uri), .arturl = art, .author = author}, s->list->count < seen);
+ const char *kind= textis(ytbullet(&type), "Album") ? "album" : nullptr;
+ addlist(s, name, (listinfo){.kind= kind, .haslen= true, .knownms= length, .ident= id, .uri= textfrom(uri), .arturl= art, .author= author}, s->list->count < seen);
  jfree(doc);
  return s->list->count || unsupported(s, "no available youtube music album tracks");
 }
@@ -115,37 +115,37 @@ static void queueup(src *s, jval *panel, strview skip, strview author, strview a
  size_t i, n;
  jval *item;
  jarreach(jget(panel, "contents"), i, n, item) {
-  jval *node = jget(item, "playlistPanelVideoRenderer");
+  jval *node= jget(item, "playlistPanelVideoRenderer");
   song t;
   if(s->list->count == max || !ytvideo(node, &t) || jget(node, "unplayableText")) {
-   *partial = true;
+   *partial= true;
    continue;
   }
   if(textequal(t.id, skip) || hasid(s->list, t.id)) continue;
-  const strview named = ytartists(dig(node, "longBylineText", "runs"), text);
-  strview byline = t.author;
-  t.author = named.size ? named : ytbullet(&byline);
-  if(!t.author.size) t.author = author;
-  if(!t.artwork.size) t.artwork = art;
-  t.music = true;
+  const strview named= ytartists(dig(node, "longBylineText", "runs"), text);
+  strview byline= t.author;
+  t.author= named.size ? named : ytbullet(&byline);
+  if(!t.author.size) t.author= author;
+  if(!t.artwork.size) t.artwork= art;
+  t.music= true;
   ytadd(s, &t);
  }
 }
 static bool queue(src *s, strview playlist, const char *params, strview video, strview skip, strview author, strview art, size_t max, bool *partial) {
  char more[2048];
- jdoc *doc = ytask(s, ytremix, "next", "playlistId", playlist, params, video);
- jval *panel = ytfind(jroot(doc), "playlistPanelRenderer");
- for(int page = 0; doc; ++page) {
+ jdoc *doc= ytask(s, ytremix, "next", "playlistId", playlist, params, video);
+ jval *panel= ytfind(jroot(doc), "playlistPanelRenderer");
+ for(int page= 0; doc; ++page) {
   queueup(s, panel, skip, author, art, max, partial);
-  const strview token = jsonfield(jget(jfirst(jget(panel, "continuations")), "nextRadioContinuationData"), "continuation");
+  const strview token= jsonfield(jget(jfirst(jget(panel, "continuations")), "nextRadioContinuationData"), "continuation");
   if(!token.size || token.size >= sizeof(more) || page == 3 || s->list->count >= (skip.size ? 1 : max)) {
-   *partial |= token.size;
+   *partial|= token.size;
    break;
   }
   textcopyz(more, token);
   jfree(doc);
-  doc = ytask(s, ytremix, "next", "continuation", textfrom(more), nullptr, (strview){});
-  panel = dig(jroot(doc), "continuationContents", "playlistPanelContinuation");
+  doc= ytask(s, ytremix, "next", "continuation", textfrom(more), nullptr, (strview){});
+  panel= dig(jroot(doc), "continuationContents", "playlistPanelContinuation");
  }
  jfree(doc);
  return doc && (s->list->count || unsupported(s, "no available youtube music queue tracks"));
@@ -159,15 +159,15 @@ bool ytrelated(src *s, strview video) {
 }
 bool ytartist(src *s, strview channel, bool radio) {
  char nametext[1024], arttext[1024], idtext[1024], listtext[1024], paramstr[1024], vidtext[1024], uri[96], title[1100];
- jdoc *doc = ytask(s, ytremix, "browse", "browseId", channel, nullptr, (strview){});
+ jdoc *doc= ytask(s, ytremix, "browse", "browseId", channel, nullptr, (strview){});
  if(!doc) return false;
- jval *headers = jget(jroot(doc), "header"), *header = jget(headers, "musicImmersiveHeaderRenderer");
- if(!header) header = jget(headers, "musicResponsiveHeaderRenderer");
- jval *go = dig(header, radio ? "startRadioButton" : "playButton", "buttonRenderer", "navigationEndpoint"), *watch = jget(go, "watchEndpoint");
- if(!watch) watch = jget(go, "watchPlaylistEndpoint");
- strview name = yttext(jget(header, "title"), nametext), art = ytimage(dig(header, "thumbnail", "musicThumbnailRenderer", "thumbnail")),
-         id = jsonfield(dig(header, "subscriptionButton", "subscribeButtonRenderer"), "channelId");
- strview list = jsonfield(watch, "playlistId"), params = jsonfield(watch, "params"), video = jsonfield(watch, "videoId");
+ jval *headers= jget(jroot(doc), "header"), *header= jget(headers, "musicImmersiveHeaderRenderer");
+ if(!header) header= jget(headers, "musicResponsiveHeaderRenderer");
+ jval *go= dig(header, radio ? "startRadioButton" : "playButton", "buttonRenderer", "navigationEndpoint"), *watch= jget(go, "watchEndpoint");
+ if(!watch) watch= jget(go, "watchPlaylistEndpoint");
+ strview name= yttext(jget(header, "title"), nametext), art= ytimage(dig(header, "thumbnail", "musicThumbnailRenderer", "thumbnail")),
+         id= jsonfield(dig(header, "subscriptionButton", "subscribeButtonRenderer"), "channelId");
+ strview list= jsonfield(watch, "playlistId"), params= jsonfield(watch, "params"), video= jsonfield(watch, "videoId");
  keep(&name, nametext);
  keep(&art, arttext);
  keep(&id, idtext);
@@ -176,15 +176,14 @@ bool ytartist(src *s, strview channel, bool radio) {
  keep(&video, vidtext);
  jfree(doc);
  if(!name.size || !list.size) return unsupported(s, "unsupported youtube music artist");
- bool partial = false;
+ bool partial= false;
  begin(s, loadlist);
  if(!queue(s, list, params.data, video, (strview){}, name, art, listmax, &partial)) return false;
  snprintf(uri, sizeof(uri), "https://music.youtube.com/channel/%.*s", (int)id.size, id.data);
  snprintf(title, sizeof(title), "%.*s%s", (int)name.size, name.data, radio ? " - radio" : " - top tracks");
  addlist(
  s, textfrom(title),
- (listinfo){
- .kind = radio ? "radio" : "artist", .ident = radio ? list : channel, .author = name, .arturl = art, .authorurl = textfrom(uri), .uri = radio ? (strview){} : textfrom(uri)},
+ (listinfo){.kind= radio ? "radio" : "artist", .ident= radio ? list : channel, .author= name, .arturl= art, .authorurl= textfrom(uri), .uri= radio ? (strview){} : textfrom(uri)},
  partial);
  return true;
 }
