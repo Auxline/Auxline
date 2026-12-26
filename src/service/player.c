@@ -9,34 +9,34 @@
 #include "service.h"
 #include "voice.h"
 #include <stddefer.h>
-player *playerfind(Service *s, const sess *c, strview guild) {
+player *plrfind(Service *s, const sess *c, strview guild) {
  player *p = s->players;
  while(p && (p->owner != c || !p->now || !textis(guild, p->now->guild))) p = p->next;
  return p;
 }
-void playerdrop(player *p, bool announce) {
+void plrdrop(player *p, bool announce) {
  plrfree(p->now);
  p->now = nullptr;
- lyricsfree(p->lyrics);
+ lrcfree(p->lyrics);
  p->lyrics = nullptr;
  p->advance = false;
  deckstop(p->deck, announce);
 }
-static void addstate(json *b, const plr *p) {
+static void addstate(json *b, const plr *p, int64_t at) {
  add(b, "{\"connected\":%s,\"ready\":%s,\"encrypting\":%s,\"ping\":%" PRId64 ",\"position\":%" PRId64 ",\"time\":%" PRId64, yes(p->status.ready), yes(p->status.ready),
-     yes(p->status.waitdave), p->status.ping_ms, p->position_ms, wall_ms());
+     yes(p->status.waitdave), p->status.pingms, p->posms, at);
 }
-void addplayer(json *b, const plr *p) {
- const voicestate *v = p->voice ? p->voice : &(const voicestate){};
+void addplr(json *b, const plr *p) {
+ const vstate *v = p->voice ? p->voice : &(const vstate){};
  add(b, "{\"filters\":");
- addfilters(b, &p->filters);
+ addflt(b, &p->filters);
  add(b, ",\"guildId\":\"%s\",\"paused\":%s,\"audioLevels\":%s,\"state\":", p->guild, yes(p->paused), yes(p->audiolevels));
- addstate(b, p);
+ addstate(b, p, wallms());
  add(b, "},\"track\":");
  if(p->track) {
   trackref track = p->track->view;
-  track.position_ms = p->position_ms;
-  writetrack(b, &track, (strview){}, true, p->userdata);
+  track.posms = p->posms;
+  puttrack(b, &track, (strview){}, true, p->userdata);
  } else {
   add(b, "null");
  }
@@ -48,32 +48,32 @@ void addplayer(json *b, const plr *p) {
  pair(b, "token", v->token);
  add(b, "},\"volume\":%d}", p->volume);
 }
-static void pushstate(Service *s, const player *p, int64_t sentat) {
+static void pushstate(Service *s, const player *p, int64_t sentat, int64_t at) {
  const plr *now = p->now;
- if(!now || !p->owner || !p->owner->connection) return;
+ if(!now || !p->owner || !p->owner->connid) return;
  json b = {};
  add(&b, "{\"op\":\"playerUpdate\",\"guildId\":\"%s\",\"state\":", now->guild);
- addstate(&b, now);
+ addstate(&b, now, at);
  if(sentat) {
-  const double rate = now->paused || !now->playing ? 0 : now->filters.present & 1U << timefilter ? (double)now->filters.timescale.speed * (double)now->filters.timescale.rate : 1;
+  const double rate = now->paused || !now->playing ? 0 : now->filters.present & 1U << timeflt ? (double)now->filters.timescale.speed * (double)now->filters.timescale.rate : 1;
   add(&b, ",\"sentAt\":%" PRId64 ",\"rate\":%.9g", sentat, rate);
  }
  add(&b, "}}");
  deliver(s, p->owner, &b);
 }
-void commitplayer(Service *s, sess *c, player *p, plr *next) {
+void plrcommit(Service *s, sess *c, player *p, plr *next) {
  if(!p) {
   p = calloc(1, sizeof(*p));
   p->next = s->players;
   p->owner = c;
   s->players = p;
  }
- if(!p->now || p->now->voicegen != next->voicegen) p->ready = false;
+ if(!p->now || p->now->vgen != next->vgen) p->ready = false;
  plrfree(p->now);
  p->now = next;
- pushstate(s, p, 0);
- if(p->deck) deckupdate(p->deck, plrclone(next));
- else if(next->voice) p->deck = deckcreate(s, textfrom(c->user), plrclone(next));
+ pushstate(s, p, 0, wallms());
+ if(p->deck) decksync(p->deck, plrclone(next));
+ else if(next->voice) p->deck = decknew(s, textfrom(c->user), plrclone(next));
 }
 static bool ranged(jval *root, const char *key, int min, int max, int *out) {
  jval *value = jget(root, key);
@@ -88,7 +88,7 @@ static bool flag(jval *root, const char *key, bool *out) {
 }
 static bool settrack(plr *p, jval *track) {
  const strview encoded = jsonfield(track, "encoded");
- trackref *view = trackdecode(encoded);
+ trackref *view = trackdec(encoded);
  defer free(view);
  if(view) plrtrack(p, view, encoded, jsonfield(track, "audioTrackId"));
  return view;
@@ -98,21 +98,21 @@ static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_
  jval *track = jget(root, "track"), *encoded = jget(track, "encoded"), *next = jget(root, "nextTrack"), *voice = jget(root, "voice");
  jval *position = jget(root, "position"), *end = jget(root, "endTime"), *userdata = jget(track, "userData"), *filters = jget(root, "filters");
  const bool halt = jisnull(track) || jisnull(encoded), swap = halt || encoded, waspaused = p->paused;
- if(!ranged(root, "volume", 0, 1000, &p->volume) || !ranged(root, "bitrate", 32000, opusbps, &p->bitrate) || !ranged(root, "filterRamp", 0, 1000, &p->filterfade) ||
+ if(!ranged(root, "volume", 0, 1000, &p->volume) || !ranged(root, "bitrate", 32000, opusbps, &p->bitrate) || !ranged(root, "filterRamp", 0, 1000, &p->fltfade) ||
     !ranged(root, "seekRamp", 0, 1000, &p->seekfade) || !ranged(root, "pauseRamp", 0, 1000, &p->pausefade) || !flag(root, "audioLevels", &p->audiolevels))
   return bad;
- const char *error = filters ? readfilters(filters, s->config->filters, &p->filters) : nullptr;
+ const char *error = filters ? readflt(filters, s->config->filters, &p->filters) : nullptr;
  if(error) return error;
  if(next) {
   const strview text = jsonfield(next, "encoded");
-  trackref *view = trackdecode(text);
+  trackref *view = trackdec(text);
   const bool ok = view || jisnull(next);
   free(view);
   if(!ok) return bad;
   plrtext(&p->next, text);
  }
  if(voice) {
-  const voicestate state = {
+  const vstate state = {
   .token = jsonfield(voice, "token"), .session = jsonfield(voice, "sessionId"), .endpoint = jsonfield(voice, "endpoint"), .channel = jsonfield(voice, "channelId")};
   if(!jisnull(voice) && (!state.token.size || !state.session.size || !state.endpoint.size || !state.channel.size)) return bad;
   plrvoice(p, jisnull(voice) ? nullptr : &state);
@@ -132,28 +132,27 @@ static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_
   textfree(p->userdata);
   p->userdata = (strview){text, size};
  }
- if(p->track && end) p->end_ms = jintv(end);
- if(swap) p->seek_ms = 0;
+ if(p->track && end) p->endms = jintv(end);
+ if(swap) p->seekms = 0;
  if(position && (p->track || !swap)) {
   const trackref *t = p->track ? &p->track->view : nullptr;
   const int64_t at = jintv(position);
-  if(!jisint(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->length_ms > 0 && at > t->length_ms) : at > 0)) return "position is outside the track";
+  if(!jisint(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->lenms > 0 && at > t->lenms) : at > 0)) return "position is outside the track";
   if(t) {
    ++p->seekgen;
-   p->seekto = p->position_ms = at;
-   p->seek_ms = now;
+   p->seekto = p->posms = at;
+   p->seekms = now;
   }
  }
  return nullptr;
 }
-const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool keep) {
- jdoc *doc = jparse(body.data, body.size);
+const char *plrpatch(Service *s, sess *c, strview guild, jdoc *doc, bool keep) {
  defer jfree(doc);
  jval *root = jroot(doc);
- const int64_t now = mono_ms();
- player *p = playerfind(s, c, guild);
+ const int64_t now = monoms();
+ player *p = plrfind(s, c, guild);
  const plr *old = p ? p->now : nullptr;
- plr fresh = {.volume = 100, .filterfade = -1, .seekfade = -1, .pausefade = -1, .status.ping_ms = -1, .filters = filtersnone()};
+ plr fresh = {.volume = 100, .fltfade = -1, .seekfade = -1, .pausefade = -1, .status.pingms = -1, .filters = fltnone()};
  textcopyz(fresh.guild, guild);
  plr *next = plrclone(old ? old : &fresh);
  const char *error = jisobj(root) ? apply(s, next, root, keep, now) : "invalid player patch";
@@ -167,55 +166,55 @@ const char *playerpatch(Service *s, sess *c, strview guild, strview body, bool k
   next->trackgen = ++s->trackgens;
   next->playing = false;
  }
- if(rewired) next->voicegen = ++s->voicegens;
+ if(rewired) next->vgen = ++s->vgens;
  if(swapped) {
   next->srcrev = next->trackgen;
-  next->play_ms = next->paused ? 0 : now;
+  next->playms = next->paused ? 0 : now;
  }
- commitplayer(s, c, p, next);
+ plrcommit(s, c, p, next);
  return nullptr;
 }
 static void advance(Service *s, player *p, int64_t now) {
- trackref *track = trackdecode(p->now->next);
+ trackref *track = trackdec(p->now->next);
  p->advance = false;
  if(!track) return;
  plr *next = plrclone(p->now);
  plrtrack(next, track, next->next, (strview){});
  plrtext(&next->next, (strview){});
  next->trackgen = next->srcrev = ++s->trackgens;
- next->play_ms = next->paused ? 0 : now;
- next->seek_ms = 0;
- commitplayer(s, p->owner, p, next);
+ next->playms = next->paused ? 0 : now;
+ next->seekms = 0;
+ plrcommit(s, p->owner, p, next);
  free(track);
 }
 static void logtrack(loglevel level, const char *action, const plr *p, const char *detail, int64_t ms) {
  const trackref *t = &p->track->view;
- const strview text = detail ? textfrom(detail) : t->sourcename;
+ const strview text = detail ? textfrom(detail) : t->srcname;
  logline(level, "player", "%s · %s · %.*s%s%.*s%s%s", action, p->guild, (int)t->title.size, t->title.data, text.size ? " · " : "", (int)text.size, text.data, ms ? " · " : "",
-         ms ? log_ms(ms).text : "");
+         ms ? logms(ms).text : "");
 }
 static void logvoice(player *p, const deckevent *e) {
- const voicestatus *v = &e->status;
+ const vstatus *v = &e->status;
  const char *guild = e->who->guild;
  if(v->ready && !p->ready) {
-  if(p->lost) logline(loginfo, "voice", "resumed · %s · %s", guild, log_ms(e->ms - p->lost_ms).text);
+  if(p->lost) logline(loginfo, "voice", "resumed · %s · %s", guild, logms(e->ms - p->lostms).text);
   p->lost = false;
- } else if(!v->ready && (p->ready || voicedead(v->closecode))) {
-  metricdrop();
+ } else if(!v->ready && (p->ready || vdead(v->closecode))) {
+  metdrop();
   if(v->closecode)
-   logline(logwarn, "voice", "disconnected · %s · %u %s · %s", guild, (unsigned)v->closecode, voicewhy(v->closecode), voicedead(v->closecode) ? "waiting for bot" : "reconnecting");
+   logline(logwarn, "voice", "disconnected · %s · %u %s · %s", guild, (unsigned)v->closecode, vwhy(v->closecode), vdead(v->closecode) ? "waiting for bot" : "reconnecting");
   else logline(logwarn, "voice", "disconnected · %s%s%s", guild, v->fault ? " · " : "", v->fault ? v->fault : "");
   p->lost = true;
-  p->lost_ms = e->ms;
+  p->lostms = e->ms;
  }
  p->ready = v->ready;
 }
 static void addevent(json *b, const char *type, const deckevent *e) {
  const plr *who = e->who;
  trackref track = who->track->view;
- track.position_ms = e->position_ms;
+ track.posms = e->posms;
  add(b, "{\"op\":\"event\",\"type\":\"%s\",\"guildId\":\"%s\",\"instance\":%" PRIu64 ",\"track\":", type, who->guild, who->trackgen);
- writetrack(b, &track, (strview){}, false, who->userdata);
+ puttrack(b, &track, (strview){}, false, who->userdata);
 }
 static double level(float value) { return round(fmin((double)value, 1) * 1000) / 1000; }
 static void addvalues(json *b, const char *key, const float *values, size_t n) {
@@ -228,55 +227,55 @@ static void addlevels(json *b, const deckevent *e) {
  add(b,
      "{\"op\":\"event\",\"type\":\"AudioLevelsEvent\",\"guildId\":\"%s\",\"position\":%" PRId64
      ",\"rms\":{\"left\":%g,\"right\":%g},\"peak\":{\"left\":%g,\"right\":%g},\"envelope\":{",
-     e->who->guild, e->position_ms, level(m->rms[0]), level(m->rms[1]), level(m->samplepeak[0]), level(m->samplepeak[1]));
+     e->who->guild, e->posms, level(m->rms[0]), level(m->rms[1]), level(m->maxpeak[0]), level(m->maxpeak[1]));
  addvalues(b, "left", m->envelope[0], envbins);
  add(b, ",");
  addvalues(b, "right", m->envelope[1], envbins);
  add(b, "},\"bands\":{\"hz\":[125,250,500,1000,2000,4000,8000,12000],");
- addvalues(b, "left", m->freqprobes[0], meterbands);
+ addvalues(b, "left", m->probes[0], bandcount);
  add(b, ",");
- addvalues(b, "right", m->freqprobes[1], meterbands);
+ addvalues(b, "right", m->probes[1], bandcount);
  add(b, "}}");
 }
 static const char *howbad(const deckevent *e) { return e->code == nosource || e->code == badmedia ? "suspicious" : "common"; }
 static void onstate(Service *s, player *p, const deckevent *e, bool current, int64_t now) {
  const plr *who = e->who;
  plr *live = p->now;
- const bool wired = live && live->voicegen == who->voicegen;
- if(e->kind == voiceevent) {
+ const bool wired = live && live->vgen == who->vgen;
+ if(e->kind == vevent) {
   if(!wired) return;
   logvoice(p, e);
-  if(!e->status.ready && voicedead(e->status.closecode)) {
+  if(!e->status.ready && vdead(e->status.closecode)) {
    json b = {};
    add(&b, "{\"op\":\"event\",\"type\":\"WebSocketClosedEvent\",\"guildId\":\"%s\",\"code\":%u,\"reason\":\"%s\",\"byRemote\":true}", who->guild, (unsigned)e->status.closecode,
-       voicewhy(e->status.closecode));
+       vwhy(e->status.closecode));
    deliver(s, p->owner, &b);
   }
  }
- if(e->kind == seekev && who->seek_ms && who->seekgen > p->sought) {
+ if(e->kind == seekev && who->seekms && who->seekgen > p->sought) {
   p->sought = who->seekgen;
-  metrictime(metricseek, now - who->seek_ms);
+  mettime(metseek, now - who->seekms);
  }
- if(e->kind == updateplayer) p->sentat = e->sentat;
+ if(e->kind == plrupdate) p->sentat = e->sentat;
  if(e->kind != seekev && wired) live->status = e->status;
- if(current && e->kind == updateplayer) live->playing = e->playing;
- if(current) live->position_ms = e->position_ms;
- pushstate(s, p, p->sentat);
+ if(current && e->kind == plrupdate) live->playing = e->playing;
+ if(current) live->posms = e->posms;
+ pushstate(s, p, p->sentat, e->kind == plrupdate ? e->sentat : wallms());
 }
 static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
- static const char *const reasons[] = {[endfinished] = "finished", [endreplaced] = "replaced", [endstopped] = "stopped", [endfailed] = "loadFailed"};
+ static const char *const reasons[] = {[enddone] = "finished", [endswap] = "replaced", [endstop] = "stopped", [endfailed] = "loadFailed"};
  const plr *who = e->who;
  plr *live = p->now;
  const bool current = live && live->track && live->trackgen == who->trackgen;
  json b = {};
  switch(e->kind) {
- case trackstart:
+ case trackon:
   if(current) live->started = true;
   p->sentat = e->sentat;
   if(who->srcrev > p->played) {
    p->played = who->srcrev;
-   metricplay(who->track->view.sourcename);
-   if(who->play_ms) metrictime(metricfirst, now - who->play_ms);
+   metplay(who->track->view.srcname);
+   if(who->playms) mettime(metfirst, now - who->playms);
   }
   if(e->ms >= 2000) logtrack(logwarn, "slow start", who, nullptr, e->ms);
   else logtrack(loginfo, "started", who, nullptr, 0);
@@ -284,18 +283,18 @@ static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
   add(&b, "}");
   break;
  case trackend:
-  if(e->reason == endfinished && live && live->track && live->srcrev == who->srcrev && live->seekgen != who->seekgen) return;
+  if(e->reason == enddone && live && live->track && live->srcrev == who->srcrev && live->seekgen != who->seekgen) return;
   if(current) {
    plrtrack(live, nullptr, (strview){}, (strview){});
-   p->advance = e->reason == endfinished && live->next.size;
+   p->advance = e->reason == enddone && live->next.size;
   }
-  metricend(e->reason);
-  if(e->reason != endfailed) logtrack(loginfo, "ended", who, e->reason == endfinished ? "" : reasons[e->reason], 0);
+  metend(e->reason);
+  if(e->reason != endfailed) logtrack(loginfo, "ended", who, e->reason == enddone ? "" : reasons[e->reason], 0);
   addevent(&b, "TrackEndEvent", e);
   add(&b, ",\"reason\":\"%s\"}", reasons[e->reason]);
   break;
- case trackerror:
-  metricfault(e->code);
+ case trackbad:
+  metfault(e->code);
   if(!who->track) return;
   logtrack(logerror, "failed", who, e->why, 0);
   addevent(&b, "TrackExceptionEvent", e);
@@ -303,26 +302,26 @@ static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
   quote(&b, textfrom(e->why));
   add(&b, ",\"severity\":\"%s\",\"cause\":\"pipe error code %u\"}}", howbad(e), e->code);
   break;
- case trackstuck:
+ case trackjam:
   logtrack(logwarn, "stuck", who, "no audio for 10s", 0);
   addevent(&b, "TrackStuckEvent", e);
   add(&b, ",\"thresholdMs\":10000}");
   break;
  case levelev:
-  if(!current || !live->audiolevels || !p->owner->connection) return;
+  if(!current || !live->audiolevels || !p->owner->connid) return;
   addlevels(&b, e);
   break;
  default: onstate(s, p, e, current, now); return;
  }
  deliver(s, p->owner, &b);
 }
-void playerstick(Service *s, int64_t now) {
+void plrstick(Service *s, int64_t now) {
  atomic_store_explicit(&s->events, false, memory_order_release);
  for(player **at = &s->players; *at;) {
   player *p = *at;
   const bool over = !p->deck || deckdone(p->deck);
   if(p->deck && p->now) deckstuck(p->deck, now);
-  for(deckevent *e = p->deck ? deckevents(p->deck) : nullptr; e;) {
+  for(deckevent *e = p->deck ? deckevs(p->deck) : nullptr; e;) {
    deckevent *next = e->next;
    if(p->owner) onevent(s, p, e, now);
    plrfree(e->who);

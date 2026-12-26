@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../media.h"
-typedef enum loadkind { loadempty, loadtrack, loadsearch, loadlist } loadkind;
+typedef enum loadkind { loadempty, loadtrack, loadfind, loadlist } loadkind;
 typedef struct listinfo {
  const char *kind;
  bool hastotal, haslen;
- strview name, identifier, uri, artworkurl, author, authorurl, sourcename;
- uint64_t totaltracks, known_ms;
+ strview name, ident, uri, arturl, author, authorurl, srcname;
+ uint64_t alltracks, knownms;
 } listinfo;
 typedef struct results {
  loadkind type;
@@ -17,8 +17,8 @@ typedef struct results {
  listinfo list;
  struct block *blocks;
 } results;
-[[nodiscard]] results *resultsnew(loadkind type);
+[[nodiscard]] results *resnew(loadkind type);
 void setlist(results *r, const listinfo *list);
 void addtrack(results *r, const trackref *track);
 bool hasid(const results *r, strview id);
-void resultsfree(results *r);
+void resfree(results *r);

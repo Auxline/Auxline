@@ -6,10 +6,10 @@ typedef struct htmlpart { const char *open, *close; } htmlpart;
 typedef struct fetchreq {
  strview url, agent, body;
  const strview *headers;
- size_t headercount;
+ size_t nheads;
  uint64_t net;
  bool v6;
- uint32_t timeout_ms;
+ uint32_t waitms;
  const webcheck *check;
  const char *want;
  char *got;
@@ -18,4 +18,4 @@ typedef struct fetchreq {
  size_t htmlcount;
 } fetchreq;
 bool urlencode(char *output, size_t cap, size_t *length, strview input);
-mediastatus grab(const fetchreq *request, httpreply **body, long *httpstatus, const char **why);
+mstatus grab(const fetchreq *request, httpreply **body, long *httpcode, const char **why);

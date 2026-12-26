@@ -84,4 +84,4 @@ static inline jval *jget(const jval *v, const char *key) {
  return nullptr;
 }
 static inline bool jeq(const jval *a, const jval *b) { return jlen(a) == jlen(b) && !memcmp(a->s, b->s, jlen(a)); }
-#define jarr_foreach(arr, idx, max, val) for((idx) = 0, (max) = jarrsize(arr), (val) = jfirst(arr); (idx) < (max); ++(idx), (val) = jnext(val))
+#define jarreach(arr, idx, max, val) for((idx) = 0, (max) = jarrsize(arr), (val) = jfirst(arr); (idx) < (max); ++(idx), (val) = jnext(val))

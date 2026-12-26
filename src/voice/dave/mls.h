@@ -32,7 +32,7 @@ void mlsexpand(uint8_t *out, size_t n, const uint8_t secret[32], const char *lab
 void freshkeys(mlskeys *me);
 void mlsdrop(mlskeys *me);
 void mlssender(mlskeys *me, bin sender);
-void mlspropose(mlsprop **queue, uint64_t epoch, bin in);
+void mlsoffer(mlsprop **queue, uint64_t epoch, bin in);
 mlsgroup *mlsstart(const mlskeys *me);
 mlsgroup *mlscommit(const mlskeys *me, const mlsgroup *now, mlsprop *queue, blob *out);
 mlsgroup *mlsapply(const mlskeys *me, const mlsgroup *now, mlsprop *queue, bin in);

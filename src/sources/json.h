@@ -4,8 +4,13 @@
 #include <stdlib.h>
 #include "jval.h"
 static inline jdoc *jsonparse(strview text) { return jparse(text.data, text.size); }
+static inline jdoc *jsonbody(httpreply *r) {
+ jdoc *doc = jparseown((char *)r->data, r->size, r->cap);
+ *r = (httpreply){};
+ return doc;
+}
 static inline jdoc *jsontake(httpreply *r) {
- jdoc *doc = r ? jparseown((char *)r->data, r->size, r->cap) : nullptr;
+ jdoc *doc = r ? jsonbody(r) : nullptr;
  free(r);
  return doc;
 }

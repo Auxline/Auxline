@@ -23,30 +23,30 @@ void dctinit(void) {
   }
 }
 static void fft5(const f8 *xr, const f8 *xi, f8 *yr, f8 *yi) {
- const f8 x_r = xr[1] + xr[4], x_i = xi[1] + xi[4], y_r = xr[2] + xr[3], y_i = xi[2] + xi[3];
- const f8 u_r = xr[1] - xr[4], u_i = xi[1] - xi[4], v_r = xr[2] - xr[3], v_i = xi[2] - xi[3];
- const f8 fx_r = x_r * .3090169944f, fx_i = x_i * .3090169944f;
- const f8 fy_r = y_r * -.8090169944f, fy_i = y_i * -.8090169944f;
- const f8 gx_r = x_r * -.8090169944f, gx_i = x_i * -.8090169944f;
- const f8 gy_r = y_r * .3090169944f, gy_i = y_i * .3090169944f;
- const f8 hu_r = u_r * .9510565163f, hu_i = u_i * .9510565163f;
- const f8 hv_r = v_r * .5877852523f, hv_i = v_i * .5877852523f;
- const f8 ku_r = u_r * .5877852523f, ku_i = u_i * .5877852523f;
- const f8 kv_r = v_r * .9510565163f, kv_i = v_i * .9510565163f;
- const f8 fs_r = fx_r + fy_r, fs_i = fx_i + fy_i, gs_r = gx_r + gy_r, gs_i = gx_i + gy_i;
- const f8 f_r = xr[0] + fs_r, f_i = xi[0] + fs_i, g_r = xr[0] + gs_r, g_i = xi[0] + gs_i;
- const f8 h_r = hu_r + hv_r, h_i = hu_i + hv_i, k_r = ku_r - kv_r, k_i = ku_i - kv_i;
- const f8 xy_r = x_r + y_r, xy_i = x_i + y_i;
- yr[0] = xr[0] + xy_r;
- yi[0] = xi[0] + xy_i;
- yr[1] = f_r - h_i;
- yi[1] = f_i + h_r;
- yr[4] = f_r + h_i;
- yi[4] = f_i - h_r;
- yr[2] = g_r - k_i;
- yi[2] = g_i + k_r;
- yr[3] = g_r + k_i;
- yi[3] = g_i - k_r;
+ const f8 xre = xr[1] + xr[4], xim = xi[1] + xi[4], yre = xr[2] + xr[3], yim = xi[2] + xi[3];
+ const f8 ure = xr[1] - xr[4], uim = xi[1] - xi[4], vre = xr[2] - xr[3], vim = xi[2] - xi[3];
+ const f8 fxre = xre * .3090169944f, fxim = xim * .3090169944f;
+ const f8 fyre = yre * -.8090169944f, fyim = yim * -.8090169944f;
+ const f8 gxre = xre * -.8090169944f, gxim = xim * -.8090169944f;
+ const f8 gyre = yre * .3090169944f, gyim = yim * .3090169944f;
+ const f8 hure = ure * .9510565163f, huim = uim * .9510565163f;
+ const f8 hvre = vre * .5877852523f, hvim = vim * .5877852523f;
+ const f8 kure = ure * .5877852523f, kuim = uim * .5877852523f;
+ const f8 kvre = vre * .9510565163f, kvim = vim * .9510565163f;
+ const f8 fsre = fxre + fyre, fsim = fxim + fyim, gsre = gxre + gyre, gsim = gxim + gyim;
+ const f8 fre = xr[0] + fsre, fim = xi[0] + fsim, gre = xr[0] + gsre, gim = xi[0] + gsim;
+ const f8 hre = hure + hvre, him = huim + hvim, kre = kure - kvre, kim = kuim - kvim;
+ const f8 xyre = xre + yre, xyim = xim + yim;
+ yr[0] = xr[0] + xyre;
+ yi[0] = xi[0] + xyim;
+ yr[1] = fre - him;
+ yi[1] = fim + hre;
+ yr[4] = fre + him;
+ yi[4] = fim - hre;
+ yr[2] = gre - kim;
+ yi[2] = gim + kre;
+ yr[3] = gre + kim;
+ yi[3] = gim - kre;
 }
 static void putcol(struct iq (*block)[15], int k, f8 r, f8 i) {
  const f8 low = __builtin_shufflevector(r, i, 0, 8, 1, 9, 2, 10, 3, 11), high = __builtin_shufflevector(r, i, 4, 12, 5, 13, 6, 14, 7, 15);
@@ -67,30 +67,30 @@ static void fft15(const struct iq *in, struct iq (*block)[15], int stride) {
   for(int j = 0; j < 3; j++) fft5(xr + j * 5, xi + j * 5, zr + j * 5, zi + j * 5);
   for(int k = 0; k < 5; k++) {
    const struct iq wb = twiddle[k], wc = twiddle[2 * k];
-   const f8 a_r = zr[k], a_i = zi[k];
-   const f8 b_r = zr[k + 5] * wb.r - zi[k + 5] * wb.i, b_i = zr[k + 5] * wb.i + zi[k + 5] * wb.r;
-   const f8 c_r = zr[k + 10] * wc.r - zi[k + 10] * wc.i, c_i = zr[k + 10] * wc.i + zi[k + 10] * wc.r;
-   const f8 bc_r = b_r + c_r, bc_i = b_i + c_i;
-   const f8 halfr = bc_r * .5f, halfi = bc_i * .5f;
-   const f8 d_r = a_r - halfr, d_i = a_i - halfi;
-   const f8 diffr = b_r - c_r, diffi = b_i - c_i;
-   const f8 e_r = diffr * .8660254038f, e_i = diffi * .8660254038f;
-   putcol(block + o, k, a_r + bc_r, a_i + bc_i);
-   putcol(block + o, k + 5, d_r - e_i, d_i + e_r);
-   putcol(block + o, k + 10, d_r + e_i, d_i - e_r);
+   const f8 are = zr[k], aim = zi[k];
+   const f8 bre = zr[k + 5] * wb.r - zi[k + 5] * wb.i, bim = zr[k + 5] * wb.i + zi[k + 5] * wb.r;
+   const f8 cre = zr[k + 10] * wc.r - zi[k + 10] * wc.i, cim = zr[k + 10] * wc.i + zi[k + 10] * wc.r;
+   const f8 bcre = bre + cre, bcim = bim + cim;
+   const f8 halfr = bcre * .5f, halfi = bcim * .5f;
+   const f8 dre = are - halfr, dim = aim - halfi;
+   const f8 diffr = bre - cre, diffi = bim - cim;
+   const f8 ere = diffr * .8660254038f, eim = diffi * .8660254038f;
+   putcol(block + o, k, are + bcre, aim + bcim);
+   putcol(block + o, k + 5, dre - eim, dim + ere);
+   putcol(block + o, k + 10, dre + eim, dim - ere);
   }
  }
 }
-static f8 rotatefour(f8 real, f8 imag, const struct iq *rotation) {
+static f8 rotfour(f8 real, f8 imag, const struct iq *rotation) {
  const f8 w = load8(rotation);
  const f8 cross = imag * __builtin_shufflevector(w, w, 1, 0, 3, 2, 5, 4, 7, 6);
  return __builtin_shufflevector(real * w - cross, real * w + cross, 0, 9, 2, 11, 4, 13, 6, 15);
 }
-static f8 rotatequad(const struct iq *input, const struct iq *rotation) {
+static f8 rotquad(const struct iq *input, const struct iq *rotation) {
  const f8 x = load8(input);
  const f8 real = __builtin_shufflevector(x, x, 0, 0, 2, 2, 4, 4, 6, 6);
  const f8 imag = __builtin_shufflevector(x, x, 1, 1, 3, 3, 5, 5, 7, 7);
- return rotatefour(real, imag, rotation);
+ return rotfour(real, imag, rotation);
 }
 static void butterfly(struct iq *lo, struct iq *hi, struct iq a, struct iq b, struct iq w) {
  const struct iq c = {b.r * w.r - b.i * w.i, b.r * w.i + b.i * w.r};
@@ -108,7 +108,7 @@ static void fft(struct iq *data, int n) {
   const struct iq *a = block[reversed[j / 2] >> shift], *b = a + stride / 2 * 15;
   for(int q = 0; q < 4; q++) {
    const int k = q < 3 ? 4 * q : 11;
-   const f8 c = rotatequad(b + k, twiddles + k), x = load8(a + k);
+   const f8 c = rotquad(b + k, twiddles + k), x = load8(a + k);
    store8(lo + k, x + c);
    store8(hi + k, x - c);
   }
@@ -119,7 +119,7 @@ static void fft(struct iq *data, int n) {
    struct iq *lo = data + base, *hi = lo + m;
    int k = 0;
    for(; k + 4 <= m; k += 4) {
-    const f8 b = rotatequad(hi + k, w + k);
+    const f8 b = rotquad(hi + k, w + k);
     const f8 a = load8(lo + k);
     store8(lo + k, a + b);
     store8(hi + k, a - b);
@@ -136,12 +136,12 @@ void dctrun(const float *in, float *out, int n) {
   const f8 front = load8(in + 2 * j), back = load8(in + n - 8 - 2 * j);
   const f8 real = __builtin_shufflevector(front, front, 0, 0, 2, 2, 4, 4, 6, 6);
   const f8 imag = -__builtin_shufflevector(back, back, 7, 7, 5, 5, 3, 3, 1, 1);
-  store8(data + j, rotatefour(real, imag, rot + j));
+  store8(data + j, rotfour(real, imag, rot + j));
  }
  fft(data, half);
  for(int first = 0, last = half - 4; first <= last; first += 4, last -= 4) {
-  const f8 front = rotatequad(data + first, rot + first);
-  const f8 back = rotatequad(data + last, rot + last);
+  const f8 front = rotquad(data + first, rot + first);
+  const f8 back = rotquad(data + last, rot + last);
   store8(out + 2 * first, __builtin_shufflevector(front, back, 0, 15, 2, 13, 4, 11, 6, 9));
   store8(out + 2 * last, __builtin_shufflevector(back, front, 0, 15, 2, 13, 4, 11, 6, 9));
  }

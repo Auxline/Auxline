@@ -25,7 +25,7 @@ clang-format -i $(find src -type f)
 docker build .
 ```
 
-building without docker needs clang 23 with lld and a musl system like alpine
+building without docker needs clang 23
 
 ```sh
 CC=clang-23 ./build.sh

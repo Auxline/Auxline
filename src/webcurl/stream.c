@@ -14,17 +14,17 @@ typedef struct tls {
  aead in, out;
  uint8_t ivin[12], ivout[12], secretin[32], secretout[32];
  uint64_t seqin, seqout;
- uint8_t *raw, *cipher;
- size_t rlen, plen, ppos, clen, cpos, pend;
+ uint8_t *raw, *cipher, head[22];
+ size_t rlen, plen, ppos, clen, cpos, pend, hlen, body, from;
  bool eof;
 } tls;
-webstream *streamnew(int fd) {
+webstream *socknew(int fd) {
  webstream *s = malloc(sizeof(*s));
  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
  *s = (webstream){.fd = fd};
  return s;
 }
-void streamfree(webstream *s) {
+void sockfree(webstream *s) {
  if(!s) return;
  if(s->tls) {
   free(s->tls->raw);
@@ -36,7 +36,7 @@ void streamfree(webstream *s) {
 }
 static bool await(int fd, short events, int64_t until) {
  int64_t left;
- while((left = until - mono_ms()) > 0)
+ while((left = until - monoms()) > 0)
   if(poll(&(struct pollfd){.fd = fd, .events = events}, 1, (int)left) > 0) return true;
  return false;
 }
@@ -81,7 +81,7 @@ static void seal(tls *t, const uint8_t *data, size_t n, uint8_t type) {
  t->clen = 5 + aeadseal(&t->out, p + 5, no, p + 5, n + 1, p, 5), t->cpos = 0;
 }
 static size_t whole(const tls *t) { return 5 + (size_t)readbe16(t->raw + 3); }
-static uint8_t open(tls *t, size_t *n) {
+static uint8_t reveal(tls *t, size_t *n) {
  uint8_t no[12], *p = t->raw + 5;
  nonce(t->ivin, t->seqin++, no);
  *n = aeadopen(&t->in, p, no, p, whole(t) - 5);
@@ -148,7 +148,7 @@ static size_t hello(uint8_t *buf, const char *host, const uint8_t *random, const
  writebe16(buf + 7, (uint16_t)(p - buf - 9));
  return (size_t)(p - buf);
 }
-static const uint8_t *serverhello(const uint8_t *p) {
+static const uint8_t *servhello(const uint8_t *p) {
  p += 38;
  p += 4 + *p;
  for(const uint8_t *end = p + 2 + readbe16(p), *at = p + 2; at < end; at += 4 + readbe16(at + 2))
@@ -158,27 +158,28 @@ static const uint8_t *serverhello(const uint8_t *p) {
 static bool handshake(webstream *s, const char *host, int64_t until) {
  tls *t = s->tls = calloc(1, sizeof(*t));
  t->raw = malloc(16645);
+ t->hlen = 17;
  uint8_t random[32], buf[1024];
  p256key key;
  p256new(&key);
  randbytes(random, 32);
  const size_t n = hello(buf, host, random, key.pub);
  if(!sendall(s, buf, n, until) || !record(s, until) || t->raw[0] != 22) return false;
- const uint8_t *peer = serverhello(t->raw + 5);
+ const uint8_t *peer = servhello(t->raw + 5);
  if(!peer) return false;
  uint8_t shared[32], early[32], derived[32], secret[32], hash[32], emptyhash[32];
  p256dh(shared, key.priv, peer);
- sha256ctx transcript;
- sha256init(&transcript);
- sha256add(&transcript, buf + 5, n - 5);
- sha256add(&transcript, t->raw + 5, whole(t) - 5);
+ shactx transcript;
+ shainit(&transcript);
+ shaadd(&transcript, buf + 5, n - 5);
+ shaadd(&transcript, t->raw + 5, whole(t) - 5);
  consume(t);
  hmac256(early, (const uint8_t[32]){}, (const uint8_t[32]){}, 32);
  sha256(emptyhash, "", 0);
  derive(early, "derived", emptyhash, derived);
  hmac256(secret, derived, shared, 32);
- sha256ctx copy = transcript;
- sha256end(&copy, hash);
+ shactx copy = transcript;
+ shaend(&copy, hash);
  derive(secret, "c hs traffic", hash, t->secretout);
  derive(secret, "s hs traffic", hash, t->secretin);
  rekey(t, true);
@@ -188,19 +189,19 @@ static bool handshake(webstream *s, const char *host, int64_t until) {
  bool done = false;
  while(!done) {
   size_t pn;
-  if(!record(s, until) || t->raw[0] != 23 || open(t, &pn) != 22) return false;
+  if(!record(s, until) || t->raw[0] != 23 || reveal(t, &pn) != 22) return false;
   const uint8_t *p = t->raw + 5;
   while(pn) {
    if(left < 4) {
     const size_t take = pn < 4 - left ? pn : 4 - left;
     memcpy(head + left, p, take);
-    sha256add(&transcript, p, take);
+    shaadd(&transcript, p, take);
     left += take, p += take, pn -= take;
     if(left < 4) break;
     left = 4 + ((size_t)head[1] << 16 | (size_t)head[2] << 8 | head[3]);
    }
    const size_t take = pn < left - 4 ? pn : left - 4;
-   sha256add(&transcript, p, take);
+   shaadd(&transcript, p, take);
    p += take, pn -= take, left -= take;
    if(left == 4) {
     done = head[0] == 20;
@@ -210,7 +211,7 @@ static bool handshake(webstream *s, const char *host, int64_t until) {
   consume(t);
  }
  copy = transcript;
- sha256end(&copy, hash);
+ shaend(&copy, hash);
  uint8_t master[32], appin[32], appout[32], finkey[32], finished[36] = {20, 0, 0, 32};
  derive(secret, "derived", emptyhash, derived);
  hmac256(master, derived, (const uint8_t[32]){}, 32);
@@ -235,31 +236,25 @@ static bool leave(int fd, uint64_t net) {
  return !setsockopt(fd, IPPROTO_IPV6, IPV6_FREEBIND, &(int){1}, sizeof(int)) && !bind(fd, (struct sockaddr *)&from, sizeof(from));
 }
 static webstream *join(const struct addrinfo *a, const weburl *url, int64_t until) {
- webstream *s = streamnew(socket(a->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+ webstream *s = socknew(socket(a->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
  int error = url->net && !leave(s->fd, url->net);
  if(!error && connect(s->fd, a->ai_addr, a->ai_addrlen)) {
   error = errno;
   if(error == EINPROGRESS && await(s->fd, POLLOUT, until)) getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &error, &(socklen_t){sizeof(error)});
  }
  if(!error && (!url->tls || handshake(s, url->host, until))) return s;
- streamfree(s);
+ sockfree(s);
  return nullptr;
 }
-static struct addrinfo *lookup(const char *host, unsigned port, int family) {
- char service[6];
- snprintf(service, sizeof(service), "%u", port);
- struct addrinfo *list;
- return getaddrinfo(host, service, &(const struct addrinfo){.ai_flags = AI_NUMERICSERV, .ai_family = family, .ai_socktype = SOCK_STREAM}, &list) ? nullptr : list;
-}
-webstream *streamdial(const weburl *url, int64_t until) {
- struct addrinfo *list = lookup(url->host, url->port, url->net ? AF_INET6 : just4 ? AF_INET : AF_UNSPEC);
+webstream *sockdial(const weburl *url, int64_t until) {
+ struct addrinfo *list = resolveaddr(url->host, url->port, url->net ? AF_INET6 : just4 ? AF_INET : AF_UNSPEC, until);
  webstream *s = nullptr;
  for(const struct addrinfo *a = list; a && !s; a = a->ai_next) s = join(a, url, until);
- if(list) freeaddrinfo(list);
+ freeaddrinfo(list);
  return s;
 }
 int listenon(const char *host, unsigned port) {
- struct addrinfo *a = lookup(host, port, AF_UNSPEC);
+ struct addrinfo *a = resolveaddr(host, port, AF_UNSPEC, INT64_MAX);
  if(!a) return -1;
  const int fd = socket(a->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
@@ -287,50 +282,72 @@ static void update(tls *t, bool in) {
  memcpy(in ? t->secretin : t->secretout, next, 32);
  rekey(t, in);
 }
-webrc streamread(webstream *s, void *out, size_t cap, size_t *n) {
+static void drop(tls *t) {
+ consume(t);
+ if(t->rlen) return;
+ free(t->raw);
+ t->raw = nullptr;
+}
+static webrc pull(webstream *s, void *out, size_t cap, size_t *n) {
+ const ssize_t got = recv(s->fd, out, cap, 0);
+ *n = got > 0 ? (size_t)got : 0;
+ return got > 0 ? wcok : !got ? wceof : errno == EAGAIN ? wcreading : wcbroken;
+}
+webrc sockread(webstream *s, void *out, size_t cap, size_t *n) {
  tls *t = s->tls;
- if(!t) {
-  const ssize_t got = recv(s->fd, out, cap, 0);
-  if(got > 0) {
-   *n = (size_t)got;
-   return wcok;
-  }
-  return !got ? wceof : errno == EAGAIN ? wcreading : wcbroken;
- }
- if(t->eof) return wceof;
- for(;;) {
+ if(!t) return pull(s, out, cap, n);
+ while(!t->eof) {
+  webrc r;
+  size_t got;
   if(t->ppos < t->plen) {
    *n = cap < t->plen - t->ppos ? cap : t->plen - t->ppos;
    memcpy(out, t->raw + t->ppos, *n);
    t->ppos += *n;
-   if(t->ppos == t->plen) {
-    consume(t);
-    if(!t->rlen) free(t->raw), t->raw = nullptr;
-   }
+   if(t->ppos == t->plen) drop(t);
    return wcok;
   }
-  if(t->rlen < 5 || t->rlen < whole(t)) {
-   if(!t->raw) t->raw = malloc(16645);
-   const ssize_t got = recv(s->fd, t->raw + t->rlen, 16645 - t->rlen, 0);
-   if(got > 0) t->rlen += (size_t)got;
-   else if(!got) return t->eof = true, wceof;
-   else if(errno != EAGAIN) return wcbroken;
-   else {
-    if(!t->rlen) free(t->raw), t->raw = nullptr;
-    return wcreading;
+  if(t->body) {
+   uint8_t no[12];
+   r = pull(s, out, cap < t->body ? cap : t->body, n);
+   nonce(t->ivin, t->seqin, no);
+   aeadpart(&t->in, no, out, *n, t->from);
+   t->from += *n;
+   t->body -= *n;
+   t->seqin += !t->body;
+   return r;
+  }
+  if(!t->raw) {
+   r = pull(s, t->head + t->hlen, sizeof(t->head) - t->hlen, &got);
+   if(r != wcok) return r;
+   t->hlen += got;
+   if(t->hlen < sizeof(t->head)) continue;
+   const size_t size = readbe16(t->head + 20);
+   t->hlen = t->from = 0;
+   if(size > 4096) {
+    t->body = size - 17;
+    continue;
    }
+   t->hlen = 17;
+   t->rlen = 5;
+   t->raw = memcpy(malloc(size + 5), t->head + 17, 5);
+  }
+  const size_t need = t->rlen < 5 ? 5 : whole(t);
+  if(t->rlen < need) {
+   r = pull(s, t->raw + t->rlen, need - t->rlen, &got);
+   if(r != wcok) return r;
+   t->rlen += got;
    continue;
   }
   if(t->raw[0] != 23) return wcbroken;
   size_t pn;
-  const uint8_t inner = open(t, &pn);
-  if(inner == 21) return t->eof = true, wceof;
+  const uint8_t inner = reveal(t, &pn);
+  if(inner == 21) break;
   if(inner == 23 && pn) {
    t->ppos = 5, t->plen = 5 + pn;
    continue;
   }
   const bool renew = inner == 22 && t->raw[5] == 24, asked = t->raw[9] == 1;
-  consume(t);
+  drop(t);
   if(!renew) continue;
   update(t, true);
   if(asked && !t->clen) {
@@ -340,8 +357,10 @@ webrc streamread(webstream *s, void *out, size_t cap, size_t *n) {
    update(t, false);
   }
  }
+ t->eof = true;
+ return wceof;
 }
-webrc streamwrite(webstream *s, const void *data, size_t size, size_t *n) {
+webrc sockwrite(webstream *s, const void *data, size_t size, size_t *n) {
  tls *t = s->tls;
  if(!t) {
   const ssize_t sent = send(s->fd, data, size, 0);

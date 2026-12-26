@@ -4,7 +4,7 @@ static const int16_t cacheat[105] = {
 123, 164, 164, 240, 266, 283, 295, 41,  41,  41,  41,  41,  41,  41,  41,  123, 123, 123, 123, 240, 240, 240, 266, 266, 305, 318, 328, 336, 123, 123, 123, 123, 123, 123, 123,
 123, 240, 240, 240, 240, 305, 305, 305, 318, 318, 343, 351, 358, 364, 240, 240, 240, 240, 240, 240, 240, 240, 305, 305, 305, 305, 343, 343, 343, 351, 351, 370, 376, 382, 387,
 };
-static const unsigned char cachebits50[392] = {
+static const unsigned char bits50[392] = {
 40,  7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,   7,
 7,   7,   7,   7,   7,   40,  15,  23,  28,  31,  34,  36,  38,  39,  41,  42,  43,  44,  45,  46,  47,  47,  49,  50,  51,  52,  53,  54,  55,  55,  57,  58,  59,  60,  61,  62,
 63,  63,  65,  66,  67,  68,  69,  70,  71,  71,  40,  20,  33,  41,  48,  53,  57,  61,  64,  66,  69,  71,  73,  75,  76,  78,  80,  82,  85,  87,  89,  91,  92,  94,  96,  98,
@@ -18,12 +18,12 @@ static const unsigned char cachebits50[392] = {
 106, 151, 192, 231, 5,   59,  111, 158, 202, 243, 5,   55,  103, 147, 187, 224, 5,   60,  113, 161, 206, 248, 4,   65,  122, 175, 224, 4,   67,  127, 182, 234,
 };
 enum { plen = 176 };
-static uint32_t pulserows[2160];
+static uint32_t pulserows[2168];
 static uint16_t uoffset[plen + 1];
 static uint32_t *urow(int n) { return pulserows + uoffset[n]; }
 struct rot { float c, s; };
 static struct rot rot[3][109];
-static uint8_t cachemap[sizeof cachebits50], pulseq[23][257];
+static uint8_t cachemap[sizeof bits50], pulseq[23][257];
 static int16_t logtab[16384];
 static int mulq(int a, int b) { return (16384 + a * b) >> 15; }
 static int cosq(int a) {
@@ -38,8 +38,8 @@ static int logtan(int a, int b) {
 }
 static void pulseinit(void) {
  unsigned rows = 0;
- for(size_t j = 0; j < sizeof cachebits50;) {
-  const uint8_t *cache = cachebits50 + j;
+ for(size_t j = 0; j < sizeof bits50;) {
+  const uint8_t *cache = bits50 + j;
   int hi = 1;
   for(int bits = 0; bits <= 256; bits++) {
    const int b = bits - 1;
@@ -51,7 +51,7 @@ static void pulseinit(void) {
   j += (size_t)cache[0] + 1;
  }
 }
-static void initpulses(void) {
+static void pulsinit(void) {
  uint8_t limits[plen + 1] = {};
  unsigned used = 0;
  memset(cachemap, 0, sizeof cachemap);
@@ -61,9 +61,9 @@ static void initpulses(void) {
    int offset = cacheat[h * m + j];
    if(offset < 0 || cachemap[offset + 1]) continue;
    int n = (cwidth(j) << h) >> 1;
-   limits[n] = (uint8_t)max(limits[n], pulses(cachebits50[offset]));
-   for(int q = 1; q <= cachebits50[offset]; q++) {
-    int k = pulses(q);
+   limits[n] = (uint8_t)max(limits[n], pulses[bits50[offset]]);
+   for(int q = 1; q <= bits50[offset]; q++) {
+    int k = pulses[q];
     if(2 * k >= n) break;
     cachemap[offset + q] = (uint8_t)++used;
     for(int i = 0; i < 3; i++) {
@@ -72,7 +72,7 @@ static void initpulses(void) {
     }
    }
   }
- unsigned width = 2, cells = 0;
+ unsigned width = 2, cells = 8;
  for(int n = plen; n >= 0; n--) {
   width = (unsigned)max((int)width, limits[n] + 2);
   limits[n] = (uint8_t)width;
@@ -94,20 +94,20 @@ struct spec {
  uint32_t *seed;
  int room, logn, band, tf, spread, lm;
 };
-static int anglelevels(int b, int top, int den, int off) {
+static int anglvl(int b, int top, int den, int off) {
  int q = min(64, min((b + den * off) / den, b - top - 32));
  return q < 4 ? 1 : (((((const int[]){16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048})[q & 7] >> (14 - (q >> 3))) + 1) & ~1);
 }
-static int angledelta(int n, int a) { return a == 0 ? -16384 : a == 16384 ? 16384 : mulq((n - 1) << 7, logtab[a]); }
-static int pulseindex(const uint8_t *cache, int b, int room) {
- int q = pulseq[cachemap[cache - cachebits50]][min(256, max(0, b))];
+static int angstep(int n, int a) { return a == 0 ? -16384 : a == 16384 ? 16384 : mulq((n - 1) << 7, logtab[a]); }
+static int pulseidx(const uint8_t *cache, int b, int room) {
+ int q = pulseq[cachemap[cache - bits50]][min(256, max(0, b))];
  while(q > 0 && cache[q] + 1 > room) q--;
  return q;
 }
 [[gnu::always_inline]] static inline int angle(struct spec *s, int n, int *b, int lm, int blocks, int stereo, int intensity, int *delta, int *inversion) {
  struct coder *r = s->r;
  int t = tellq(r), top = s->logn + lm * 8, n2 = 2 * n - 1 - (stereo && n == 2), off = top / 2 - (stereo && n == 2 ? 16 : 4);
- int levels = stereo && intensity ? 1 : anglelevels(*b, top, n2, off);
+ int levels = stereo && intensity ? 1 : anglvl(*b, top, n2, off);
  int x = 0;
  if(levels == 1) {
   if(stereo && *b > 16 && s->room > 16) *inversion = readbit(r, 2);
@@ -118,7 +118,7 @@ static int pulseindex(const uint8_t *cache, int b, int room) {
   x = lower ? v / 3 : h + 1 + v - m;
   int low = lower ? 3 * x : v;
   advance(r, (uint32_t)low, (uint32_t)(low + (lower ? 3 : 1)), (uint32_t)total);
- } else if(stereo || blocks > 1) x = (int)readinteger(r, (unsigned)levels + 1);
+ } else if(stereo || blocks > 1) x = (int)readint(r, (unsigned)levels + 1);
  else {
   int h = levels / 2 + 1, total = h * h, v = (int)slot(r, (unsigned)total);
   int upper = v >= h * (h + 1) / 2;
@@ -133,7 +133,7 @@ static int pulseindex(const uint8_t *cache, int b, int room) {
  *b -= used;
  s->room -= used;
  int a = x * 16384 / levels;
- *delta = angledelta(n, a);
+ *delta = angstep(n, a);
  return a;
 }
 static uint32_t randstep(uint32_t *seed) { return *seed = 1664525u * (*seed) + 1013904223u; }
@@ -141,7 +141,7 @@ static void normalize(float *x, int n, float gain) {
  float m = gain / sqrtf(1e-15f + dot(x, x, n));
  for(int i = 0; i < n; i++) x[i] *= m;
 }
-static void rotatepass(float *x, int n, int step, float c, float s) {
+static void rotpass(float *x, int n, int step, float c, float s) {
  for(int pass = 0; pass < 2; pass++) {
   int i = pass ? n - 2 * step - 1 : 0, end = pass ? -1 : n - step, dir = pass ? -1 : 1;
   if(i < 0) continue;
@@ -158,14 +158,14 @@ static void rotateone(float *x, int n, float c, float s) {
  for(int i = 0; i < n - 1; i++) {
   float b = x[i + 1];
   x[i] = a * c - b * s;
-  a = b * c + a * s;
+  a = a * s + b * c;
  }
  x[n - 1] = a;
  float b = x[n - 2];
  for(int i = n - 3; i >= 0; i--) {
   a = x[i];
   x[i + 1] = b * c + a * s;
-  b = a * c - b * s;
+  b = -b * s + a * c;
  }
  x[0] = b;
 }
@@ -180,7 +180,7 @@ static void rotate(float *x, int n, int b, int k, int spread, int offset) {
  }
  n /= b;
  for(int i = 0; i < b; i++, x += n) {
-  if(d) rotatepass(x, n, d, s, c);
+  if(d) rotpass(x, n, d, s, c);
   rotateone(x, n, c, s);
  }
 }
@@ -199,16 +199,19 @@ struct walk {
 };
 [[gnu::always_inline]] static inline void pulse(struct walk *l, int j) {
  typedef uint32_t code8 [[gnu::vector_size(32)]];
+ typedef bool mask8 [[clang::ext_vector_type(8)]];
  const uint32_t *row = pulserows + l->rows[-j];
  const int k = l->k, neg = l->v >= row[k + 1];
  const uint32_t v = l->v - (neg ? row[k + 1] : 0);
- int a = 0, i = 1;
+ int a = k + 1;
+ uint8_t under;
  do {
   code8 r;
-  memcpy(&r, row + i, sizeof r);
-  a -= __builtin_reduce_add((r <= v) & ((code8){0, 1, 2, 3, 4, 5, 6, 7} < (unsigned)(k + 1 - i)));
-  i += 8;
- } while(i <= k);
+  memcpy(&r, row + (a -= 8), sizeof r);
+  const mask8 mask = __builtin_convertvector(r <= v, mask8);
+  memcpy(&under, &mask, 1);
+ } while(!under);
+ a += 31 - __builtin_clz(under);
  l->v = v - row[a];
  const float y = (float)(neg ? a - k : k - a);
  l->x[j] = y;
@@ -288,7 +291,7 @@ static unsigned endleaves(struct leaves *s) {
  return cm;
 }
 static void part(struct spec *s, struct leaves *out, float *x, const float *fold, int n, int b, int blocks, int lm, float g, unsigned fill, int shift) {
- const uint8_t *cache = cachebits50 + cacheat[(lm + 1) * m + s->band];
+ const uint8_t *cache = bits50 + cacheat[(lm + 1) * m + s->band];
  if(lm != -1 && n > 2 && b > cache[cache[0]] + 12) {
   int inv = 0, d, a = angle(s, n / 2, &b, lm - 1, blocks, 0, 0, &d, &inv);
   if(blocks > 1 && (a & 16383)) {
@@ -314,13 +317,13 @@ static void part(struct spec *s, struct leaves *out, float *x, const float *fold
   }
   return;
  }
- int q = pulseindex(cache, b, s->room);
+ int q = pulseidx(cache, b, s->room);
  if(q) {
-  int k = pulses(q);
+  int k = pulses[q];
   uint32_t v = urow(n)[k] + urow(n)[k + 1];
-  uint32_t code = readinteger(s->r, v);
+  uint32_t code = readint(s->r, v);
   s->room -= cache[q] + 1;
-  struct leaf leaf = {x, g, code, n, k, blocks, s->spread, (int)(cache - cachebits50) + q, shift, 0};
+  struct leaf leaf = {x, g, code, n, k, blocks, s->spread, (int)(cache - bits50) + q, shift, 0};
   if(k <= 2 && n > 2) {
    leaf.energy = few(x, n, k, code);
    out->cm |= endleaf(&leaf);
@@ -350,13 +353,13 @@ static void haar(float *x, int n, int stride) {
    x[k + stride] = a - b;
   }
 }
-static void layout(float *x, const float *src, int n, int count, int had, int deinterleave) {
+static void layout(float *x, const float *src, int n, int count, int had, int unweave) {
  static const uint8_t order[] = {1, 0, 3, 0, 2, 1, 7, 0, 4, 3, 6, 1, 5, 2, 15, 0, 8, 7, 12, 3, 11, 4, 14, 1, 9, 6, 13, 2, 10, 5};
  float a[plen], *dst = x == src ? a : x;
  for(int i = 0; i < count; i++) {
   int p = had ? order[count - 2 + i] : i;
   for(int j = 0; j < n; j++)
-   if(deinterleave) dst[p * n + j] = src[j * count + i];
+   if(unweave) dst[p * n + j] = src[j * count + i];
    else dst[j * count + i] = src[p * n + j];
  }
  if(dst == a) memcpy(x, a, (size_t)n * (size_t)count * sizeof *x);
@@ -489,7 +492,7 @@ static unsigned stereo(struct spec *s, float *x, float *y, const float *fold, fl
   for(int k = 0; k < n; k++) y[k] = -y[k];
  return cm;
 }
-static void readspec(struct prefix *p, const struct longplan *pl, float x[2][960], struct nospectrum *state) {
+static void readspec(struct prefix *p, const struct longplan *pl, float x[2][960], struct nospec *state) {
  float (*e)[m] = state->e, (*e1)[m] = state->e1, (*e2)[m] = state->e2;
  uint32_t *seed = &state->seed;
  const struct plan *v = &pl->band;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-static inline const char *httpreason(unsigned int status) {
+static inline const char *reasonof(unsigned int status) {
  switch(status) {
  case 200: return "OK";
  case 204: return "No Content";

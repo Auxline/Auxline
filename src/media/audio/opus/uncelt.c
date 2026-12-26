@@ -7,16 +7,16 @@ void wbreset(struct nocelt *s) {
 }
 [[gnu::noinline]] static void tomono(struct nocelt *s, const uint8_t *packet, const struct nopacket *parsed, float *output, int n) {
  float scratch[2 * 5760];
- celtparsed(s, packet, parsed, scratch);
+ celthead(s, packet, parsed, scratch);
  for(int i = 0; i < n; i++) output[i] = .5f * (scratch[2 * i] + scratch[2 * i + 1]);
 }
-void wbdecode48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels) {
+void wbdec48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels) {
  const int n = p->frames * p->samples;
  if(p->length[0] <= 1) {
   memset(output, 0, (size_t)(n * channels) * sizeof *output);
   return;
  }
- if(channels == 2) celtparsed(s, packet, p, output);
+ if(channels == 2) celthead(s, packet, p, output);
  else tomono(s, packet, p, output, n);
 }
 #include "lm2enc.h"

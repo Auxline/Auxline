@@ -43,7 +43,7 @@ static inline bool takeci(strview *text, const char *prefix) {
  text->size -= size;
  return true;
 }
-static inline bool textstarts(strview text, const char *prefix) { return texttake(&text, prefix); }
+static inline bool begins(strview text, const char *prefix) { return texttake(&text, prefix); }
 static inline bool startsci(strview text, const char *prefix) { return takeci(&text, prefix); }
 static inline strview texttrim(strview text) {
  while(text.size && strchr(" \t\r\n", *text.data)) {

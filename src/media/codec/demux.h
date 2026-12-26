@@ -5,30 +5,30 @@ typedef struct mediademux mediademux;
 typedef struct demuxin {
  mediain *io;
  uint64_t size;
- int64_t want_ms;
+ int64_t wantms;
 } demuxin;
 typedef enum codecid { codecopus, codecpcm } codecid;
 typedef struct mediainfo {
  codecid codec;
  uint32_t channels;
- int64_t duration_ms;
+ int64_t durms;
  int16_t gain;
 } mediainfo;
-typedef struct packetview {
+typedef struct pktview {
  const void *data;
  int64_t tssamples;
  uint32_t frames, opusbytes, trimend;
-} packetview;
+} pktview;
 typedef struct demuxops {
  size_t statesize;
- mediastatus (*open)(void *state, const demuxin *source, mediainfo *info);
+ mstatus (*open)(void *state, const demuxin *source, mediainfo *info);
  void (*close)(void *state);
- mediastatus (*seek)(void *state, uint64_t sample);
- mediastatus (*next)(void *state, packetview *packet);
+ mstatus (*seek)(void *state, uint64_t sample);
+ mstatus (*next)(void *state, pktview *packet);
 } demuxops;
 extern const demuxops webmops, mp3ops, aacops;
-mediastatus demuxopen(mediain *io, int64_t want_ms, mediademux **out);
-void demuxclose(mediademux *demuxer);
+mstatus demuxopen(mediain *io, int64_t wantms, mediademux **out);
+void demuxend(mediademux *demuxer);
 const mediainfo *demuxinfo(const mediademux *demuxer);
-mediastatus demuxseek(mediademux *demuxer, uint64_t sample);
-mediastatus demuxnext(mediademux *demuxer, packetview *packet);
+mstatus demuxseek(mediademux *demuxer, uint64_t sample);
+mstatus demuxnext(mediademux *demuxer, pktview *packet);

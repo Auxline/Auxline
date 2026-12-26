@@ -3,8 +3,8 @@
 #include "codec/input.h"
 #include "webcurl.h"
 #define webfields "User-Agent: " useragent "\r\nAccept: */*\r\nAccept-Encoding: identity\r\n"
-mediastatus weberror(mediastatus stop, webrc rc);
+mstatus weberror(mstatus stop, webrc rc);
 webrc webget(webconn **conn, weburl *url, const char *fields, const webcheck *check);
-mediastatus openhttp(strview url, mediain **out);
-mediastatus wrapstripe(mediain **io, strview id, const char *master);
-mediastatus hlsstart(strview url, mediain **out);
+mstatus openhttp(strview url, mediain **out);
+mstatus wrapstr(mediain **io, strview id, const char *master);
+mstatus hlsstart(strview url, mediain **out);

@@ -11,8 +11,8 @@
 #include <unistd.h>
 #include "jval.h"
 static constexpr int64_t second = 1'000'000'000;
-bool voicedead(uint16_t code) { return code == 4004 || code == 4006 || code == 4014 || code == 4021 || code == 4022; }
-const char *voicewhy(uint16_t code) {
+bool vdead(uint16_t code) { return code == 4004 || code == 4006 || code == 4014 || code == 4021 || code == 4022; }
+const char *vwhy(uint16_t code) {
  switch(code) {
  case 4001: return "unknown opcode";
  case 4002: return "failed to decode payload";
@@ -33,7 +33,7 @@ const char *voicewhy(uint16_t code) {
  default: return "closed";
  }
 }
-[[gnu::format(printf, 2, 3)]] static void say(voiceconn *v, const char *format, ...) {
+[[gnu::format(printf, 2, 3)]] static void say(vconn *v, const char *format, ...) {
  char text[256];
  va_list args;
  va_start(args, format);
@@ -41,20 +41,20 @@ const char *voicewhy(uint16_t code) {
  va_end(args);
  wsput(v->ws, 1, text, (size_t)n);
 }
-void gwspeak(voiceconn *v, bool on) {
+void gwspeak(vconn *v, bool on) {
  v->speaking = on;
  say(v, "{\"op\":5,\"d\":{\"speaking\":%d,\"delay\":0,\"ssrc\":%" PRIu32 "}}", on, v->ssrc);
  wsflush(v->ws);
 }
-void davereply(voiceconn *v, int op, int id) { say(v, "{\"op\":%d,\"d\":{\"transition_id\":%d}}", op, id); }
-void davesend(voiceconn *v, uint8_t op, const uint8_t *data, size_t n) {
+void davereply(vconn *v, int op, int id) { say(v, "{\"op\":%d,\"d\":{\"transition_id\":%d}}", op, id); }
+void davesend(vconn *v, uint8_t op, const uint8_t *data, size_t n) {
  uint8_t *message = malloc(n + 1);
  *message = op;
  memcpy(message + 1, data, n);
  wsput(v->ws, 2, message, n + 1);
  free(message);
 }
-static void openudp(voiceconn *v, jval *d, int64_t now) {
+static void openudp(vconn *v, jval *d, int64_t now) {
  const char *ip = jstrv(jget(d, "ip"));
  struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)juintv(jget(d, "port")))};
  v->ssrc = (uint32_t)juintv(jget(d, "ssrc"));
@@ -62,14 +62,14 @@ static void openudp(voiceconn *v, jval *d, int64_t now) {
  setsockopt(v->udp, SOL_SOCKET, SO_RCVBUF, &(int){0}, sizeof(int));
  inet_pton(AF_INET, ip, &to.sin_addr);
  connect(v->udp, (const struct sockaddr *)&to, sizeof(to));
- voicewatch(v->udp, EPOLLIN, v);
+ vwatch(v->udp, EPOLLIN, v);
  v->probing = true;
  v->nextprobe = now;
 }
-static void discover(voiceconn *v, int64_t now) {
+static void discover(vconn *v, int64_t now) {
  uint8_t p[74] = {};
  if((size_t)recv(v->udp, p, sizeof(p), 0) == sizeof(p) && p[1] == 2) {
-  voicewatch(v->udp, 0, v);
+  vwatch(v->udp, 0, v);
   v->probing = false;
   v->nextprobe = INT64_MAX;
   v->nextping = now + 5 * second;
@@ -82,16 +82,16 @@ static void discover(voiceconn *v, int64_t now) {
   v->nextprobe = now + second / 2;
  }
 }
-static void usekey(voiceconn *v, jval *d) {
+static void usekey(vconn *v, jval *d) {
  uint8_t key[32] = {};
  size_t i, n;
  jval *item;
- jarr_foreach(jget(d, "secret_key"), i, n, item) key[i] = (uint8_t)juintv(item);
+ jarreach(jget(d, "secret_key"), i, n, item) key[i] = (uint8_t)juintv(item);
  aeadinit(&v->aead, key, 32, 16);
  v->keyed = true;
- davesession(v->dave, (uint16_t)juintv(jget(d, "dave_protocol_version")));
+ davesess(v->dave, (uint16_t)juintv(jget(d, "dave_protocol_version")));
 }
-static void onjson(voiceconn *v, strview text, int64_t now) {
+static void onjson(vconn *v, strview text, int64_t now) {
  jdoc *doc = jparse(text.data, text.size);
  defer jfree(doc);
  jval *root = jroot(doc), *d = jget(root, "d"), *seq = jget(root, "seq");
@@ -102,24 +102,24 @@ static void onjson(voiceconn *v, strview text, int64_t now) {
  case 2: openudp(v, d, now); break;
  case 4: usekey(v, d); break;
  case 6:
-  v->ping_ms = now / 1'000'000 - jintv(jget(d, "t"));
+  v->pingms = now / 1'000'000 - jintv(jget(d, "t"));
   v->beats = 0;
   ++v->rev;
   break;
  case 8:
-  v->beat_ns = (int64_t)(jnum(jget(d, "heartbeat_interval")) * 1e6);
+  v->beatns = (int64_t)(jnum(jget(d, "heartbeat_interval")) * 1e6);
   v->nextbeat = now;
   break;
  case 12:
   if(v->speaking) gwspeak(v, true);
   break;
- case 21: daveprepare(v->dave, id, version); break;
- case 22: daveexecute(v->dave, id); break;
+ case 21: daveprep(v->dave, id, version); break;
+ case 22: daverun(v->dave, id); break;
  case 24:
-  if(jinti(jget(d, "epoch")) == 1) davesession(v->dave, version);
+  if(jinti(jget(d, "epoch")) == 1) davesess(v->dave, version);
  }
 }
-static void onmessage(voiceconn *v, uint8_t opcode, strview data, int64_t now) {
+static void onmessage(vconn *v, uint8_t opcode, strview data, int64_t now) {
  if(opcode == 1) onjson(v, data, now);
  else {
   const uint8_t *p = (const uint8_t *)data.data;
@@ -137,23 +137,23 @@ static void onmessage(voiceconn *v, uint8_t opcode, strview data, int64_t now) {
   ++v->rev;
  }
 }
-static void dial(voiceconn *v, int64_t now) {
+static void dial(vconn *v, int64_t now) {
  weburl url;
  urlparse(textfrom(v->url), &url);
  v->nexttry = INT64_MAX;
  v->closecode = 0;
  v->giveup = now + 5 * second;
  v->dial = dialstart(&url, v->giveup / 1'000'000, true);
- voicewatch(dialfd(v->dial), EPOLLIN, v);
+ vwatch(dialfd(v->dial), EPOLLIN, v);
 }
-static webconn *hang(voiceconn *v) {
+static webconn *hang(vconn *v) {
  webdial *d = v->dial;
  v->dial = nullptr;
  if(!d) return nullptr;
- voicewatch(dialfd(d), 0, v);
+ vwatch(dialfd(d), 0, v);
  return dialtake(d);
 }
-static void greet(voiceconn *v) {
+static void greet(vconn *v) {
  webconn *c = hang(v);
  v->ws = c ? wsopen(c) : nullptr;
  v->dave = davenew(v->user, v->channel, v);
@@ -163,10 +163,10 @@ static void greet(voiceconn *v) {
  }
  v->ws->in = realloc(v->ws->in, v->ws->len);
  v->ws->incap = v->ws->len;
- voicewatch(v->ws->stream->fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, v);
+ vwatch(v->ws->stream->fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, v);
  wsput(v->ws, 1, v->identify, strlen(v->identify));
 }
-void gwstep(voiceconn *v, int64_t now) {
+void gwstep(vconn *v, int64_t now) {
  if(now >= v->nexttry) dial(v, now);
  if(v->dial && v->io) greet(v);
  while(v->ws && v->io && !v->fault) {
@@ -177,7 +177,7 @@ void gwstep(voiceconn *v, int64_t now) {
   else if(r == wcreading) v->io = false;
   else if(r != wcpong) {
    if(r == wcclose && data.size >= 2) v->closecode = readbe16((const uint8_t *)data.data);
-   v->dead = voicedead(v->closecode);
+   v->dead = vdead(v->closecode);
    v->rev += v->dead;
    v->fault = "gateway connection";
   }
@@ -186,7 +186,7 @@ void gwstep(voiceconn *v, int64_t now) {
  if(now >= v->nextbeat) {
   if(v->beats == 2) v->fault = "heartbeat timeout";
   ++v->beats;
-  v->nextbeat = now + v->beat_ns;
+  v->nextbeat = now + v->beatns;
   say(v, "{\"op\":3,\"d\":{\"t\":%" PRId64 ",\"seq_ack\":%d}}", now / 1'000'000, v->seq);
  }
  if(v->probing) discover(v, now);
@@ -196,7 +196,7 @@ void gwstep(voiceconn *v, int64_t now) {
   v->nextping = now + 5 * second;
  }
 }
-void gwclose(voiceconn *v) {
+void gwclose(vconn *v) {
  httpfree(hang(v));
  if(v->ws) wsflush(v->ws);
  wsfree(v->ws);
@@ -205,13 +205,13 @@ void gwclose(voiceconn *v) {
  v->dave = nullptr;
  if(v->udp >= 0) close(v->udp);
  v->udp = -1;
- stutterzero(v);
+ stutzero(v);
  v->rev += v->ready;
  v->io = v->ready = v->awaiting = v->probing = v->keyed = v->speaking = false;
  v->nexttry = v->giveup = v->nextbeat = v->nextprobe = v->nextping = INT64_MAX;
- v->nextframe = v->slot = v->lastpacket = v->rtpclock = 0;
+ v->nextframe = v->slot = v->lastpkt = v->rtpclock = 0;
  v->silence = 0;
  v->beats = 0;
  v->seq = -1;
- v->ping_ms = -1;
+ v->pingms = -1;
 }

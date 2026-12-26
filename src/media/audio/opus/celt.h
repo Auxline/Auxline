@@ -12,21 +12,21 @@ struct nostate {
  int profile;
 };
 void noinit(void);
-int stereopack(struct nostate *s, const float *in, uint8_t *p, int target);
+int packduo(struct nostate *s, const float *in, uint8_t *p, int target);
 struct nopacket {
- int config, channels, samples, frames, payloadoffset;
+ int config, channels, samples, frames, bodyoff;
  uint16_t length[48];
 };
-int packetparse(const uint8_t *packet, int length, struct nopacket *out);
-struct celtfilter { int pitch, gain, tap; };
-struct nospectrum {
+int pktparse(const uint8_t *packet, int length, struct nopacket *out);
+struct celtflt { int pitch, gain, tap; };
+struct nospec {
  float e[2][nobands], e1[2][nobands], e2[2][nobands];
  uint32_t seed;
 };
 struct nocelt {
- struct nospectrum spectrum;
+ struct nospec spectrum;
  float history[2][1024], tail[2][120], last[2];
- struct celtfilter filter, previous;
+ struct celtflt filter, previous;
 };
 void wbreset(struct nocelt *s);
-void wbdecode48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels);
+void wbdec48(struct nocelt *s, const uint8_t *packet, const struct nopacket *p, float *output, int channels);

@@ -2,7 +2,7 @@
 #include "sources.h"
 #include <stdio.h>
 #include <stdlib.h>
-#define songfields "id title duration isrc images{url height} contributingArtists{edges{role node{name}}}"
+#define songkeys "id title duration isrc images{url height} contributingArtists{edges{role node{name}}}"
 static token device;
 static bool find(src *s, char *out) {
  long code;
@@ -33,29 +33,29 @@ static jdoc *ask(src *s, strview host, strview body) {
   }
   jfree(doc);
   long code = 0;
-  doc = pulljson(s, (fetchreq){.url = textfrom("https://gql.music.amazon.com/"), .headers = headers, .headercount = _Countof(headers), .body = body}, &code);
+  doc = pulljson(s, (fetchreq){.url = textfrom("https://gql.music.amazon.com/"), .headers = headers, .nheads = _Countof(headers), .body = body}, &code);
   if(doc || renew || (code != 401 && code != 403)) return doc;
  }
 }
 static strview artists(jval *t, char names[1024]) {
  size_t used = 0, i, n;
  jval *artist;
- jarr_foreach(dig(t, "contributingArtists", "edges"), i, n, artist) if(textis(jsonfield(artist, "role"), "PRIMARY")) addname(names, &used, jsonfield(jget(artist, "node"), "name"));
+ jarreach(dig(t, "contributingArtists", "edges"), i, n, artist) if(textis(jsonfield(artist, "role"), "PRIMARY")) addname(names, &used, jsonfield(jget(artist, "node"), "name"));
  return (strview){names, used};
 }
 static void song(src *s, strview host, jval *t) {
  const strview id = jsonfield(t, "id");
  char names[1024], uri[256];
  snprintf(uri, sizeof(uri), "https://%.*s/tracks/%.*s", (int)host.size, host.data, (int)id.size, id.data);
- addsong(s, (trackref){.identifier = id,
+ addsong(s, (trackref){.ident = id,
                        .uri = textfrom(uri),
                        .title = jsonfield(t, "title"),
                        .author = artists(t, names),
-                       .length_ms = jsonint(t, "duration") * 1000,
-                       .artworkurl = biggest(jget(t, "images"), "height"),
+                       .lenms = jsonint(t, "duration") * 1000,
+                       .arturl = biggest(jget(t, "images"), "height"),
                        .isrc = jsonfield(t, "isrc")});
 }
-bool amazonload(src *s, strview id) {
+bool amzload(src *s, strview id) {
  const strview host = urlhost(&id);
  strview path = urlpath(&id), asin = after(id, "trackAsin=");
  const strview word = textsplit(&path, '/');
@@ -70,10 +70,10 @@ bool amazonload(src *s, strview id) {
  while(ok && more) {
   json b = {};
   add(&b, "{\"query\":\"query($id:String!%s){%s(id:$id){%s}}\",\"variables\":{\"last\":", one || album || artist ? "" : ",$last:String", kind,
-      one        ? songfields
-      : album    ? "title trackCount images{url height} contributingArtists{edges{role node{name}}} tracks{" songfields "}"
-        : artist ? "name title:name images{url height} tracks(limit:50){edges{node{" songfields "}}}"
-                 : "title trackCount images{url height} curator{name} tracks(first:200,after:$last){pageInfo{hasNextPage} edges{cursor node{" songfields "}}}");
+      one        ? songkeys
+      : album    ? "title trackCount images{url height} contributingArtists{edges{role node{name}}} tracks{" songkeys "}"
+        : artist ? "name title:name images{url height} tracks(limit:50){edges{node{" songkeys "}}}"
+                 : "title trackCount images{url height} curator{name} tracks(first:200,after:$last){pageInfo{hasNextPage} edges{cursor node{" songkeys "}}}");
   quote(&b, textfrom(last));
   pair(&b, "id", id);
   add(&b, "}}");
@@ -84,16 +84,16 @@ bool amazonload(src *s, strview id) {
   size_t i, n;
   if(!root) ok = doc && lose(s, nomatch, "amazon music resource unavailable");
   else if(one) song(s, host, root);
-  jarr_foreach(items, i, n, item) if((i || !*last) && s->list->count < listmax) song(s, host, album ? item : jget(item, "node"));
+  jarreach(items, i, n, item) if((i || !*last) && s->list->count < listmax) song(s, host, album ? item : jget(item, "node"));
   if(ok && !one) {
    const uint64_t total = juintv(jget(root, "trackCount"));
    addlist(s, jsonfield(root, "title"),
            (listinfo){.kind = kind,
                       .hastotal = !artist,
-                      .totaltracks = total,
-                      .identifier = id,
+                      .alltracks = total,
+                      .ident = id,
                       .uri = textfrom(url),
-                      .artworkurl = biggest(jget(root, "images"), "height"),
+                      .arturl = biggest(jget(root, "images"), "height"),
                       .author = album ? artists(root, names) : jsonfield(artist ? root : jget(root, "curator"), "name")},
            artist || s->list->count < total);
   }
@@ -104,12 +104,12 @@ bool amazonload(src *s, strview id) {
  }
  return ok;
 }
-bool amazonsearch(src *s, strview query) {
+bool amzfind(src *s, strview query) {
  json b = {};
  add(&b,
      "{\"query\":\"query "
      "SpecSearchSongResults($q:String!){specificationSearch(specificationSearchInput:{searchText:$q,specifications:[{label:\\\"TopResults\\\",types:[\\\"track\\\"],limit:%zu}]})"
-     "{result{edges{node{... on Track{" songfields "}}}}}}\",\"variables\":{\"q\":",
+     "{result{edges{node{... on Track{" songkeys "}}}}}}\",\"variables\":{\"q\":",
      searchmax);
  quote(&b, query);
  add(&b, "}}");
@@ -117,8 +117,8 @@ bool amazonsearch(src *s, strview query) {
  free(b.data);
  size_t i, n, j, m;
  jval *result, *edge;
- jarr_foreach(dig(jroot(doc), "data", "specificationSearch", "result"), i, n, result) {
-  jarr_foreach(jget(result, "edges"), j, m, edge) {
+ jarreach(dig(jroot(doc), "data", "specificationSearch", "result"), i, n, result) {
+  jarreach(jget(result, "edges"), j, m, edge) {
    if(s->list->count < searchmax) song(s, textfrom("music.amazon.com"), jget(edge, "node"));
   }
  }

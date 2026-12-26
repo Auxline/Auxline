@@ -6,24 +6,23 @@
 #include <stdio.h>
 #include <string.h>
 static void report(Deck *d, bool playing) {
- d->report_ms = playing ? mono_ms() : 0;
- deckemit(d, &(deckevent){.kind = updateplayer, .position_ms = d->pos, .sentat = wall_ms(), .playing = playing, .status = d->status});
+ d->reportms = playing ? monoms() : 0;
+ deckemit(d, &(deckevent){.kind = plrupdate, .posms = d->pos, .sentat = wallms(), .playing = playing, .status = d->status});
 }
-static void stutter(const Deck *d, stutterlog s) {
+static void stutter(const Deck *d, stutlog s) {
  if(!s.count) return;
- const int64_t from = s.position_ms / 1000, to = s.end_ms / 1000;
+ const int64_t from = s.posms / 1000, to = s.endms / 1000;
  char count[24] = "", range[32] = "";
  if(s.count > 1) snprintf(count, sizeof(count), " %" PRIu64 "x", s.count);
  if(to != from) snprintf(range, sizeof(range), "...%" PRId64 ":%02" PRId64, to / 60, to % 60);
  logline(logwarn, "player", "stutter%s · %s · %" PRId64 ":%02" PRId64 "%s · %s%s", count, d->now->guild, from / 60, from % 60, range, s.count > 1 ? "max " : "",
-         log_ms(s.max_ms).text);
+         logms(s.maxms).text);
 }
 static void seekat(Deck *d, int64_t ms) {
- voiceclear(d->voice);
- d->hasframe = false;
- d->meter_ms = 0;
- d->start_ms = d->tail_ms = d->pos = ms;
- atomic_store_explicit(&d->sent_ms, ms, memory_order_release);
+ vclear(d->voice);
+ d->meterms = 0;
+ d->startms = d->tailms = d->pos = ms;
+ atomic_store_explicit(&d->sentms, ms, memory_order_release);
 }
 static void drop(Deck *d) {
  seekat(d, d->pos);
@@ -34,39 +33,38 @@ static void drop(Deck *d) {
 static void finish(Deck *d, endreason reason) {
  if(d->now && d->now->track && !d->done) {
   stutter(d, stuttered(d->voice));
-  deckemit(d, &(deckevent){.kind = trackend, .position_ms = d->pos, .reason = reason});
+  deckemit(d, &(deckevent){.kind = trackend, .posms = d->pos, .reason = reason});
  }
  d->started = false;
  d->done = true;
  drop(d);
 }
-static void fail(Deck *d, mediastatus code, const char *why) {
+static void fail(Deck *d, mstatus code, const char *why) {
  if(gaveup(&d->cancel)) return;
- if(d->pipe && d->tail_ms != d->lost_ms && (code == nonetwork || code == timedout || code == noaccess)) {
-  d->lost_ms = d->start_ms = d->tail_ms;
+ if(d->pipe && d->tailms != d->lostms && (code == nonetwork || code == timedout || code == noaccess)) {
+  d->lostms = d->startms = d->tailms;
   pipefree(d->pipe);
   d->pipe = nullptr;
   d->eof = false;
   return;
  }
- deckemit(d, &(deckevent){.kind = trackerror, .position_ms = d->pos, .code = code, .why = why});
+ deckemit(d, &(deckevent){.kind = trackbad, .posms = d->pos, .code = code, .why = why});
  finish(d, endfailed);
 }
 static void tune(Deck *d, const plr *old) {
  const plr *p = d->now;
- if(p->filterfade >= 0) pipesmooth(d->pipe, ((uint32_t)p->filterfade + frame_ms - 1) / frame_ms);
- pipevolume(d->pipe, p->volume);
- if(p->bitrate) pipebitrate(d->pipe, p->bitrate);
+ if(p->fltfade >= 0) pipeease(d->pipe, ((uint32_t)p->fltfade + framems - 1) / framems);
+ pipevol(d->pipe, p->volume);
+ if(p->bitrate) piperate(d->pipe, p->bitrate);
  levelson(d->pipe, p->audiolevels);
- if(!old || memcmp(&old->filters, &p->filters, sizeof(p->filters))) pipefilters(d->pipe, &p->filters);
+ if(!old || memcmp(&old->filters, &p->filters, sizeof(p->filters))) pipeflt(d->pipe, &p->filters);
 }
 static void load(Deck *d) {
  const plr *p = d->now;
  const trackref *track = &p->track->view;
  const config *config = d->service->config;
- const pipeopts options = {
- .track = track, .start_ms = d->start_ms, .end_ms = p->end_ms, .bitrate = (int)config->opusbitrate, .fadeframes = (config->fade + frame_ms - 1) / frame_ms};
- if(p->end_ms && d->start_ms >= p->end_ms) {
+ const pipeopts options = {.track = track, .startms = d->startms, .endms = p->endms, .bitrate = (int)config->opuskbps, .fadelen = (config->fade + framems - 1) / framems};
+ if(p->endms && d->startms >= p->endms) {
   d->eof = true;
   return;
  }
@@ -74,8 +72,8 @@ static void load(Deck *d) {
  for(int left = 3; !d->pipe;) {
   const char *why = "could not load the source";
   mediain *input;
-  mediastatus rc = d->pick ? mediaok : pickplay(track, nomatch, &d->cancel, &d->pick, &why);
-  if(rc == mediaok) rc = resolveplay(d->pick, format, &d->cancel, p->track->dub, &input, &why);
+  mstatus rc = d->pick ? mediaok : pickplay(track, nomatch, &d->cancel, &d->pick, &why);
+  if(rc == mediaok) rc = playsrc(d->pick, format, &d->cancel, p->track->dub, &input, &why);
   if(rc == mediaok) {
    rc = pipeopen(&options, input, &d->pipe, &why);
    ++format;
@@ -84,70 +82,63 @@ static void load(Deck *d) {
   if(rc != mediaok && (!--left || rc != nonetwork) && (!d->pick || (rc = pickplay(track, rc, &d->cancel, &d->pick, &why), format = 0, left = 3, rc != mediaok)))
    return fail(d, rc, why);
  }
- d->report_ms = mono_ms();
+ d->reportms = monoms();
  tune(d, nullptr);
 }
 static void seek(Deck *d) {
  const plr *p = d->now;
  const int64_t from = d->pos, to = p->seekto;
  const char *why = "unable to seek";
- mediastatus rc = mediaok;
- d->lost_ms = -1;
+ mstatus rc = mediaok;
+ d->lostms = -1;
  seekat(d, to);
  if(d->done) d->started = p->started;
  d->done = false;
- d->eof = to && to == p->track->view.length_ms;
+ d->eof = to && to == p->track->view.lenms;
  if(d->pipe && !d->eof) {
-  const int64_t begun = mono_ms();
+  const int64_t begun = monoms();
   rc = pipeseek(d->pipe, to, &why);
-  const int64_t ms = mono_ms() - begun;
+  const int64_t ms = monoms() - begun;
   if(gaveup(&d->cancel)) return;
   if(ms >= 450 || rc != mediaok)
    logline(logwarn, "player", "%s · %s · %" PRId64 ":%02" PRId64 " → %" PRId64 ":%02" PRId64 "%s · %s", rc == mediaok ? "slow seek" : "seek", p->guild, from / 60000,
-           from / 1000 % 60, to / 60000, to / 1000 % 60, rc == mediaok ? "" : " · failed", log_ms(ms).text);
+           from / 1000 % 60, to / 60000, to / 1000 % 60, rc == mediaok ? "" : " · failed", logms(ms).text);
  }
- if(rc == mediaok) deckemit(d, &(deckevent){.kind = seekev, .position_ms = d->pos});
+ if(rc == mediaok) deckemit(d, &(deckevent){.kind = seekev, .posms = d->pos});
  else fail(d, rc, why);
 }
 static void trim(Deck *d) {
- const int64_t at = d->hasframe ? (int64_t)(d->frame.samplepos / (pcmrate / 1000)) : d->tail_ms;
  const char *why = "could not change the end time";
  bool more = false;
- const mediastatus rc = pipeend(d->pipe, d->now->end_ms, at, &more, &why);
+ const mstatus rc = pipeend(d->pipe, d->now->endms, d->tailms, &more, &why);
  if(gaveup(&d->cancel)) return;
- d->hasframe = false;
  d->eof = !more;
  if(rc != mediaok) fail(d, rc, why);
 }
 static void rewire(Deck *d) {
  const plr *p = d->now;
- const voicestate *v = p->voice;
- d->status = (voicestatus){.ping_ms = -1};
- if(v)
-  voicedial(d->voice,
-            &(voicecreds){.user = textfrom(d->user), .guild = textfrom(p->guild), .channel = v->channel, .session = v->session, .token = v->token, .endpoint = v->endpoint});
- else voicehangup(d->voice);
+ const vstate *v = p->voice;
+ d->status = (vstatus){.pingms = -1};
+ if(v) vdial(d->voice, &(vcreds){.user = textfrom(d->user), .guild = textfrom(p->guild), .channel = v->channel, .session = v->session, .token = v->token, .endpoint = v->endpoint});
+ else vhangup(d->voice);
 }
+static int64_t endof(const frameview *f) { return (int64_t)(f->samplepos / (pcmrate / 1000)) + framems; }
 static bool fade(Deck *d, unsigned ms) {
- const int tail = voicetail(d->voice);
+ const int tail = vtail(d->voice);
  const char *why;
- int64_t end = d->tail_ms;
+ int64_t end = d->tailms;
  if(!tail) return false;
  if(tail > 1) {
   piperamp(d->pipe, ms, false);
-  while(d->hasframe || (piperamping(d->pipe) < 0 && pipenext(d->pipe, &d->frame, &why) == mediaok && d->frame.size)) {
-   voicepush(d->voice, (strview){(const char *)d->frame.data, d->frame.size}, -1);
-   end = (int64_t)(d->frame.samplepos / (pcmrate / 1000)) + frame_ms;
-   d->hasframe = false;
-  }
+  for(frameview f; ramping(d->pipe) < 0 && pipenext(d->pipe, &f, &why) == mediaok && f.size; end = endof(&f)) vpush(d->voice, (strview){(const char *)f.data, f.size}, -1);
  }
  seekat(d, end);
  return true;
 }
 void deckapply(Deck *d, plr *next) {
  plr *old = d->now;
- const bool had = old && old->track, swapped = (old ? old->track : nullptr) != next->track, rewired = !old || old->voicegen != next->voicegen;
- const bool sought = had && !swapped && old->seekgen != next->seekgen, trimmed = had && !swapped && old->end_ms != next->end_ms;
+ const bool had = old && old->track, swapped = (old ? old->track : nullptr) != next->track, rewired = !old || old->vgen != next->vgen;
+ const bool sought = had && !swapped && old->seekgen != next->seekgen, trimmed = had && !swapped && old->endms != next->endms;
  const bool waspaused = old && old->paused, toggled = waspaused != next->paused || (old && old->pausegen != next->pausegen);
  const int own = swapped || sought ? next->seekfade : next->pausefade;
  const unsigned ramp = own < 0 ? d->service->config->fade : (unsigned)own;
@@ -160,11 +151,11 @@ void deckapply(Deck *d, plr *next) {
   d->waited = 0;
  }
  if(swapped) {
-  finish(d, next->track ? endreplaced : endstopped);
+  finish(d, next->track ? endswap : endstop);
   free(d->pick);
   d->pick = nullptr;
   d->done = false;
-  seekat(d, next->position_ms);
+  seekat(d, next->posms);
  }
  mtx_lock(&d->lock);
  d->now = next;
@@ -174,94 +165,87 @@ void deckapply(Deck *d, plr *next) {
  if(d->pipe && !next->paused && (faded || waspaused)) piperamp(d->pipe, ramp, true);
  if(sought) seek(d);
  if(trimmed && d->pipe) trim(d);
- if(toggled) voicepause(d->voice, next->paused);
+ if(toggled) vpause(d->voice, next->paused);
  if(next->paused && !waspaused && d->started) report(d, false);
  plrfree(old);
 }
-static void countminute(Deck *d, const voicestat *s, int64_t now) {
+static void countmin(Deck *d, const vstat *s, int64_t now) {
  d->steady &= !d->now->paused && d->pipe && s->ready && !s->waitdave;
  if(now - d->minuteat < 60000) return;
- atomic_store_explicit(&d->minute, d->steady ? (s->sent - d->minutesent) << 32 | (s->lost - d->minutelost) : 0, memory_order_relaxed);
+ atomic_store_explicit(&d->minute, d->steady ? (s->sent - d->minsent) << 32 | (s->lost - d->minlost) : 0, memory_order_relaxed);
  d->minuteat = now;
- d->minutesent = s->sent;
- d->minutelost = s->lost;
+ d->minsent = s->sent;
+ d->minlost = s->lost;
  d->steady = true;
 }
-static void listen(Deck *d, const voicestat *s) {
- const int64_t now = mono_ms();
+static void hear(Deck *d, const vstat *s, int64_t now) {
  stutter(d, s->stutter);
- countminute(d, s, now);
- if(s->rev != d->voicerev) {
-  d->voicerev = s->rev;
-  d->status = (voicestatus){.ready = s->ready, .waitdave = s->waitdave, .closecode = s->closecode, .ping_ms = s->ping_ms, .fault = s->fault};
-  deckemit(d, &(deckevent){.kind = voiceevent, .position_ms = d->pos, .ms = now, .status = d->status});
+ countmin(d, s, now);
+ if(s->rev != d->vrev) {
+  d->vrev = s->rev;
+  d->status = (vstatus){.ready = s->ready, .waitdave = s->waitdave, .closecode = s->closecode, .pingms = s->pingms, .fault = s->fault};
+  deckemit(d, &(deckevent){.kind = vevent, .posms = d->pos, .ms = now, .status = d->status});
  }
- if(s->end_ms < 0 || s->end_ms == d->pos) return;
- d->pos = s->end_ms;
- atomic_store_explicit(&d->sent_ms, d->pos, memory_order_release);
- int_fast64_t line = atomic_load_explicit(&d->lyrics_ms, memory_order_relaxed);
- if(d->pos >= line && atomic_compare_exchange_strong_explicit(&d->lyrics_ms, &line, INT64_MAX, memory_order_relaxed, memory_order_relaxed)) servicewake(d->service);
- if(d->meter_ms && d->pos >= d->meter_ms) {
-  d->meter_ms = 0;
-  deckemit(d, &(deckevent){.kind = levelev, .position_ms = d->pos, .levels = d->meter});
+ if(s->endms < 0 || s->endms == d->pos) return;
+ d->pos = s->endms;
+ atomic_store_explicit(&d->sentms, d->pos, memory_order_release);
+ int_fast64_t line = atomic_load_explicit(&d->lrcms, memory_order_relaxed);
+ if(d->pos >= line && atomic_compare_exchange_strong_explicit(&d->lrcms, &line, INT64_MAX, memory_order_relaxed, memory_order_relaxed)) svcwake(d->service);
+ if(d->meterms && d->pos >= d->meterms) {
+  d->meterms = 0;
+  deckemit(d, &(deckevent){.kind = levelev, .posms = d->pos, .levels = d->meter});
  }
  if(!d->started) {
   d->started = true;
-  deckemit(d, &(deckevent){.kind = trackstart, .position_ms = d->pos, .sentat = wall_ms(), .ms = d->waited ? now - d->waited : 0});
+  deckemit(d, &(deckevent){.kind = trackon, .posms = d->pos, .sentat = wallms(), .ms = d->waited ? now - d->waited : 0});
  }
- if(now - d->report_ms >= 1000) report(d, !d->now->paused && s->ready);
-}
-static bool push(Deck *d) {
- if(!voicepush(d->voice, (strview){(const char *)d->frame.data, d->frame.size}, d->frameend)) return false;
- d->hasframe = false;
- d->tail_ms = d->frameend;
- return true;
+ if(now - d->reportms >= 1000) report(d, !d->now->paused && s->ready);
 }
 static bool fetch(Deck *d) {
  const plr *p = d->now;
  const char *why = "audio pipeline failed";
- atomic_store_explicit(&d->waiting, d->started ? mono_ms() : 0, memory_order_relaxed);
- const mediastatus rc = pipenext(d->pipe, &d->frame, &why);
- atomic_store_explicit(&d->waiting, 0, memory_order_relaxed);
- if(gaveup(&d->cancel)) return true;
- if(rc != mediaok || !d->frame.size) {
-  if(rc == mediaok) d->eof = true;
-  else fail(d, rc, why);
-  return true;
- }
- d->hasframe = true;
- d->frameend = (int64_t)(d->frame.samplepos / (pcmrate / 1000)) + frame_ms;
- if(p->end_ms && d->frameend > p->end_ms) d->frameend = p->end_ms;
- const metersnap *levels = p->audiolevels ? levelstake(d->pipe) : nullptr;
+ frameview f;
+ const mstatus rc = pipenext(d->pipe, &f, &why);
+ if(gaveup(&d->cancel)) return false;
+ if(rc != mediaok) return fail(d, rc, why), false;
+ if(!f.size) return d->eof = true, false;
+ d->tailms = endof(&f);
+ if(p->endms && d->tailms > p->endms) d->tailms = p->endms;
+ const metersnap *levels = p->audiolevels ? lvltake(d->pipe) : nullptr;
  if(levels) {
   d->meter = *levels;
-  d->meter_ms = d->frameend;
+  d->meterms = d->tailms;
  }
- return push(d);
+ vpush(d->voice, (strview){(const char *)f.data, f.size}, d->tailms);
+ return true;
 }
 bool deckstep(Deck *d) {
- const voicestat s = voicestats(d->voice);
- listen(d, &s);
+ const vstat s = vstats(d->voice);
+ const int64_t now = monoms();
+ hear(d, &s, now);
  const plr *p = d->now;
  if(d->later) return (!s.ready || !s.queued) && (deckapply(d, d->later), true);
  if(!p->track || d->done || !p->voice || p->paused || (!s.ready && (d->pipe || d->eof))) {
   d->waited = 0;
   return false;
  }
- if(!d->started && !d->waited) d->waited = mono_ms();
+ if(!d->started && !d->waited) d->waited = now;
  if(!d->pipe && !d->eof) return load(d), true;
  if(d->eof) {
   if(s.queued) return false;
-  finish(d, endfinished);
+  finish(d, enddone);
   return true;
  }
- if(s.full) return false;
- return d->hasframe ? push(d) : fetch(d);
+ atomic_store_explicit(&d->waiting, d->started ? now : 0, memory_order_relaxed);
+ size_t left = s.room;
+ while(left && fetch(d)) --left;
+ atomic_store_explicit(&d->waiting, 0, memory_order_relaxed);
+ return left;
 }
 void deckclose(Deck *d) {
- if(d->announce) finish(d, endstopped);
+ if(d->announce) finish(d, endstop);
  drop(d);
  plrfree(d->later);
  free(d->pick);
- voicehangup(d->voice);
+ vhangup(d->voice);
 }

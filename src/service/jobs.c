@@ -21,7 +21,7 @@ static int worker(void *data) {
   --s->active;
   j->next = s->finished;
   s->finished = j;
-  servicewake(s);
+  svcwake(s);
  }
  --s->threads;
  cnd_signal(&s->ready);
@@ -49,7 +49,7 @@ static void drain(job *j) {
   j = next;
  }
 }
-void jobsfinish(Service *s) {
+void jobsend(Service *s) {
  mtx_lock(&s->lock);
  job *list = s->finished;
  s->finished = nullptr;
@@ -62,6 +62,6 @@ void jobsstop(Service *s) {
  cnd_broadcast(&s->ready);
  while(s->threads) cnd_wait(&s->ready, &s->lock);
  mtx_unlock(&s->lock);
- jobsfinish(s);
+ jobsend(s);
  drain(s->todo);
 }

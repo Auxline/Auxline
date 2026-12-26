@@ -14,7 +14,7 @@ static inline strview between(strview text, const char *open, const char *close)
  const char *end = htmlfind(rest, close);
  return end ? (strview){rest.data, (size_t)(end - rest.data)} : (strview){};
 }
-static inline strview htmldecode(strview in, char *out, size_t cap) {
+static inline strview unhtml(strview in, char *out, size_t cap) {
  static const struct {
   const char *name;
   char code;

@@ -7,7 +7,7 @@
 #include <threads.h>
 static httpreply *github(const char *url, const char *type) {
  const strview accept = textfrom(type);
- const fetchreq q = {.url = textfrom(url), .headers = &accept, .headercount = 1};
+ const fetchreq q = {.url = textfrom(url), .headers = &accept, .nheads = 1};
  httpreply *body = nullptr;
  long code = 0;
  const char *why;
@@ -20,7 +20,7 @@ static void newdev(char told[8]) {
  httpreply *body = github("https://api.github.com/repos/Auxline/Auxline/commits/dev", "Accept: application/vnd.github.sha");
  if(!body) return;
  const strview latest = replytext(body);
- const bool fresh = latest.size >= 7 && !textstarts(latest, gitrev) && !textstarts(latest, *told ? told : gitrev);
+ const bool fresh = latest.size >= 7 && !begins(latest, gitrev) && !begins(latest, *told ? told : gitrev);
  if(fresh) memcpy(told, latest.data, 7);
  replyfree(body);
  if(fresh) logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", gitrev, told, gitrev, told);
@@ -48,16 +48,17 @@ static void newtag(unsigned long told[3]) {
          latest[2], appver, latest[0], latest[1], latest[2]);
 }
 static int check(void *) {
- char told[8] = "";
- unsigned long toldtag[3] = {};
- for(;;) {
-  if(relflag) newtag(toldtag);
-  else newdev(told);
-  thrd_sleep(&(struct timespec){.tv_sec = 1800}, nullptr);
- }
+ static char told[8];
+ static unsigned long toldtag[3];
+ if(relflag) newtag(toldtag);
+ else newdev(told);
+ return 0;
 }
-void updatecheck(void) {
+void uptick(int64_t now) {
+ static int64_t next;
  thrd_t thread;
+ if(now < next) return;
+ next = now + 1'800'000;
  thrd_create(&thread, check, nullptr);
  thrd_detach(thread);
 }

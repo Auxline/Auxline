@@ -16,7 +16,7 @@ void randbytes(void *out, size_t n) {
 }
 static uint32_t rotr(uint32_t x, int n) { return x >> n | x << (32 - n); }
 static uint32_t rotl(uint32_t x, int n) { return x << n | x >> (32 - n); }
-static void sha256block(uint32_t h[8], const uint8_t *p) {
+static void shablock(uint32_t h[8], const uint8_t *p) {
  static const uint32_t k[64] = {0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
                                 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
                                 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
@@ -37,8 +37,8 @@ static void sha256block(uint32_t h[8], const uint8_t *p) {
  }
  h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e, h[5] += f, h[6] += g, h[7] += hh;
 }
-void sha256init(sha256ctx *c) { *c = (sha256ctx){{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}, 0, {}}; }
-void sha256add(sha256ctx *c, const void *data, size_t n) {
+void shainit(shactx *c) { *c = (shactx){{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}, 0, {}}; }
+void shaadd(shactx *c, const void *data, size_t n) {
  const uint8_t *p = data;
  size_t at = c->len & 63;
  c->len += n;
@@ -46,31 +46,31 @@ void sha256add(sha256ctx *c, const void *data, size_t n) {
   const size_t take = n < 64 - at ? n : 64 - at;
   memcpy(c->buf + at, p, take);
   p += take, n -= take, at += take;
-  if(at == 64) sha256block(c->h, c->buf);
+  if(at == 64) shablock(c->h, c->buf);
   else return;
  }
- while(n >= 64) sha256block(c->h, p), p += 64, n -= 64;
+ while(n >= 64) shablock(c->h, p), p += 64, n -= 64;
  memcpy(c->buf, p, n);
 }
-void sha256end(sha256ctx *c, uint8_t out[32]) {
+void shaend(shactx *c, uint8_t out[32]) {
  const uint64_t bits = c->len * 8;
  size_t at = c->len & 63;
  c->buf[at++] = 0x80;
  if(at > 56) {
   memset(c->buf + at, 0, 64 - at);
-  sha256block(c->h, c->buf);
+  shablock(c->h, c->buf);
   at = 0;
  }
  memset(c->buf + at, 0, 56 - at);
  for(int i = 0; i < 8; ++i) c->buf[56 + i] = (uint8_t)(bits >> (7 - i) * 8);
- sha256block(c->h, c->buf);
+ shablock(c->h, c->buf);
  for(int i = 0; i < 8; ++i) writebe32(out + 4 * i, c->h[i]);
 }
 void sha256(uint8_t out[32], const void *data, size_t n) {
- sha256ctx c;
- sha256init(&c);
- sha256add(&c, data, n);
- sha256end(&c, out);
+ shactx c;
+ shainit(&c);
+ shaadd(&c, data, n);
+ shaend(&c, out);
 }
 void sha1(uint8_t out[20], const void *a, size_t an, const void *b, size_t bn) {
  uint32_t h[5] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
@@ -135,17 +135,17 @@ void md5(uint8_t out[16], const void *data, size_t n) {
 void hmac256(uint8_t out[32], const uint8_t key[32], const uint8_t *data, size_t n) {
  uint8_t pad[64] = {}, inner[32];
  memcpy(pad, key, 32);
- sha256ctx c;
- sha256init(&c);
+ shactx c;
+ shainit(&c);
  for(int i = 0; i < 64; ++i) pad[i] ^= 0x36;
- sha256add(&c, pad, 64);
- sha256add(&c, data, n);
- sha256end(&c, inner);
- sha256init(&c);
+ shaadd(&c, pad, 64);
+ shaadd(&c, data, n);
+ shaend(&c, inner);
+ shainit(&c);
  for(int i = 0; i < 64; ++i) pad[i] ^= 0x36 ^ 0x5c;
- sha256add(&c, pad, 64);
- sha256add(&c, inner, 32);
- sha256end(&c, out);
+ shaadd(&c, pad, 64);
+ shaadd(&c, inner, 32);
+ shaend(&c, out);
 }
 void hkdf(uint8_t *out, size_t n, const uint8_t secret[32], const uint8_t *info, size_t infolen) {
  uint8_t t[32], buf[512];
@@ -255,19 +255,20 @@ static void ghash(const aead *a, const uint8_t *nonce, const uint8_t *ad, size_t
  const b16 s = back((b16)x) ^ aesone(a, (b16)spot(nonce));
  memcpy(tag, &s, 16);
 }
-static void aesctr(const aead *a, const uint8_t *nonce, const uint8_t *in, uint8_t *out, size_t n) {
- four from = spot(nonce);
- for(uint32_t at = 2;; at += 8, in += 128, out += 128, n -= 128) {
+static void aesctr(const aead *a, const uint8_t *nonce, const uint8_t *in, uint8_t *out, size_t n, size_t from) {
+ four block = spot(nonce);
+ for(size_t at = 2 + from / 16, skip = from % 16; n; at += 8, skip = 0) {
   b16 s[8], m;
-  for(uint32_t i = 0; i < 8; ++i) from[3] = __builtin_bswap32(at + i), s[i] = (b16)from ^ a->rk[0];
+  for(size_t i = 0; i < 8; ++i) block[3] = __builtin_bswap32((uint32_t)(at + i)), s[i] = (b16)block ^ a->rk[0];
   for(int j = 1; j < a->rounds; ++j)
    for(int i = 0; i < 8; ++i) s[i] = aesround(s[i], a->rk[j]);
   for(int i = 0; i < 8; ++i) s[i] = aeslast(s[i], a->rk[a->rounds]);
-  if(n < 128) {
-   for(size_t i = 0; i < n; ++i) out[i] = in[i] ^ ((const uint8_t *)s)[i];
-   return;
-  }
-  for(int i = 0; i < 8; ++i) memcpy(&m, in + 16 * i, 16), m ^= s[i], memcpy(out + 16 * i, &m, 16);
+  const size_t take = n < 128 - skip ? n : 128 - skip;
+  if(take < 128)
+   for(size_t i = 0; i < take; ++i) out[i] = in[i] ^ ((const uint8_t *)s)[skip + i];
+  else
+   for(int i = 0; i < 8; ++i) memcpy(&m, in + 16 * i, 16), m ^= s[i], memcpy(out + 16 * i, &m, 16);
+  in += take, out += take, n -= take;
  }
 }
 void aeadinit(aead *a, const uint8_t *key, size_t size, size_t tag) {
@@ -283,15 +284,16 @@ void aeadinit(aead *a, const uint8_t *key, size_t size, size_t tag) {
 }
 size_t aeadseal(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n, const uint8_t *ad, size_t adlen) {
  uint8_t tag[16];
- aesctr(a, nonce, in, out, n);
+ aesctr(a, nonce, in, out, n, 0);
  ghash(a, nonce, ad, adlen, out, n, tag);
  memcpy(out + n, tag, a->tag);
  return n + a->tag;
 }
 size_t aeadopen(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n) {
- aesctr(a, nonce, in, out, n - a->tag);
+ aesctr(a, nonce, in, out, n - a->tag, 0);
  return n - a->tag;
 }
+void aeadpart(const aead *a, const uint8_t *nonce, uint8_t *data, size_t n, size_t from) { aesctr(a, nonce, data, data, n, from); }
 typedef struct { uint64_t v[4]; } num;
 static const num p256p = {{0xffffffffffffffff, 0xffffffff, 0, 0xffffffff00000001}}, p256n = {{0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000}};
 static const num p256r2 = {{3, 0xfffffffbffffffff, 0xfffffffffffffffe, 0x4fffffffd}}, one = {{1}};
@@ -424,33 +426,33 @@ static size_t suite(uint8_t *out, const char *label, const uint8_t *data, size_t
  memcpy(out + at + len, data, n);
  return at + len + n;
 }
-static void hpkeextract(uint8_t out[32], const uint8_t salt[32], const char *label, const uint8_t *ikm, size_t n, bool kem) {
+static void hpkext(uint8_t out[32], const uint8_t salt[32], const char *label, const uint8_t *ikm, size_t n, bool kem) {
  uint8_t *buf = malloc(n + 64);
  hmac256(out, salt, buf, suite(buf, label, ikm, n, kem));
  free(buf);
 }
-static void hpkeexpand(uint8_t *out, size_t n, const uint8_t prk[32], const char *label, const uint8_t *info, size_t infolen, bool kem) {
+static void hpkexp(uint8_t *out, size_t n, const uint8_t prk[32], const char *label, const uint8_t *info, size_t infolen, bool kem) {
  uint8_t buf[512];
  writebe16(buf, (uint16_t)n);
  hkdf(out, n, prk, buf, 2 + suite(buf + 2, label, info, infolen, kem));
 }
 void p256from(p256key *key, const uint8_t ikm[32]) {
  uint8_t prk[32];
- hpkeextract(prk, zero, "dkp_prk", ikm, 32, true);
- hpkeexpand(key->priv, 32, prk, "candidate", zero, 1, true);
+ hpkext(prk, zero, "dkp_prk", ikm, 32, true);
+ hpkexp(key->priv, 32, prk, "candidate", zero, 1, true);
  p256pub(key);
 }
 static void hpkekeys(uint8_t key[16], uint8_t nonce[12], const uint8_t dh[32], const uint8_t enc[65], const uint8_t pk[65], const uint8_t *info, size_t infolen) {
  uint8_t context[130], prk[32], shared[32], schedule[65] = {}, secret[32];
  memcpy(context, enc, 65);
  memcpy(context + 65, pk, 65);
- hpkeextract(prk, zero, "eae_prk", dh, 32, true);
- hpkeexpand(shared, 32, prk, "shared_secret", context, 130, true);
- hpkeextract(schedule + 1, zero, "psk_id_hash", nullptr, 0, false);
- hpkeextract(schedule + 33, zero, "info_hash", info, infolen, false);
- hpkeextract(secret, shared, "secret", nullptr, 0, false);
- hpkeexpand(key, 16, secret, "key", schedule, 65, false);
- hpkeexpand(nonce, 12, secret, "base_nonce", schedule, 65, false);
+ hpkext(prk, zero, "eae_prk", dh, 32, true);
+ hpkexp(shared, 32, prk, "shared_secret", context, 130, true);
+ hpkext(schedule + 1, zero, "psk_id_hash", nullptr, 0, false);
+ hpkext(schedule + 33, zero, "info_hash", info, infolen, false);
+ hpkext(secret, shared, "secret", nullptr, 0, false);
+ hpkexp(key, 16, secret, "key", schedule, 65, false);
+ hpkexp(nonce, 12, secret, "base_nonce", schedule, 65, false);
 }
 void p256dh(uint8_t out[32], const uint8_t priv[32], const uint8_t peer[65]) {
  point t[16] = {{}, {mul(numload(peer + 1), p256r2), mul(numload(peer + 33), p256r2), mul(one, p256r2)}}, r = {};

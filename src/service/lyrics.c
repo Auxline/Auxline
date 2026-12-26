@@ -8,44 +8,44 @@
 #include "service.h"
 #include "webcurl.h"
 #include <stdio.h>
-typedef struct lyricsline {
+typedef struct lrcline {
  int64_t time;
  const char *text;
  size_t at, size;
-} lyricsline;
+} lrcline;
 typedef struct lyrics {
  json body;
- lyricsline *lines;
+ lrcline *lines;
  size_t count;
 } lyrics;
-typedef struct lyricsjob {
+typedef struct lrcjob {
  job job;
  Service *service;
  wsreply *reply;
  uint64_t id;
- int64_t length_ms;
+ int64_t lenms;
  unsigned status;
  lyrics data;
  char url[2048], song[2048];
-} lyricsjob;
-typedef struct livelyrics {
+} lrcjob;
+typedef struct livelrc {
  uint64_t rev, id;
  lyrics data;
  size_t line;
  bool told;
-} livelyrics;
+} livelrc;
 static void clear(lyrics *l) {
  free(l->body.data);
  free(l->lines);
  *l = (lyrics){};
 }
-void lyricsfree(livelyrics *live) {
+void lrcfree(livelrc *live) {
  if(live) clear(&live->data);
  free(live);
 }
 static bool stamp(const char **at, int64_t *time) {
  char *end;
- if(**at != '[' || !asciidigit((unsigned char)at[0][1])) return false;
+ if(**at != '[' || !asciinum((unsigned char)at[0][1])) return false;
  long minutes = 0;
  for(end = (char *)(uintptr_t)*at + 1; *end >= '0' && *end <= '9'; ++end) minutes = minutes * 10 + *end - '0';
  if(*end != ':') return false;
@@ -56,16 +56,16 @@ static bool stamp(const char **at, int64_t *time) {
  return true;
 }
 static int earlier(const void *a, const void *b) {
- const lyricsline *l = a, *r = b;
+ const lrcline *l = a, *r = b;
  return l->time != r->time ? (l->time > r->time) - (l->time < r->time) : (l->text > r->text) - (l->text < r->text);
 }
-static void split(lyrics *out, const char *text, int64_t length_ms) {
+static void split(lyrics *out, const char *text, int64_t lenms) {
  size_t cap = 0;
  while(*text) {
   const size_t first = out->count;
   for(int64_t time; stamp(&text, &time);) {
    if(out->count == cap) out->lines = growarray(out->lines, &cap, cap + 1, 32, sizeof(*out->lines));
-   out->lines[out->count++] = (lyricsline){.time = time};
+   out->lines[out->count++] = (lrcline){.time = time};
   }
   text += strspn(text, " ");
   const size_t size = strcspn(text, "\r\n");
@@ -77,13 +77,13 @@ static void split(lyrics *out, const char *text, int64_t length_ms) {
   text += strspn(text, "\r\n");
  }
  qsort(out->lines, out->count, sizeof(*out->lines), earlier);
- while(out->count && out->lines[out->count - 1].time > length_ms) --out->count;
+ while(out->count && out->lines[out->count - 1].time > lenms) --out->count;
 }
-static unsigned format(lyrics *out, jval *root, int64_t length_ms) {
+static unsigned format(lyrics *out, jval *root, int64_t lenms) {
  jval *plain = jget(root, "plainLyrics");
  const char *synced = jstrv(jget(root, "syncedLyrics"));
  if(!jisobj(root)) return 502;
- if(synced) split(out, synced, length_ms);
+ if(synced) split(out, synced, lenms);
  if(jistrue(jget(root, "instrumental")) || (!out->count && !jlen(plain))) return 204;
  json *b = &out->body;
  add(b, "{\"sourceName\":\"lrclib\",\"provider\":\"lrclib\",\"text\":");
@@ -91,10 +91,10 @@ static unsigned format(lyrics *out, jval *root, int64_t length_ms) {
  else add(b, "null");
  add(b, ",\"lines\":[");
  for(size_t i = 0; i < out->count; ++i) {
-  lyricsline *l = &out->lines[i];
+  lrcline *l = &out->lines[i];
   if(i) add(b, ",");
   l->at = b->size;
-  add(b, "{\"timestamp\":%" PRId64 ",\"duration\":%" PRId64 ",\"line\":", l->time, (i + 1 < out->count ? l[1].time : length_ms) - l->time);
+  add(b, "{\"timestamp\":%" PRId64 ",\"duration\":%" PRId64 ",\"line\":", l->time, (i + 1 < out->count ? l[1].time : lenms) - l->time);
   quote(b, (strview){l->text, l->size});
   add(b, ",\"plugin\":{}}");
   l->size = b->size - l->at;
@@ -103,29 +103,29 @@ static unsigned format(lyrics *out, jval *root, int64_t length_ms) {
  return 200;
 }
 static void work(job *j) {
- lyricsjob *l = (lyricsjob *)j;
+ lrcjob *l = (lrcjob *)j;
  const strview app = textfrom("Lrclib-App-Id: pkXsiZ-nVM17wsgIsb2it7LSNKO4fW9Tgal983Yusfg");
- const int64_t begun = mono_ms();
+ const int64_t begun = monoms();
  httpreply *body = nullptr;
  long code = 0;
  const char *why;
- grab(&(fetchreq){.url = textfrom(l->url), .agent = textfrom(useragent), .timeout_ms = 4000, .headers = &app, .headercount = 1, .check = &(webcheck){stopping, l->service}}, &body,
-      &code, &why);
+ grab(&(fetchreq){.url = textfrom(l->url), .agent = textfrom(useragent), .waitms = 4000, .headers = &app, .nheads = 1, .check = &(webcheck){stopping, l->service}}, &body, &code,
+      &why);
  l->status = code == 404 ? 204 : 502;
  if(code == 200) {
   jdoc *doc = jparse((const char *)body->data, body->size);
-  l->status = format(&l->data, jroot(doc), l->length_ms);
+  l->status = format(&l->data, jroot(doc), l->lenms);
   jfree(doc);
  }
  replyfree(body);
- if(l->status > 500) logline(logwarn, "lyrics", "lrclib · %s · failed · %s", l->song, log_ms(mono_ms() - begun).text);
+ if(l->status > 500) logline(logwarn, "lyrics", "lrclib · %s · failed · %s", l->song, logms(monoms() - begun).text);
 }
 static void answer(wsreply *reply, unsigned status, const json *body) {
  replysend(reply, status, "application/json",
            status == 200 ? jsonview(body) : textfrom(status == 400 ? "{\"error\":\"invalid encoded track\"}" : "{\"error\":\"lyrics provider unavailable\"}"));
 }
 static void done(job *j) {
- lyricsjob *l = (lyricsjob *)j;
+ lrcjob *l = (lrcjob *)j;
  Service *s = l->service;
  if(l->reply) answer(l->reply, l->status, &l->data.body);
  for(player *p = s->players; p; p = p->next) {
@@ -138,10 +138,10 @@ static void done(job *j) {
  free(l);
 }
 static unsigned start(Service *s, const trackref *t, wsreply *reply, uint64_t *id) {
- if(!t->title.size || !t->author.size || t->length_ms < 1000 || t->length_ms > 3'600'000) return 204;
- lyricsjob *l = malloc(sizeof(*l));
- *l = (lyricsjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .id = *id = ++s->lyricsids, .length_ms = t->length_ms, .status = 503};
- size_t n = (size_t)snprintf(l->url, sizeof(l->url), "https://lrclib.net/api/get?duration=%" PRId64 "&track_name=", (t->length_ms + 500) / 1000);
+ if(!t->title.size || !t->author.size || t->lenms < 1000 || t->lenms > 3'600'000) return 204;
+ lrcjob *l = malloc(sizeof(*l));
+ *l = (lrcjob){.job = {.work = work, .done = done}, .service = s, .reply = reply, .id = *id = ++s->lrcids, .lenms = t->lenms, .status = 503};
+ size_t n = (size_t)snprintf(l->url, sizeof(l->url), "https://lrclib.net/api/get?duration=%" PRId64 "&track_name=", (t->lenms + 500) / 1000);
  const bool ok = urlencode(l->url, sizeof(l->url) - 16, &n, t->title);
  memcpy(l->url + n, "&artist_name=", 14);
  n += 13;
@@ -153,23 +153,23 @@ static unsigned start(Service *s, const trackref *t, wsreply *reply, uint64_t *i
  jobadd(s, &l->job);
  return 200;
 }
-void lyricsload(Service *s, const wsreq *req, wsreply *reply) {
+void lrcload(Service *s, const wsreq *req, wsreply *reply) {
  char text[16384];
  strview encoded;
  uint64_t id;
- trackref *track = querytext(req->query, "track", text, sizeof(text), &encoded) ? trackdecode(encoded) : nullptr;
+ trackref *track = querytext(req->query, "track", text, sizeof(text), &encoded) ? trackdec(encoded) : nullptr;
  const unsigned status = track ? start(s, track, reply, &id) : 400;
  if(status != 200) answer(reply, status, nullptr);
  free(track);
 }
-void lyricssub(Service *s, player *p, bool on) {
+void lrcsub(Service *s, player *p, bool on) {
  if(!on) {
-  lyricsfree(p->lyrics);
+  lrcfree(p->lyrics);
   p->lyrics = nullptr;
   decklyric(p->deck, INT64_MAX);
  } else if(!p->lyrics) {
   p->lyrics = calloc(1, sizeof(*p->lyrics));
-  servicewake(s);
+  svcwake(s);
  }
 }
 static size_t lineat(const lyrics *l, int64_t position) {
@@ -191,27 +191,27 @@ static void tell(Service *s, const player *p, size_t line, bool skipped) {
  add(&b, "}");
  deliver(s, p->owner, &b);
 }
-void lyricstick(Service *s) {
+void lrctick(Service *s) {
  for(player *p = s->players; p; p = p->next) {
-  livelyrics *l = p->lyrics;
+  livelrc *l = p->lyrics;
   if(!l) continue;
   const plr *now = p->now;
   const uint64_t rev = now->track ? now->srcrev : 0;
-  if(l->rev != rev || !p->owner->connection) decklyric(p->deck, INT64_MAX);
+  if(l->rev != rev || !p->owner->connid) decklyric(p->deck, INT64_MAX);
   if(l->rev != rev) {
    clear(&l->data);
-   *l = (livelyrics){.rev = rev, .line = SIZE_MAX};
+   *l = (livelrc){.rev = rev, .line = SIZE_MAX};
   }
   if(rev && !l->id && start(s, &now->track->view, nullptr, &l->id) != 200) l->id = UINT64_MAX;
   if(l->id != UINT64_MAX) continue;
-  if(!p->owner->connection) {
+  if(!p->owner->connid) {
    l->told = false;
    l->line = SIZE_MAX;
    continue;
   }
   if(!l->told) tell(s, p, SIZE_MAX, false);
   l->told = true;
-  int64_t at = now->position_ms;
+  int64_t at = now->posms;
   if(!l->data.count || (p->deck && !deckpos(p->deck, now->trackgen, &at))) continue;
   const size_t line = lineat(&l->data, at), next = line + 1;
   if(line != l->line && line != SIZE_MAX) tell(s, p, line, line != l->line + 1);

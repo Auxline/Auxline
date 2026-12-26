@@ -15,29 +15,29 @@ typedef struct hlssource {
  size_t count, index;
  thrd_t thread;
  atomic_uchar state;
- mediastatus status;
+ mstatus status;
 } hlssource;
-static mediastatus stopwhy(const hlssource *s) {
+static mstatus stopwhy(const hlssource *s) {
  const unsigned char state = atomic_load_explicit(&s->state, memory_order_acquire);
  return state == dropped ? cancelled : state == ahead ? mediaok : iocheck(&s->input);
 }
 static bool halted(const void *s) { return stopwhy(s) != mediaok; }
-static mediastatus fetch(hlssource *s, weburl *url, httpreply **out) {
+static mstatus fetch(hlssource *s, weburl *url, httpreply **out) {
  const webcheck check = {halted, s};
  webrc rc = webget(&s->conn, url, webfields, &check);
  if(rc == wcheaders && s->conn->head.status == 200) rc = webbody(s->conn, &check, out);
  return rc == wcdone ? mediaok : weberror(stopwhy(s), rc);
 }
-static mediastatus getsegment(hlssource *s, size_t index, httpreply **out) {
+static mstatus getseg(hlssource *s, size_t index, httpreply **out) {
  weburl url;
  urlcopy(&url, s->base);
- urlredirect(&url, index == SIZE_MAX ? s->init : s->segments[index]);
+ urlhop(&url, index == SIZE_MAX ? s->init : s->segments[index]);
  return fetch(s, &url, out);
 }
-static mediastatus readmpd(hlssource *s) {
+static mstatus readmpd(hlssource *s) {
  weburl url;
  urlcopy(&url, s->base);
- mediastatus status = fetch(s, &url, &s->manifest);
+ mstatus status = fetch(s, &url, &s->manifest);
  if(status != mediaok) return status;
  s->base = urlkeep(s->base, &url);
  replyadd(s->manifest, (strview){"\n", 2});
@@ -58,16 +58,16 @@ static mediastatus readmpd(hlssource *s) {
  }
  return s->count ? mediaok : nosource;
 }
-static mediastatus hlssegments(void *self, const uint64_t **ends, size_t *count) {
+static mstatus hlssegs(void *self, const uint64_t **ends, size_t *count) {
  hlssource *s = self;
- const mediastatus status = s->manifest ? mediaok : readmpd(s);
+ const mstatus status = s->manifest ? mediaok : readmpd(s);
  *ends = s->ends;
  *count = s->count;
  return status;
 }
 static int worker(void *self) {
  hlssource *s = self;
- s->status = getsegment(s, s->index, &s->next);
+ s->status = getseg(s, s->index, &s->next);
  atomic_store_explicit(&s->state, landed, memory_order_release);
  return 0;
 }
@@ -83,7 +83,7 @@ static void drop(hlssource *s) {
  replyfree(s->next);
  s->next = nullptr;
 }
-static void hlsprefetch(void *self, size_t index) {
+static void hlsahead(void *self, size_t index) {
  hlssource *s = self;
  if(s->index == index) return;
  drop(s);
@@ -91,7 +91,7 @@ static void hlsprefetch(void *self, size_t index) {
  atomic_store_explicit(&s->state, ahead, memory_order_relaxed);
  thrd_create(&s->thread, worker, s);
 }
-static mediastatus hlssegment(void *self, size_t index, const uint8_t **data, size_t *size) {
+static mstatus hlsseg(void *self, size_t index, const uint8_t **data, size_t *size) {
  hlssource *s = self;
  replyfree(s->body);
  s->body = nullptr;
@@ -101,7 +101,7 @@ static mediastatus hlssegment(void *self, size_t index, const uint8_t **data, si
   s->next = nullptr;
  } else {
   drop(s);
-  s->status = getsegment(s, index, &s->body);
+  s->status = getseg(s, index, &s->body);
  }
  if(s->body) {
   *data = s->body->data;
@@ -120,8 +120,8 @@ static void hlsfree(void *self) {
  free(s->base);
  free(s);
 }
-mediastatus hlsstart(strview url, mediain **out) {
- static const inops ops = {.destroy = hlsfree, .segments = hlssegments, .segment = hlssegment, .prefetch = hlsprefetch};
+mstatus hlsstart(strview url, mediain **out) {
+ static const inops ops = {.destroy = hlsfree, .segments = hlssegs, .segment = hlsseg, .prefetch = hlsahead};
  hlssource *s = calloc(1, sizeof(*s));
  s->index = SIZE_MAX;
  s->input.ops = &ops;

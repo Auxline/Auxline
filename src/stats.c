@@ -25,12 +25,12 @@ static void ticks(uint64_t *total, uint64_t *idle) {
  for(size_t i = 0; i < _Countof(t); ++i) *total += t[i];
  *idle = t[3] + t[4];
 }
-statssnap statssample(void) {
+statssnap statstick(void) {
  static statssnap s;
  static int64_t started, last;
  static uint64_t total, idle;
  static double used;
- const int64_t now = mono_ms();
+ const int64_t now = monoms();
  if(!started) started = now;
  if(now - last >= 1000) {
   uint64_t t, i;
@@ -54,10 +54,10 @@ statssnap statssample(void) {
  numbers("/proc/self/statm", mem, 2);
  const uint64_t all = mem[0], rss = mem[1];
  sysinfo(&info);
- s.uptime_ms = now - started;
+ s.upms = now - started;
  s.used = rss * page;
  s.allocated = all * page;
  s.free = s.allocated - s.used;
- s.reservable = (uint64_t)info.totalram * info.mem_unit;
+ s.resv = (uint64_t)info.totalram * info.mem_unit;
  return s;
 }

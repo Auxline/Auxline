@@ -7,19 +7,19 @@
 #include "webcurl.h"
 #include "crypto.h"
 #include <threads.h>
-static constexpr int64_t slot_ns = 20'000'000;
+static constexpr int64_t slotns = 20'000'000;
 enum { slots = 8 };
-typedef struct voiceframe {
- struct voiceframe *next;
- int64_t end_ms;
+typedef struct vframe {
+ struct vframe *next;
+ int64_t endms;
  size_t size, cap;
  char data[];
-} voiceframe;
-struct voiceconn {
- voiceconn *next;
- int64_t due;
- atomic_bool woken, stop;
- bool live, io, renew, dead, ready, awaiting, probing, keyed, speaking, paused;
+} vframe;
+struct vconn {
+ vconn *next;
+ size_t seat;
+ int64_t timer;
+ bool woken, stop, live, io, renew, dead, ready, awaiting, probing, keyed, speaking, paused;
  mtx_t lock;
  cnd_t gone;
  wake *wake;
@@ -28,28 +28,32 @@ struct voiceconn {
  wslink *ws;
  davectx *dave;
  aead aead;
- char *identify, url[288];
- uint64_t user, channel;
- int64_t nexttry, giveup, nextbeat, nextprobe, nextping, beat_ns, ping_ms;
+ int64_t nexttry, giveup, nextbeat, nextprobe, nextping, beatns, pingms;
  int udp, seq;
  unsigned beats, attempts;
  uint32_t rev, nonce, ssrc, timestamp, pings;
  uint16_t sequence, closecode;
- int64_t nextframe, slot, lastpacket, rtpclock;
+ int64_t nextframe, slot, lastpkt, rtpclock;
  int silence, streak;
- voiceframe *first, **last, *spare;
+ vframe *first, **last, *spare;
  size_t count;
  uint64_t sent, lost;
- int64_t end_ms;
- int64_t mediaat, media_ms, gapat;
- stutterlog gaps, stutter;
+ int64_t endms;
+ int64_t mediaat, mediams, gapat;
+ stutlog gaps, stutter;
+ uint64_t user, channel;
+ vframe *stock;
+ char *identify, url[288];
 };
-void voicepoke(voiceconn *v);
-void voicewatch(int fd, uint32_t events, voiceconn *v);
-void gwstep(voiceconn *v, int64_t now);
-void gwclose(voiceconn *v);
-void gwspeak(voiceconn *v, bool on);
-void stutterzero(voiceconn *v);
-size_t voicecut(voiceframe **at);
-int voiceplay(voiceconn *v, int64_t now);
-int64_t voicedue(const voiceconn *v);
+static inline void warm(const void *at, size_t n) {
+ for(size_t i = 0; i < n; i += 64) __builtin_prefetch((const char *)at + i, 1);
+}
+void vpoke(vconn *v);
+void vwatch(int fd, uint32_t events, vconn *v);
+void gwstep(vconn *v, int64_t now);
+void gwclose(vconn *v);
+void gwspeak(vconn *v, bool on);
+void stutzero(vconn *v);
+size_t vcut(vframe **at);
+int vplay(vconn *v, int64_t now);
+int64_t vdue(const vconn *v);

@@ -11,7 +11,7 @@
 enum { m = nobands };
 static const int edge[m + 1] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 34, 40, 48, 60, 78, 100};
 static const uint8_t bandlogn[m] = {0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 16, 16, 16, 21, 21, 24, 29, 34, 36};
-static const int normenergy[m] = {103, 100, 92, 85, 81, 77, 72, 70, 78, 75, 73, 71, 78, 74, 69, 72, 70, 74, 76, 71, 60};
+static const int normen[m] = {103, 100, 92, 85, 81, 77, 72, 70, 78, 75, 73, 71, 78, 74, 69, 72, 70, 74, 76, 71, 60};
 static const uint8_t curve[][24] = {{0},
                                     {90, 80, 75, 69, 63, 56, 49, 40, 34, 29, 20, 18, 10, 0, 0, 0, 0, 0, 0, 0, 0},
                                     {110, 100, 90, 84, 78, 71, 65, 58, 51, 45, 39, 32, 26, 20, 12, 0, 0, 0, 0, 0, 0},
@@ -23,15 +23,16 @@ static const uint8_t curve[][24] = {{0},
                                     {162, 155, 148, 142, 133, 127, 121, 115, 108, 102, 96, 90, 84, 77, 71, 65, 59, 53, 46, 30, 1},
                                     {172, 165, 158, 152, 143, 137, 131, 125, 118, 112, 106, 100, 94, 87, 81, 75, 69, 63, 56, 45, 20},
                                     {200, 200, 200, 200, 200, 200, 200, 200, 198, 193, 188, 183, 178, 173, 168, 163, 158, 153, 148, 129, 104}};
-static float mixweights[nosamples];
+static float mixw[nosamples];
 static int min(int a, int b) { return a < b ? a : b; }
 static int max(int a, int b) { return a > b ? a : b; }
 static int bits(uint32_t x) { return x ? 32 - __builtin_clz(x) : 0; }
-static int pulses(int q) { return q < 8 ? q : (8 + (q & 7)) << ((q >> 3) - 1); }
-static void initpulses(void);
+static const uint8_t pulses[] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,  18,  20,  22, 24,
+                                 26, 28, 30, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 88, 96, 104, 112, 120, 128};
+static void pulsinit(void);
 void noinit(void) {
- mdctinit(mixweights);
- initpulses();
+ mdctinit(mixw);
+ pulsinit();
 }
 struct coder {
  uint8_t *dst;
@@ -59,7 +60,7 @@ static void renorm(struct coder *s) {
   s->used += 8;
  }
 }
-static void symbol(struct coder *s, uint32_t a, uint32_t b, uint32_t total) {
+[[gnu::always_inline]] static inline void symbol(struct coder *s, uint32_t a, uint32_t b, uint32_t total) {
  uint32_t step = s->r / total;
  if(a) {
   s->lo += s->r - step * (total - a);
@@ -68,7 +69,7 @@ static void symbol(struct coder *s, uint32_t a, uint32_t b, uint32_t total) {
  renorm(s);
 }
 static int readbyte(struct coder *s) { return s->front < s->size ? s->source[s->front++] : 0; }
-static void expandrange(struct coder *s) {
+static void widen(struct coder *s) {
  while(s->r <= 0x800000) {
   int previous = s->hold;
   s->hold = readbyte(s);
@@ -86,7 +87,7 @@ static int readbit(struct coder *s, int exp) {
   s->lo -= rare;
   s->r -= rare;
  }
- expandrange(s);
+ widen(s);
  return v;
 }
 static uint32_t slot(const struct coder *s, uint32_t total) {
@@ -97,7 +98,7 @@ static void advance(struct coder *s, uint32_t a, uint32_t b, uint32_t total) {
  uint32_t step = s->r / total, tail = step * (total - b);
  s->lo -= tail;
  s->r = a ? step * (b - a) : s->r - tail;
- expandrange(s);
+ widen(s);
 }
 static unsigned readraw(struct coder *s, int n) {
  if(!n) return 0;
@@ -115,7 +116,7 @@ static unsigned readraw(struct coder *s, int n) {
  s->used += n;
  return value;
 }
-static uint32_t readinteger(struct coder *s, uint32_t total) {
+static uint32_t readint(struct coder *s, uint32_t total) {
  int low = max(0, bits(total - 1) - 8);
  uint32_t ft = ((total - 1) >> low) + 1;
  uint32_t high = slot(s, ft);
@@ -173,11 +174,11 @@ static void finish(struct coder *s) {
 }
 static int cwidth(int j) { return edge[j + 1] - edge[j]; }
 struct plan { int coded, balance, shape[m], fine[m], prio[m]; };
-static int packetsize(const uint8_t **q) {
+static int pktsize(const uint8_t **q) {
  unsigned byte = *(*q)++;
  return (int)(byte < 252 ? byte : byte + 4u * (*(*q)++));
 }
-int packetparse(const uint8_t *packet, int length, struct nopacket *out) {
+int pktparse(const uint8_t *packet, int length, struct nopacket *out) {
  if(length < 1 || packet[0] < 128) return -1;
  unsigned toc = packet[0], config = toc >> 3, code = toc & 3;
  int samples = 120 << (config & 3);
@@ -200,7 +201,7 @@ int packetparse(const uint8_t *packet, int length, struct nopacket *out) {
  int total = 0;
  if(vbr) {
   for(int i = 0; i < count - 1; i++) {
-   int n = packetsize(&q);
+   int n = pktsize(&q);
    if(out) out->length[i] = (uint16_t)n;
    total += n;
   }
@@ -208,14 +209,14 @@ int packetparse(const uint8_t *packet, int length, struct nopacket *out) {
  int remain = (int)(end - q), last = vbr ? remain - total : remain / count;
  if(out)
   for(int i = vbr ? count - 1 : 0; i < count; i++) out->length[i] = (uint16_t)last;
- if(out) out->payloadoffset = (int)(q - packet);
+ if(out) out->bodyoff = (int)(q - packet);
  return count * samples;
 }
 struct prefix {
  struct coder r;
  int bands, channels, lm, trans, intra, spread, silent, pitch, gain, tap, trim, tf[m], boost[m], delta[2][m];
 };
-static const uint8_t probability[4][2][m][2] = {
+static const uint8_t prob[4][2][m][2] = {
 {
 {{72, 127}, {65, 129}, {66, 128}, {65, 128}, {64, 128}, {62, 128}, {64, 128}, {64, 128}, {92, 78},  {92, 79}, {92, 78},
  {90, 79},  {116, 41}, {115, 40}, {114, 40}, {132, 26}, {132, 26}, {145, 17}, {161, 12}, {176, 10}, {177, 11}},
@@ -289,7 +290,7 @@ static const uint8_t longcap[8][m] = {
 {193, 193, 193, 193, 193, 193, 193, 193, 193, 193, 193, 193, 194, 194, 194, 184, 184, 173, 139, 65, 39},
 {204, 204, 204, 204, 204, 204, 204, 204, 201, 201, 201, 201, 198, 198, 198, 187, 187, 175, 140, 66, 40},
 };
-static void readprefix(const uint8_t *data, int len, struct prefix *p, int bands, int channels, int lm) {
+static void readpre(const uint8_t *data, int len, struct prefix *p, int bands, int channels, int lm) {
  static const uint8_t tap[] = {2, 1, 0}, spread[] = {25, 23, 2, 0}, trim[] = {126, 124, 119, 109, 87, 41, 19, 9, 4, 2, 0};
  static const int8_t mode[4][8] = {{0, -1, 0, -1, 0, -1, 0, -1}, {0, -1, 0, -2, 1, 0, 1, -1}, {0, -2, 0, -3, 2, 0, 1, -1}, {0, -2, 0, -3, 3, 0, 1, -1}};
  const int8_t *tf = mode[lm];
@@ -297,12 +298,12 @@ static void readprefix(const uint8_t *data, int len, struct prefix *p, int bands
  struct coder *r = &p->r;
  r->hold = readbyte(r);
  r->lo = 127u - ((unsigned)r->hold >> 1);
- expandrange(r);
+ widen(r);
  int budget = 8 * len;
  p->silent = tell(r) >= budget || (tell(r) == 1 && readbit(r, 15));
  if(p->silent) r->used += budget - tell(r);
  if(tell(r) + 16 <= budget && readbit(r, 1)) {
-  int octave = (int)readinteger(r, 6);
+  int octave = (int)readint(r, 6);
   p->pitch = (16 << octave) + (int)readraw(r, 4 + octave) - 1;
   p->gain = 1 + (int)readraw(r, 3);
   if(tell(r) + 2 <= budget) p->tap = icdf(r, tap, 4);
@@ -310,7 +311,7 @@ static void readprefix(const uint8_t *data, int len, struct prefix *p, int bands
  if(lm && tell(r) + 3 <= budget) p->trans = readbit(r, 3);
  if(tell(r) + 3 <= budget) p->intra = readbit(r, 3);
  for(int j = 0; j < bands; j++)
-  for(int c = 0; c < channels; c++) p->delta[c][j] = gaindelta(r, budget - tell(r), probability[lm][p->intra][j]);
+  for(int c = 0; c < channels; c++) p->delta[c][j] = gaindelta(r, budget - tell(r), prob[lm][p->intra][j]);
  int lp = p->trans ? 2 : 4, res = lm && tell(r) + lp + 1 <= budget, curr = 0, changed = 0, i = 4 * p->trans;
  for(int j = 0; j < bands; j++) {
   if(tell(r) + lp <= budget - res) {
@@ -378,7 +379,7 @@ static int clip(const struct limits *l, const union perband *v, int floor, union
  }
  return sum;
 }
-static struct longplan allocation(struct prefix *s, bool preferdual) {
+static struct longplan splitbits(struct prefix *s, bool wantdual) {
  const bool writing = s->r.dst;
  static const uint8_t lf[m + 1] = {0, 8, 13, 16, 19, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 32, 33, 34, 34, 35, 36, 36};
  struct longplan result = {};
@@ -450,7 +451,7 @@ static struct longplan allocation(struct prefix *s, bool preferdual) {
   if(writing) {
    result.intensity = used;
    integer(r, (unsigned)used, (unsigned)(used + 1));
-  } else result.intensity = (int)readinteger(r, (unsigned)(used + 1));
+  } else result.intensity = (int)readint(r, (unsigned)(used + 1));
  }
  if(result.intensity <= 0) {
   total += ds;
@@ -458,8 +459,8 @@ static struct longplan allocation(struct prefix *s, bool preferdual) {
  }
  if(ds) {
   if(writing) {
-   bit(r, preferdual, 1);
-   result.dual = preferdual;
+   bit(r, wantdual, 1);
+   result.dual = wantdual;
   } else result.dual = readbit(r, 1);
  }
  int span = edge[used];
@@ -500,7 +501,7 @@ static struct longplan allocation(struct prefix *s, bool preferdual) {
  return result;
 }
 #include "spectrum.h"
-static f8 filter(const float *x, struct celtfilter f) {
+static f8 filter(const float *x, struct celtflt f) {
  static const float a[3][3] = {{.306640625f, .217041015625f, .129638671875f}, {.4638671875f, .26806640625f, 0.f}, {.7998046875f, .10009765625f, 0.f}};
  if(!f.gain) return (f8){};
  const float *h = a[f.tap];
@@ -511,19 +512,19 @@ static f8 filter(const float *x, struct celtfilter f) {
 }
 static void celtframe(struct nocelt *st, const uint8_t *payload, int n, float *pcm, int bands, int ch, int lm) {
  struct prefix p;
- readprefix(payload, n, &p, bands, ch, lm);
- struct longplan plan = allocation(&p, false);
+ readpre(payload, n, &p, bands, ch, lm);
+ struct longplan plan = splitbits(&p, false);
  float x[2][960];
  readspec(&p, &plan, x, &st->spectrum);
- struct celtfilter next = {p.pitch, p.gain, p.tap};
+ struct celtflt next = {p.pitch, p.gain, p.tap};
  int blocks = 1 << lm, frames = 120 * blocks, filled = edge[bands] * blocks;
  const bool filtered = st->previous.gain || st->filter.gain || next.gain;
  const size_t keep = _Countof(st->history[0]) - (size_t)frames;
- float transformed[960];
+ float warped[960];
  for(int c = 0; c < 2; c++) {
   if(c < ch) {
    for(int j = 0; j < bands; j++) {
-    const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + (float)normenergy[j] / 16.f)) / 32768.f;
+    const float gain = p.silent ? 0 : exp2f(fminf(32.f, st->spectrum.e[c][j] + (float)normen[j] / 16.f)) / 32768.f;
     for(int i = edge[j] * blocks; i < edge[j + 1] * blocks; i++) x[c][i] *= gain;
    }
    memset(x[c] + filled, 0, (size_t)(frames - filled) * sizeof *x[c]);
@@ -531,9 +532,9 @@ static void celtframe(struct nocelt *st, const uint8_t *payload, int n, float *p
     for(int k = 0; k < blocks; k++) {
      float block[120];
      for(int i = 0; i < 120; i++) block[i] = x[c][blocks * i + k];
-     dctrun(block, transformed + 120 * k, 120);
+     dctrun(block, warped + 120 * k, 120);
     }
-   else dctrun(x[c], transformed, frames);
+   else dctrun(x[c], warped, frames);
   }
   float buf[1024 + 960];
   float *history = st->history[c];
@@ -541,14 +542,14 @@ static void celtframe(struct nocelt *st, const uint8_t *payload, int n, float *p
   if(filtered) memcpy(buf, history, sizeof st->history[c]);
   else memmove(history, history + frames, keep * sizeof *history);
   if(p.trans)
-   for(int k = 0; k < blocks; k++) unmdct(transformed + 120 * k, y + 120 * k, st->tail[c], 120);
-  else unmdct(transformed, y, st->tail[c], frames);
+   for(int k = 0; k < blocks; k++) unmdct(warped + 120 * k, y + 120 * k, st->tail[c], 120);
+  else unmdct(warped, y, st->tail[c], frames);
   if(filtered) {
    for(int i = 0; i < frames; i += 8) {
     f8 mix;
     if(i < 2 * nosamples) {
      const bool first = i < nosamples;
-     const f8 f = load8(mixweights + (first ? i : i - nosamples));
+     const f8 f = load8(mixw + (first ? i : i - nosamples));
      mix = (1.f - f) * filter(y + i, first ? st->previous : st->filter) + f * filter(y + i, first ? st->filter : next);
     } else mix = filter(y + i, next);
     store8(y + i, load8(y + i) + mix);
@@ -573,10 +574,10 @@ static void celtframe(struct nocelt *st, const uint8_t *payload, int n, float *p
  st->previous = lm ? next : st->filter;
  st->filter = next;
 }
-static void celtparsed(struct nocelt *st, const uint8_t *packet, const struct nopacket *p, float *pcm) {
+static void celthead(struct nocelt *st, const uint8_t *packet, const struct nopacket *p, float *pcm) {
  const int ends[] = {13, 17, 19, 21};
  int bands = ends[(p->config - 16) / 4], lm = p->config & 3;
- const uint8_t *q = packet + p->payloadoffset;
+ const uint8_t *q = packet + p->bodyoff;
  for(int j = 0; j < p->frames; j++) {
   celtframe(st, q, p->length[j], pcm + 2 * p->samples * j, bands, p->channels, lm);
   q += p->length[j];

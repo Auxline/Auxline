@@ -3,8 +3,8 @@
 #include <math.h>
 #include <string.h>
 static constexpr size_t seek = 384, piece = hop + overlap, half = overlap / 2, lags = seek / 2;
-void stretchzero(stretcher *s) { *s = (stretcher){.step = s->step, .tempo = s->tempo, .at = 1}; }
-size_t stretchneed(const stretcher *s) {
+void stzero(stretcher *s) { *s = (stretcher){.step = s->step, .tempo = s->tempo, .at = 1}; }
+size_t stneed(const stretcher *s) {
  const size_t used = (size_t)(s->skip + hop * s->tempo);
  return s->tempo == 1 ? 1 : used > piece + seek ? used : piece + seek;
 }
@@ -16,7 +16,7 @@ static float *grow(stretcher *s, size_t count) {
  return s->out + (s->ready - count) * 2;
 }
 static float pair(const float *x) { return x[0] + x[1] + (x[2] + x[3]); }
-static size_t bestoffset(const float *tail, const float *in) {
+static size_t bestoff(const float *tail, const float *in) {
  float want[half], mono[half + lags], top = -INFINITY;
  double energy = 1e-9;
  size_t best = 0;
@@ -38,7 +38,7 @@ static size_t bestoffset(const float *tail, const float *in) {
  }
  return best * 2;
 }
-size_t stretchfeed(stretcher *s, const float *in, size_t have, bool last) {
+size_t stfeed(stretcher *s, const float *in, size_t have, bool last) {
  if(!s->ready) {
   memcpy(s->out, in, sizeof(f2));
   s->ready = 1;
@@ -54,7 +54,7 @@ size_t stretchfeed(stretcher *s, const float *in, size_t have, bool last) {
   return s->keep;
  }
  const double skip = s->skip + hop * s->tempo;
- const size_t used = (size_t)skip, offset = s->tailed ? bestoffset(s->tail, in) : 0, end = offset + piece;
+ const size_t used = (size_t)skip, offset = s->tailed ? bestoff(s->tail, in) : 0, end = offset + piece;
  float *out = grow(s, hop);
  in += offset * 2;
  memcpy(out, in, hop * 2 * sizeof(float));
@@ -68,7 +68,7 @@ size_t stretchfeed(stretcher *s, const float *in, size_t have, bool last) {
  s->skip = skip - (double)used;
  return used;
 }
-size_t stretchpull(stretcher *s, float *to, size_t count) {
+size_t stpull(stretcher *s, float *to, size_t count) {
  typedef double d4 [[gnu::vector_size(32)]];
  typedef int i4 [[gnu::vector_size(16)]];
  const float *in = s->out + (s->at - 1) * 2;

@@ -4,7 +4,7 @@
 typedef struct meter {
  struct tally {
   size_t count;
-  double squares[2], envelope[2][envbins], first[2][meterbands], second[2][meterbands];
+  double squares[2], envelope[2][envbins], first[2][bandcount], second[2][bandcount];
  } now;
  metersnap done;
  bool ready, on;

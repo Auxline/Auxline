@@ -10,7 +10,7 @@ typedef struct weburl {
  char host[254], target[8193];
 } weburl;
 bool urlparse(strview text, weburl *u);
-bool urlredirect(weburl *u, strview to);
+bool urlhop(weburl *u, strview to);
 weburl *urlnew(strview text);
 [[nodiscard]] weburl *urlkeep(weburl *old, const weburl *u);
 void urlcopy(weburl *u, const weburl *kept);
@@ -19,11 +19,11 @@ typedef struct webstream {
  struct tls *tls;
 } webstream;
 extern bool just4;
-[[nodiscard]] webstream *streamnew(int fd);
-[[nodiscard]] webstream *streamdial(const weburl *url, int64_t until);
-void streamfree(webstream *s);
-webrc streamread(webstream *s, void *out, size_t cap, size_t *n);
-webrc streamwrite(webstream *s, const void *data, size_t size, size_t *n);
+[[nodiscard]] webstream *socknew(int fd);
+[[nodiscard]] webstream *sockdial(const weburl *url, int64_t until);
+void sockfree(webstream *s);
+webrc sockread(webstream *s, void *out, size_t cap, size_t *n);
+webrc sockwrite(webstream *s, const void *data, size_t size, size_t *n);
 int listenon(const char *host, unsigned port);
 typedef struct webhead {
  strview method, target, fields;
@@ -88,7 +88,7 @@ typedef struct zip {
  uint16_t nwords, total;
  uint8_t last, size[320];
  codes words, offsets;
- uint32_t fastwords[1024], fastoffsets[256];
+ uint32_t fastwords[1024], fastoff[256];
 } zip;
 void unzip(zip *z, strview part, httpreply *r);
 webrc webbody(webconn *c, const webcheck *check, httpreply **out);

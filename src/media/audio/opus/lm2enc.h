@@ -69,7 +69,7 @@ static int argmax(const f8 *score, int rows) {
  }
  const bool over = left < 0;
  const int step = over ? -1 : 1;
- for(int i = 0; left && i < rows; i++) score.row[i] = rank(size.row[i], y.row[i], over);
+ for(int i = 0; i < rows; i++) score.row[i] = rank(size.row[i], y.row[i], over);
  for(; left; left -= step) {
   const int best = argmax(score.row, rows), i = best / 8;
   y.row[i] -= (lanes == best % 8) * step;
@@ -87,7 +87,7 @@ static int argmax(const f8 *score, int rows) {
  }
  integer(r, idx, total);
 }
-static float stereoangle(float a, float b) {
+static float angleof(float a, float b) {
  const float hi = fmaxf(a, b), lo = fminf(a, b);
  if(hi <= 1e-20f) return 0;
  const float z = sqrtf(lo / hi), zz = z * z;
@@ -95,8 +95,8 @@ static float stereoangle(float a, float b) {
  return b > a ? 1.f - ang : ang;
 }
 static void writelm2(struct spec *, const float *, int, int, int);
-static inline void writesplit(struct spec *s, const float *x, const float *y, int n, int b, int lm, int a) {
- const int mid = max(0, min(b, (b - angledelta(n, a)) / 2)), side = b - mid, prev = s->room;
+static inline void putsplit(struct spec *s, const float *x, const float *y, int n, int b, int lm, int a) {
+ const int mid = max(0, min(b, (b - angstep(n, a)) / 2)), side = b - mid, prev = s->room;
  const bool midfirst = mid >= side;
  const int first = midfirst ? mid : side, second = midfirst ? side : mid;
  writelm2(s, midfirst ? x : y, n, first, lm);
@@ -104,13 +104,13 @@ static inline void writesplit(struct spec *s, const float *x, const float *y, in
  writelm2(s, midfirst ? y : x, n, second + (a != (midfirst ? 0 : 16384) && rebate > 0 ? rebate : 0), lm);
 }
 static void writelm2(struct spec *s, const float *x, int n, int b, int lm) {
- const uint8_t *cache = cachebits50 + cacheat[(lm + 1) * m + s->band];
+ const uint8_t *cache = bits50 + cacheat[(lm + 1) * m + s->band];
  if(lm != -1 && n > 2 && b > cache[cache[0]] + 12) {
   const int half = n / 2;
   int top = s->logn + (lm - 1) * 8;
-  int lev = anglelevels(b, top, 2 * half - 1, top / 2 - 4), t = tellq(s->r), theta = 0;
+  int lev = anglvl(b, top, 2 * half - 1, top / 2 - 4), t = tellq(s->r), theta = 0;
   if(lev > 1) {
-   theta = max(0, min(lev, (int)rintf((float)lev * stereoangle(dot(x, x, half), dot(x + half, x + half, half)))));
+   theta = max(0, min(lev, (int)rintf((float)lev * angleof(dot(x, x, half), dot(x + half, x + half, half)))));
    int h = lev / 2 + 1, tot = h * h, y = min(theta, lev - theta), lo = y * (y + 1) / 2;
    if(theta >= h) lo = tot - lo - y - 1;
    symbol(s->r, (uint32_t)lo, (uint32_t)(lo + y + 1), (uint32_t)tot);
@@ -118,21 +118,22 @@ static void writelm2(struct spec *s, const float *x, int n, int b, int lm) {
   int used = tellq(s->r) - t;
   b -= used;
   s->room -= used;
-  writesplit(s, x, x + half, half, b, lm - 1, theta * 16384 / lev);
+  putsplit(s, x, x + half, half, b, lm - 1, theta * 16384 / lev);
   return;
  }
- int q = pulseindex(cache, b, s->room);
+ int q = pulseidx(cache, b, s->room);
  if(q) {
-  int k = pulses(q);
+  int k = pulses[q];
   uint32_t v = urow(n)[k] + urow(n)[k + 1];
   if(n <= 8) putvector(s->r, x, n, k, v, 1);
+  else if(n <= 16) putvector(s->r, x, n, k, v, 2);
   else putvector(s->r, x, n, k, v, (n + 7) / 8);
   s->room -= cache[q] + 1;
  }
 }
-static void writestereo(struct spec *s, float *x, float *y, int n, int b, float l, float r) {
+static void putduo(struct spec *s, float *x, float *y, int n, int b, float l, float r) {
  const int top = s->logn + s->lm * 8;
- const int lev = anglelevels(b, top, 2 * n - 1, top / 2 - 4), t = tellq(s->r);
+ const int lev = anglvl(b, top, 2 * n - 1, top / 2 - 4), t = tellq(s->r);
  int theta = 0;
  if(lev == 1) {
   if(b > 16 && s->room > 16) {
@@ -147,23 +148,29 @@ static void writestereo(struct spec *s, float *x, float *y, int n, int b, float 
    x[i] = a + z;
    y[i] = z - a;
   }
-  theta = max(0, min(lev, (int)rintf((float)lev * stereoangle(dot(x, x, n), dot(y, y, n)))));
+  theta = max(0, min(lev, (int)rintf((float)lev * angleof(dot(x, x, n), dot(y, y, n)))));
   const int h = lev / 2, low = theta <= h ? 3 * theta : 3 * (h + 1) + theta - h - 1;
   symbol(s->r, (uint32_t)low, (uint32_t)(low + (theta <= h ? 3 : 1)), (uint32_t)(4 * h + 3));
  }
  int used = tellq(s->r) - t;
  b -= used;
  s->room -= used;
- writesplit(s, x, y, n, b, s->lm, theta * 16384 / lev);
+ putsplit(s, x, y, n, b, s->lm, theta * 16384 / lev);
 }
 static void scanlm2(struct nostate *s, const float *in, float x[2][480]) {
+ float a[2][480];
+ f8 last = {0, 0, 0, 0, 0, 0, s->channel[0].z, s->channel[1].z};
+ for(int i = 0; i < 960; i += 16) {
+  const f8 y = load8(in + i), z = load8(in + i + 8);
+  const f8 u = y - .85f * __builtin_shufflevector(last, y, 6, 7, 8, 9, 10, 11, 12, 13), v = z - .85f * __builtin_shufflevector(y, z, 6, 7, 8, 9, 10, 11, 12, 13);
+  store8(a[0] + i / 2, __builtin_shufflevector(u, v, 0, 2, 4, 6, 8, 10, 12, 14));
+  store8(a[1] + i / 2, __builtin_shufflevector(u, v, 1, 3, 5, 7, 9, 11, 13, 15));
+  last = z;
+ }
  for(int c = 0; c < 2; c++) {
-  float a[480];
-  *a = in[c] - .85f * s->channel[c].z;
-  for(int i = 1; i < 480; i++) a[i] = in[2 * i + c] - .85f * in[2 * (i - 1) + c];
-  nomdct(s->channel[c].old, a, x[c], 4 * edge[21]);
-  memcpy(s->channel[c].old, a + 360, sizeof s->channel[c].old);
-  s->channel[c].z = in[2 * 479 + c];
+  nomdct(s->channel[c].old, a[c], x[c], 4 * edge[21]);
+  memcpy(s->channel[c].old, a[c] + 360, sizeof s->channel[c].old);
+  s->channel[c].z = last[6 + c];
  }
 }
 static f8 logs(f8 x) {
@@ -174,7 +181,7 @@ static f8 logs(f8 x) {
  for(int i = 0; i < 8; i++) sum = sum * m + poly[i];
  return __builtin_convertvector(whole, f8) + sum * m;
 }
-static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size, int bands, bool preferdual, const float norm[2][24]) {
+static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size, int bands, bool wantdual, const float norm[2][24]) {
  struct prefix p = {.r = {.dst = out, .size = size, .used = 33, .hold = -1, .r = 0x80000000}, .bands = bands, .channels = 2, .lm = 2, .intra = (s->phase & 3) == 0, .trim = 5};
  struct coder *r = &p.r;
  const int budget = 8 * size;
@@ -189,11 +196,11 @@ static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size
  const float beta = (p.intra ? 4915.f : 12124.f) / 32768.f;
  for(int j = 0; j < bands; j++)
   for(int c = 0; c < 2; c++) {
-   const float goal = fmaxf(-18.f, goals[c][j] - (float)normenergy[j] / 16.f);
-   const float prediction = p.intra ? 0 : fmaxf(-9.f, s->channel[c].energy[j]) * (21248.f / 32768.f);
-   int g = (int)rintf(goal - prediction - memory[c]);
-   g = coarse(r, max(-21, min(17, g)), budget - tell(r), probability[2][p.intra][j]);
-   levels[c][j] = prediction + memory[c] + (float)g;
+   const float goal = fmaxf(-18.f, goals[c][j] - (float)normen[j] / 16.f);
+   const float predict = p.intra ? 0 : fmaxf(-9.f, s->channel[c].energy[j]) * (21248.f / 32768.f);
+   int g = (int)rintf(goal - predict - memory[c]);
+   g = coarse(r, max(-21, min(17, g)), budget - tell(r), prob[2][p.intra][j]);
+   levels[c][j] = predict + memory[c] + (float)g;
    errors[c][j] = goal - levels[c][j];
    memory[c] += (float)g - beta * (float)g;
   }
@@ -206,7 +213,7 @@ static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size
  for(int j = 0; j < bands; j++)
   if(tellq(r) + 48 < budget * 8) bit(r, 0, 6);
  if(tellq(r) + 48 <= budget * 8) symbol(r, 41, 87, 128);
- struct longplan pl = allocation(&p, preferdual);
+ struct longplan pl = splitbits(&p, wantdual);
  const struct plan *b = &pl.band;
  for(int j = 0; j < bands; j++)
   if(b->fine[j] && tell(r) + 2 * b->fine[j] <= budget)
@@ -227,7 +234,7 @@ static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size
    if(pl.dual) {
     writelm2(&spec, x[0] + base, n, q / 2, 2);
     writelm2(&spec, x[1] + base, n, q / 2, 2);
-   } else writestereo(&spec, x[0] + base, x[1] + base, n, q, 1.f / sqrtf(norm[0][j]), 1.f / sqrtf(norm[1][j]));
+   } else putduo(&spec, x[0] + base, x[1] + base, n, q, 1.f / sqrtf(norm[0][j]), 1.f / sqrtf(norm[1][j]));
   }
   bal += b->shape[j] + t;
  }
@@ -246,7 +253,7 @@ static void encodelm2(struct nostate *s, float x[2][480], uint8_t *out, int size
  for(int c = 0; c < 2; c++) memcpy(s->channel[c].energy, levels[c], (size_t)bands * sizeof(float));
  s->phase++;
 }
-int stereopack(struct nostate *s, const float *in, uint8_t *p, int target) {
+int packduo(struct nostate *s, const float *in, uint8_t *p, int target) {
  float x[2][2][480], norm[2][2][24], power[2] = {}, high[2] = {};
  bool dual[2];
  for(int j = 0; j < 2; j++) {

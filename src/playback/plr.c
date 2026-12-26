@@ -45,27 +45,27 @@ void plrtrack(plr *p, const trackref *track, strview encoded, strview dub) {
  if(track) {
   trackdata copy = {.view = *track, .encoded = encoded, .dub = dub};
   trackref *t = &copy.view;
-  data = pack(sizeof(*data), (strview *[]){&t->title, &t->author, &t->identifier, &t->sourcename, &t->uri, &t->artworkurl, &t->isrc, &copy.encoded, &copy.dub}, 9);
+  data = pack(sizeof(*data), (strview *[]){&t->title, &t->author, &t->ident, &t->srcname, &t->uri, &t->arturl, &t->isrc, &copy.encoded, &copy.dub}, 9);
   *data = copy;
   atomic_init(&data->refs, 1);
  }
  release((atomic_uint *)p->track);
  p->track = data;
- p->position_ms = track ? track->position_ms : 0;
- p->end_ms = 0;
+ p->posms = track ? track->posms : 0;
+ p->endms = 0;
  p->playing = p->started = false;
  plrtext(&p->userdata, (strview){});
 }
-void plrvoice(plr *p, const voicestate *voice) {
- voicestate *data = nullptr;
+void plrvoice(plr *p, const vstate *voice) {
+ vstate *data = nullptr;
  if(voice) {
-  voicestate copy = *voice;
+  vstate copy = *voice;
   data = pack(sizeof(*data), (strview *[]){&copy.token, &copy.session, &copy.endpoint, &copy.channel}, 4);
   *data = copy;
   atomic_init(&data->refs, 1);
  }
  release((atomic_uint *)p->voice);
  p->voice = data;
- p->status = (voicestatus){.ping_ms = -1};
+ p->status = (vstatus){.pingms = -1};
  p->playing = false;
 }

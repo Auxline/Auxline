@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "webcurl.h"
 #include <string.h>
-enum { literal = 64, over = 128, wordbits = 10, offsetbits = 8 };
+enum { literal = 64, over = 128, wordbits = 10, offbits = 8 };
 enum { magic, header, block, plain, sizes, lengths, symbols, ended };
 static uint32_t entry(unsigned kind, unsigned s, unsigned bits) {
  unsigned more = 0;
@@ -16,7 +16,7 @@ static uint32_t entry(unsigned kind, unsigned s, unsigned bits) {
    }
    s += 3;
   }
- } else if(kind == offsetbits) {
+ } else if(kind == offbits) {
   if(s > 3) {
    more = (s >> 1) - 1;
    s = (2 + (s & 1)) << more;
@@ -101,7 +101,7 @@ void unzip(zip *z, strview part, httpreply *r) {
    if(kind == 1) {
     for(unsigned i = 0; i < 320; ++i) z->size[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : i < 288 ? 8 : 5;
     build(&z->words, z->fastwords, wordbits, z->size, 288);
-    build(&z->offsets, z->fastoffsets, offsetbits, z->size + 288, 32);
+    build(&z->offsets, z->fastoff, offbits, z->size + 288, 32);
    } else if(!kind) {
     const unsigned odd = n & 7;
     take(odd);
@@ -146,14 +146,14 @@ void unzip(zip *z, strview part, httpreply *r) {
     z->size[(const uint8_t[]){16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}[z->at]] = bits & 7;
     take(3);
    }
-   build(&z->offsets, z->fastoffsets, 7, z->size, 19);
+   build(&z->offsets, z->fastoff, 7, z->size, 19);
    z->at = 0;
    z->stage = lengths;
    break;
   case lengths:
    while(z->at < z->total) {
     fill();
-    const uint32_t e = z->fastoffsets[bits & 127];
+    const uint32_t e = z->fastoff[bits & 127];
     const unsigned used = e & 15, size = e >> 16;
     if(!e || used > n) goto done;
     if(size < 16) {
@@ -168,7 +168,7 @@ void unzip(zip *z, strview part, httpreply *r) {
     take(used + more);
    }
    build(&z->words, z->fastwords, wordbits, z->size, z->nwords);
-   build(&z->offsets, z->fastoffsets, offsetbits, z->size + z->nwords, z->total - z->nwords);
+   build(&z->offsets, z->fastoff, offbits, z->size + z->nwords, z->total - z->nwords);
    z->stage = symbols;
    break;
   case symbols: {
@@ -213,8 +213,8 @@ void unzip(zip *z, strview part, httpreply *r) {
      break;
     }
     const uint64_t rest = bits >> used;
-    uint32_t o = z->fastoffsets[rest & ((1 << offsetbits) - 1)];
-    if(!o) o = slow(&z->offsets, offsetbits, rest);
+    uint32_t o = z->fastoff[rest & ((1 << offbits) - 1)];
+    if(!o) o = slow(&z->offsets, offbits, rest);
     const unsigned both = used + (o & 63);
     if(!o || both > n) goto done;
     size_t back = extra(o, rest);

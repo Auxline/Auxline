@@ -8,16 +8,16 @@ typedef struct unit { uint64_t offset : 40, size : 24; } unit;
 typedef struct aac {
  pcmfeed pcm;
  mediain *io;
- mediastatus fail;
+ mstatus fail;
  uint32_t rateindex, channels;
  uint64_t lead, frame, base, *ends, *offsets;
  size_t count, loaded, unitcount, unitcap, size, cap;
  unit *units;
  const uint8_t *data;
  uint8_t *buf;
- aacdecoder *decoder;
+ aacdec *decoder;
 } aac;
-static bool fail(aac *a, mediastatus why) {
+static bool fail(aac *a, mstatus why) {
  if(a->fail == mediaok) a->fail = why;
  return false;
 }
@@ -28,7 +28,7 @@ static const uint8_t *peek(aac *a, uint64_t at, size_t n) {
   return nullptr;
  }
  if(n > a->cap) a->buf = growarray(a->buf, &a->cap, n, 1024, 1);
- mediastatus status = ioseek(a->io, at);
+ mstatus status = ioseek(a->io, at);
  if(status == mediaok) status = ioexact(a->io, a->buf, n);
  if(status == mediaok) return a->buf;
  fail(a, status);
@@ -148,7 +148,7 @@ static bool load(aac *a, size_t segment) {
  a->loaded = segment;
  return true;
 }
-static mediastatus aacmore(void *state, float *out, int64_t *at, size_t *frames) {
+static mstatus aacmore(void *state, float *out, int64_t *at, size_t *frames) {
  aac *a = state;
  const uint64_t sample = a->frame * aacframe;
  size_t k = a->loaded < a->count && a->loaded && sample >= a->ends[a->loaded - 1] ? a->loaded : 0;
@@ -166,7 +166,7 @@ static mediastatus aacmore(void *state, float *out, int64_t *at, size_t *frames)
  *frames = aacframe;
  return mediaok;
 }
-static mediastatus aacjump(void *state, uint64_t sample) {
+static mstatus aacjump(void *state, uint64_t sample) {
  aac *a = state;
  const uint64_t frame = (a->lead + sample) / aacframe;
  a->frame = frame > 4 ? frame - 4 : 0;
@@ -175,7 +175,7 @@ static mediastatus aacjump(void *state, uint64_t sample) {
  a->decoder = nullptr;
  return mediaok;
 }
-static mediastatus aacopen(void *state, const demuxin *source, mediainfo *info) {
+static mstatus aacopen(void *state, const demuxin *source, mediainfo *info) {
  aac *a = state;
  a->io = source->io;
  a->size = source->size;

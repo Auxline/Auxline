@@ -12,14 +12,14 @@ jdoc *ytask(src *s, ytclient client, const char *endpoint, const char *key, strv
  if(params && *params) add(&b, ",\"params\":\"%s\"", params);
  if(video.size) pair(&b, "videoId", video);
  add(&b, "}");
- jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .body = jsonview(&b), .headers = headers, .headercount = 2, .v6 = *endpoint == 's'}, nullptr);
+ jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .body = jsonview(&b), .headers = headers, .nheads = 2, .v6 = *endpoint == 's'}, nullptr);
  free(b.data);
  return doc;
 }
 strview ytartists(jval *runs, char out[1024]) {
  size_t used = 0, i, n;
  jval *run;
- jarr_foreach(runs, i, n, run) {
+ jarreach(runs, i, n, run) {
   const strview type = jsonfield(dig(run, "navigationEndpoint", "browseEndpoint", "browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig"), "pageType");
   if(textis(type, "MUSIC_PAGE_TYPE_ARTIST") || textis(type, "MUSIC_PAGE_TYPE_USER_CHANNEL")) addname(out, &used, texttrim(jsonfield(run, "text")));
  }
@@ -32,23 +32,23 @@ bool ytrow(jval *node, song *t) {
  jval *item, *columns = jget(node, "flexColumns"), *details = dig(jarrat(columns, 1), "musicResponsiveListItemFlexColumnRenderer", "text");
  *t = (song){.id = jsonfield(jget(node, "playlistItemData"), "videoId"), .artwork = ytimage(dig(node, "thumbnail", "musicThumbnailRenderer", "thumbnail")), .music = true};
  t->title = yttext(dig(jfirst(columns), "musicResponsiveListItemFlexColumnRenderer", "text"), t->titletext);
- t->author = ytartists(jget(details, "runs"), t->authortext);
- jarr_foreach(jget(node, "fixedColumns"), i, n, item) if(!t->length_ms) t->length_ms = ytclock(yttext(dig(item, "musicResponsiveListItemFixedColumnRenderer", "text"), text));
+ t->author = ytartists(jget(details, "runs"), t->authorbuf);
+ jarreach(jget(node, "fixedColumns"), i, n, item) if(!t->lenms) t->lenms = ytclock(yttext(dig(item, "musicResponsiveListItemFixedColumnRenderer", "text"), text));
  for(strview rest = yttext(details, text); rest.size;) {
   const strview part = ytbullet(&rest);
   bool kind = false;
   for(i = 0; i < _Countof(kinds); ++i) kind |= textis(part, kinds[i]);
-  if(memchr(part.data, ':', part.size) && ytclock(part)) t->length_ms = t->length_ms ? t->length_ms : ytclock(part);
-  else if(!t->author.size && !kind) t->author = textcopyz(t->authortext, part);
+  if(memchr(part.data, ':', part.size) && ytclock(part)) t->lenms = t->lenms ? t->lenms : ytclock(part);
+  else if(!t->author.size && !kind) t->author = textcopyz(t->authorbuf, part);
  }
- return t->length_ms && ytisid(t->id) && !textis(jsonfield(node, "musicItemRendererDisplayPolicy"), "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+ return t->lenms && ytisid(t->id) && !textis(jsonfield(node, "musicItemRendererDisplayPolicy"), "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
 }
 bool ytsongs(src *s, strview query) {
  jdoc *doc = ytask(s, ytremix, "search", "query", query, "EgWKAQIIAWoKEAoQAxAEEAkQBQ==", (strview){});
  jval *tab = yttab(dig(jroot(doc), "contents", "tabbedSearchResultsRenderer", "tabs")), *section, *item;
  size_t i, n, j, m;
- jarr_foreach(dig(tab, "sectionListRenderer", "contents"), i, n, section) {
-  jarr_foreach(dig(section, "musicShelfRenderer", "contents"), j, m, item) {
+ jarreach(dig(tab, "sectionListRenderer", "contents"), i, n, section) {
+  jarreach(dig(section, "musicShelfRenderer", "contents"), j, m, item) {
    song t;
    if((!s->all && s->list->count == searchmax) || !ytrow(jget(item, "musicResponsiveListItemRenderer"), &t) || hasid(s->list, t.id)) continue;
    if(!t.author.size) t.author = textfrom("unknown artist");

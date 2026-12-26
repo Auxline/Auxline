@@ -14,25 +14,25 @@ static double next(wave *w) {
 void rotate(float *pcm, lfo *l) {
  const double step = remainder(turn * (double)l->hz / pcmrate, turn);
  wave w = spin(l->phase, step);
- for(size_t i = 0; i < mixsamples; i += 2) {
+ for(size_t i = 0; i < mixlen; i += 2) {
   const double x = next(&w);
   pcm[i] *= (float)((x + 1) * 0.5);
   pcm[i + 1] *= (float)((1 - x) * 0.5);
  }
- l->phase = remainder(l->phase + step * framesamples, turn);
+ l->phase = remainder(l->phase + step * framelen, turn);
 }
 void tremolo(float *pcm, lfo *l) {
  const double step = remainder(turn * (double)l->hz / pcmrate, turn), half = (double)l->depth * 0.5;
  wave w = spin(l->phase, step);
- for(size_t i = 0; i < mixsamples; i += 2) {
+ for(size_t i = 0; i < mixlen; i += 2) {
   const float gain = (float)(1 - half + half * next(&w));
   pcm[i] *= gain;
   pcm[i + 1] *= gain;
  }
- l->phase = remainder(l->phase + step * framesamples, turn);
+ l->phase = remainder(l->phase + step * framelen, turn);
 }
 void distort(float *pcm, const fxdistort *d) {
- for(size_t i = 0; i < mixsamples; ++i) {
+ for(size_t i = 0; i < mixlen; ++i) {
   const float x = pcm[i], s = d->sinoffset + sinf(x * d->sinscale), c = d->cosoffset + cosf(x * d->cosscale);
   const float t = d->tanoffset + tanf(x * d->tanscale);
   pcm[i] = clamp1(d->offset + d->scale * s * c * t);
@@ -43,7 +43,7 @@ void vibrate(float *pcm, vibrato *v) {
  const float depth = v->depth;
  wave w = spin(v->phase, step);
  uint32_t at = v->at;
- for(size_t i = 0; i < mixsamples; i += 2) {
+ for(size_t i = 0; i < mixlen; i += 2) {
   const float delay = (float)((next(&w) + 1) * 0.5) * depth * (vibsize / 2) + 3;
   float back = (float)at - 1 - delay;
   if(back < 0) back += vibsize;
@@ -57,14 +57,14 @@ void vibrate(float *pcm, vibrato *v) {
   if(++at == vibsize) at = 0;
   memcpy(pcm + i, &out, sizeof(out));
  }
- v->phase = remainder(v->phase + step * framesamples, turn);
+ v->phase = remainder(v->phase + step * framelen, turn);
  v->at = at;
 }
 void smooth(float *pcm, lowpass *l) {
  const float k = 1 / l->smoothing;
  f2 last = l->last, x;
  if(!l->warm) memcpy(&last, pcm, sizeof(last));
- for(size_t i = 0; i < mixsamples; i += 2) {
+ for(size_t i = 0; i < mixlen; i += 2) {
   memcpy(&x, pcm + i, sizeof(x));
   last += (x - last) * k;
   memcpy(pcm + i, &last, sizeof(last));
@@ -73,7 +73,7 @@ void smooth(float *pcm, lowpass *l) {
  l->warm = true;
 }
 void mix(float *pcm, const stereomix *m) {
- for(size_t i = 0; i < mixsamples; i += 2) {
+ for(size_t i = 0; i < mixlen; i += 2) {
   const double l = (double)pcm[i], r = (double)pcm[i + 1];
   pcm[i] = clamp1((float)(l * (double)m->ll + r * (double)m->rl));
   pcm[i + 1] = clamp1((float)(l * (double)m->lr + r * (double)m->rr));

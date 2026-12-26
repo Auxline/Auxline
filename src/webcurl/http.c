@@ -36,7 +36,7 @@ webconn *httpopen(webstream *s, bool server) {
 }
 void httpfree(webconn *c) {
  if(!c) return;
- streamfree(c->stream);
+ sockfree(c->stream);
  free(c->buf);
  free(c);
 }
@@ -83,7 +83,7 @@ static webrc fill(webconn *c) {
  if(c->state != heading) c->pos = c->len = c->start;
  else reserve(c, c->len + 1);
  size_t n;
- const webrc r = streamread(c->stream, c->buf + c->len, c->cap - c->len, &n);
+ const webrc r = sockread(c->stream, c->buf + c->len, c->cap - c->len, &n);
  if(r == wcok) c->len += n;
  return r;
 }
@@ -93,7 +93,7 @@ webrc httpread(webconn *c, strview *body) {
   size_t n = c->len - c->pos;
   if(c->state == asking) {
    if(n) {
-    const webrc r = streamwrite(c->stream, at, n, &n);
+    const webrc r = sockwrite(c->stream, at, n, &n);
     if(r != wcok) return r;
     c->pos += n;
    } else {
@@ -166,7 +166,7 @@ static void ask(webconn *c, const webreq *q) {
  if(*q->method != 'G') print(c, "Content-Length: %zu\r\n", q->body.size);
  print(c, "\r\n%.*s", (int)q->body.size, q->body.data);
 }
-static bool over(const webcheck *check, int64_t until) { return (check && check->stop(check->ctx)) || mono_ms() >= until; }
+static bool over(const webcheck *check, int64_t until) { return (check && check->stop(check->ctx)) || monoms() >= until; }
 webrc webstep(webconn *c, const webcheck *check, int64_t until, strview *body) {
  while(!over(check, until)) {
   const webrc r = httpread(c, body);
@@ -194,7 +194,7 @@ webrc webbody(webconn *c, const webcheck *check, httpreply **out) {
  replyroom(r, c->head.length);
  while(rc == wcbody) {
   strview body = {};
-  rc = webstep(c, check, mono_ms() + 8000, &body);
+  rc = webstep(c, check, monoms() + 8000, &body);
   replyadd(r, body);
  }
  if(rc == wcdone) *out = r;
@@ -218,7 +218,7 @@ static void hangup(webdial *d) {
 }
 static int dialer(void *context) {
  webdial *d = context;
- webstream *s = streamdial(&d->url, d->until);
+ webstream *s = sockdial(&d->url, d->until);
  if(s) d->conn = httpopen(s, false);
  if(d->conn && d->ws) {
   const webreq q = {
@@ -283,7 +283,7 @@ void webpark(webconn **conn) {
  const webrc r = c ? spend(c) : wcbroken;
  if(r != wcdone && r != wcreading) return httpfree(c);
  mtx_lock(&lock);
- c->parked = mono_ms();
+ c->parked = monoms();
  c->next = idle;
  idle = c;
  mtx_unlock(&lock);
@@ -291,7 +291,7 @@ void webpark(webconn **conn) {
 void webclean(void) {
  mtx_lock(&lock);
  for(webconn **at = &idle, *c; (c = *at);)
-  if(mono_ms() - c->parked < (spend(c) == wcdone ? 300000 : 2000)) at = &c->next;
+  if(monoms() - c->parked < (spend(c) == wcdone ? 300000 : 2000)) at = &c->next;
   else {
    *at = c->next;
    httpfree(c);

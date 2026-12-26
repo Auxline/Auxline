@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <stdint.h>
-typedef struct l3frame { int framebytes, channels, hz; } l3frame;
+typedef struct l3frame { int fbytes, channels, hz; } l3frame;
 typedef struct mp3layer {
- float mdctoverlap[2][9 * 32];
+ float mdctlap[2][9 * 32];
  float qmfstate[32][15 * 2];
  int reserv;
  unsigned char header[4];
  unsigned char reservbuf[511];
 } mp3layer;
 typedef struct l3head {
- uint32_t framebytes, samplerate, channels, sidebytes;
+ uint32_t fbytes, hertz, channels, sidebytes;
  bool crc;
 } l3head;
 [[nodiscard]] const uint8_t *l3find(const uint8_t *input, int size, l3head *header);

@@ -11,12 +11,12 @@
  ",\"userAgent\":\"" safari "\""
 enum { visionos, tv, cast };
 static const char *const names[] = {[visionos] = "visionos", [tv] = "tv", [cast] = "cast"};
-static size_t clients[3], clientcount;
+static size_t clients[3], nclients;
 static const char aged[] = "age restricted";
 static jdoc *post(src *s, const char *url, strview body, const strview *extra) {
  const strview headers[] = {textfrom("Content-Type: application/json"), textfrom("X-YouTube-Client-Name: 101"), textfrom("X-YouTube-Client-Version: 1.02"),
                             extra ? *extra : (strview){}};
- return pulljson(s, (fetchreq){.url = textfrom(url), .agent = textfrom(safari), .body = body, .headers = headers, .headercount = extra ? 4 : 3}, nullptr);
+ return pulljson(s, (fetchreq){.url = textfrom(url), .agent = textfrom(safari), .body = body, .headers = headers, .nheads = extra ? 4 : 3}, nullptr);
 }
 static bool visitor(src *s, bool renew, char out[tokenmax + 1]) {
  static token saved;
@@ -24,12 +24,12 @@ static bool visitor(src *s, bool renew, char out[tokenmax + 1]) {
  static int uses;
  mtx_lock(&saved.lock);
  defer mtx_unlock(&saved.lock);
- if(mono_ms() >= until || uses >= 500 || (renew && !strcmp(out, saved.text))) {
+ if(monoms() >= until || uses >= 500 || (renew && !strcmp(out, saved.text))) {
   jdoc *doc = post(s, "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false", textfrom("{\"context\":{\"client\":{" vision "}}}"), nullptr);
   if(!doc) return false;
   textcopyz(saved.text, jsonfield(dig(jroot(doc), "responseContext"), "visitorData"));
   jfree(doc);
-  until = mono_ms() + 60000;
+  until = monoms() + 60000;
   uses = 0;
  }
  ++uses;
@@ -64,7 +64,7 @@ static uint64_t direct(jval *f) { return jsonfield(f, "url").size && jsonfield(f
 size_t ytoptions(jval *root, trackopt options[32]) {
  size_t count = 0, i, n;
  jval *f;
- jarr_foreach(dig(root, "streamingData", "adaptiveFormats"), i, n, f) {
+ jarreach(dig(root, "streamingData", "adaptiveFormats"), i, n, f) {
   jval *audio = jget(f, "audioTrack");
   const strview id = jsonfield(audio, "id"), name = jsonfield(audio, "displayName");
   size_t j = 0;
@@ -78,7 +78,7 @@ static strview maintrack(jval *formats) {
  strview wanted = {};
  size_t i, n;
  jval *f;
- jarr_foreach(formats, i, n, f) {
+ jarreach(formats, i, n, f) {
   jval *audio = jget(f, "audioTrack");
   if(!wanted.size || jistrue(jget(audio, "audioIsDefault"))) wanted = jsonfield(audio, "id");
  }
@@ -102,7 +102,7 @@ static bool fromvision(src *s, strview id, strview wanted) {
   uint64_t top = 0;
   size_t i, n;
   url = (strview){};
-  jarr_foreach(formats, i, n, f) {
+  jarreach(formats, i, n, f) {
    const uint64_t rank = direct(f);
    if(rank <= top || (wanted.size && !textequal(jsonfield(jget(f, "audioTrack"), "id"), wanted))) continue;
    top = rank;
@@ -115,7 +115,7 @@ static bool cipher(src *s, const char *action, json *body, char *out, size_t cap
  const strview headers[] = {textfrom("Content-Type: application/json")};
  char url[64];
  snprintf(url, sizeof(url), "https://cipher.kikkia.dev/%s", action);
- jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .agent = textfrom(useragent), .body = jsonview(body), .headers = headers, .headercount = 1}, nullptr);
+ jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .agent = textfrom(useragent), .body = jsonview(body), .headers = headers, .nheads = 1}, nullptr);
  free(body->data);
  if(!doc) return false;
  jval *value = jget(jroot(doc), key);
@@ -157,7 +157,7 @@ static bool fromtv(src *s, strview id, size_t client, strview wanted) {
                                  .agent = textfrom(kinds[client].agent),
                                  .body = jsonview(&b),
                                  .headers = headers,
-                                 .headercount = *bearer ? 4 : 3},
+                                 .nheads = *bearer ? 4 : 3},
                       nullptr);
  free(b.data);
  defer jfree(doc);
@@ -166,7 +166,7 @@ static bool fromtv(src *s, strview id, size_t client, strview wanted) {
  if(!textis(jsonfield(jget(root, "playabilityStatus"), "status"), "OK")) return lose(s, noaccess, "player denied");
  if(!wanted.size) wanted = maintrack(formats);
  size_t i, n;
- jarr_foreach(formats, i, n, f) if(rankof(f) == 251 && (!wanted.size || textequal(jsonfield(jget(f, "audioTrack"), "id"), wanted))) best = f;
+ jarreach(formats, i, n, f) if(rankof(f) == 251 && (!wanted.size || textequal(jsonfield(jget(f, "audioTrack"), "id"), wanted))) best = f;
  strview link = jsonfield(best, "url"), form = jsonfield(best, "signatureCipher");
  if(!form.size) form = jsonfield(best, "cipher");
  if(!form.size && !htmlfind(link, "?n=") && !htmlfind(link, "&n=")) return publish(s, link, false);
@@ -184,12 +184,12 @@ static bool fromtv(src *s, strview id, size_t client, strview wanted) {
 }
 bool ytmedia(src *s, strview id, uint32_t attempt, strview wanted) {
  bool ok = unsupported(s, "no youtube client for this attempt"), old = false;
- for(size_t i = 0; i < clientcount; ++i) {
-  const int64_t begun = mono_ms();
+ for(size_t i = 0; i < nclients; ++i) {
+  const int64_t begun = monoms();
   if(attempt && clients[i] != visionos) continue;
   ok = clients[i] == visionos ? fromvision(s, id, wanted) : fromtv(s, id, clients[i], wanted);
-  const bool stop = ok || gaveup(s->cancel) || mono_ms() >= s->until, last = attempt || i + 1 == clientcount;
-  logline(logdebug, "youtube", "%s · %.*s%s%s · %s%s%s", names[clients[i]], (int)id.size, id.data, ok ? "" : " · ", ok ? "" : *s->why, log_ms(mono_ms() - begun).text,
+  const bool stop = ok || gaveup(s->cancel) || monoms() >= s->until, last = attempt || i + 1 == nclients;
+  logline(logdebug, "youtube", "%s · %.*s%s%s · %s%s%s", names[clients[i]], (int)id.size, id.data, ok ? "" : " · ", ok ? "" : *s->why, logms(monoms() - begun).text,
           stop || last ? "" : " · trying ", stop || last ? "" : names[clients[i + 1]]);
   old |= !ok && *s->why == aged;
   if(stop) break;
@@ -197,12 +197,12 @@ bool ytmedia(src *s, strview id, uint32_t attempt, strview wanted) {
  return ok || (old && lose(s, noaccess, aged));
 }
 bool ytclients(strview list) {
- for(clientcount = 0; list.size && clientcount < _Countof(clients); ++clientcount) {
+ for(nclients = 0; list.size && nclients < _Countof(clients); ++nclients) {
   const strview name = texttrim(textsplit(&list, ','));
   size_t i = 0;
   while(i < _Countof(names) && !textis(name, names[i])) ++i;
   if(i == _Countof(names)) return false;
-  clients[clientcount] = i;
+  clients[nclients] = i;
  }
  return true;
 }

@@ -2,16 +2,16 @@
 #pragma once
 #include "../media/media.h"
 #include <stdatomic.h>
-typedef struct voicestate {
+typedef struct vstate {
  atomic_uint refs;
  strview token, session, endpoint, channel;
-} voicestate;
-typedef struct voicestatus {
+} vstate;
+typedef struct vstatus {
  bool ready, waitdave;
  uint16_t closecode;
- int64_t ping_ms;
+ int64_t pingms;
  const char *fault;
-} voicestatus;
+} vstatus;
 typedef struct trackdata {
  atomic_uint refs;
  trackref view;
@@ -21,17 +21,17 @@ typedef struct plr {
  atomic_uint refs;
  char guild[21];
  bool paused, audiolevels, started, playing;
- int volume, bitrate, filterfade, seekfade, pausefade;
- filterset filters;
+ int volume, bitrate, fltfade, seekfade, pausefade;
+ fltset filters;
  trackdata *track;
- voicestate *voice;
+ vstate *voice;
  strview userdata, next;
- uint64_t trackgen, srcrev, voicegen, seekgen, pausegen;
- int64_t position_ms, seekto, end_ms, play_ms, seek_ms;
- voicestatus status;
+ uint64_t trackgen, srcrev, vgen, seekgen, pausegen;
+ int64_t posms, seekto, endms, playms, seekms;
+ vstatus status;
 } plr;
 [[nodiscard]] plr *plrclone(const plr *p);
 void plrfree(plr *p);
 void plrtext(strview *to, strview from);
 void plrtrack(plr *p, const trackref *track, strview encoded, strview dub);
-void plrvoice(plr *p, const voicestate *voice);
+void plrvoice(plr *p, const vstate *voice);

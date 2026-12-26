@@ -3,19 +3,19 @@
 #include "crypto.h"
 #include "json.h"
 #include <stddefer.h>
-void trackencode(const trackref *t, json *b) {
+void trackenc(const trackref *t, json *b) {
  json j = {};
  add(&j, "{\"title\":");
  quote(&j, t->title);
  pair(&j, "author", t->author);
- add(&j, ",\"length\":%" PRId64, t->length_ms);
- pair(&j, "identifier", t->identifier);
+ add(&j, ",\"length\":%" PRId64, t->lenms);
+ pair(&j, "identifier", t->ident);
  add(&j, ",\"isStream\":false");
  if(t->uri.size) pair(&j, "uri", t->uri);
- if(t->artworkurl.size) pair(&j, "artworkUrl", t->artworkurl);
+ if(t->arturl.size) pair(&j, "artworkUrl", t->arturl);
  if(t->isrc.size) pair(&j, "isrc", t->isrc);
- pair(&j, "sourceName", t->sourcename);
- add(&j, ",\"position\":%" PRId64 "}", t->position_ms);
+ pair(&j, "sourceName", t->srcname);
+ add(&j, ",\"position\":%" PRId64 "}", t->posms);
  const size_t size = (j.size + 2) / 3 * 4;
  char *text = malloc(size + 1);
  base64enc((uint8_t *)text, (const uint8_t *)j.data, j.size);
@@ -25,7 +25,7 @@ void trackencode(const trackref *t, json *b) {
  free(text);
  free(j.data);
 }
-trackref *trackdecode(strview encoded) {
+trackref *trackdec(strview encoded) {
  trackref *t = calloc(1, sizeof(*t) + encoded.size + 64);
  char *text = (char *)(t + 1);
  size_t size = 0;
@@ -35,15 +35,15 @@ trackref *trackdecode(strview encoded) {
  jval *root = jroot(doc);
  *t = (trackref){.title = jsonfield(root, "title"),
                  .author = jsonfield(root, "author"),
-                 .identifier = jsonfield(root, "identifier"),
-                 .sourcename = jsonfield(root, "sourceName"),
+                 .ident = jsonfield(root, "identifier"),
+                 .srcname = jsonfield(root, "sourceName"),
                  .uri = jsonfield(root, "uri"),
-                 .artworkurl = jsonfield(root, "artworkUrl"),
+                 .arturl = jsonfield(root, "artworkUrl"),
                  .isrc = jsonfield(root, "isrc"),
-                 .length_ms = jintv(jget(root, "length")),
-                 .position_ms = jintv(jget(root, "position"))};
- t->seekable = t->length_ms > 0;
- if(t->identifier.size && t->sourcename.size) return t;
+                 .lenms = jintv(jget(root, "length")),
+                 .posms = jintv(jget(root, "position"))};
+ t->seekable = t->lenms > 0;
+ if(t->ident.size && t->srcname.size) return t;
  free(t);
  return nullptr;
 }

@@ -3,33 +3,33 @@
 #include "feed.h"
 #include <stdlib.h>
 #include <string.h>
-static thread_local float buf[mixsamples];
+static thread_local float buf[mixlen];
 static void setlength(pcmfeed *p, uint64_t length) {
  p->length = length;
  p->total = (length * pcmrate + p->rate - 1) / p->rate;
 }
-static mediastatus start(pcmfeed *p, mediainfo *info) {
+static mstatus start(pcmfeed *p, mediainfo *info) {
  info->codec = codecpcm;
  info->channels = p->channels;
- p->cache = malloc(((framesamples * p->rate / pcmrate + taps + 8) * p->channels + p->most) * sizeof(*p->cache));
- if(p->rate != pcmrate) p->resampler = resamplerat(p->rate);
+ p->cache = malloc(((framelen * p->rate / pcmrate + taps + 8) * p->channels + p->most) * sizeof(*p->cache));
+ if(p->rate != pcmrate) p->resampler = resampat(p->rate);
  return mediaok;
 }
-mediastatus pcmopen(pcmfeed *p, uint64_t length, mediainfo *info) {
+mstatus pcmopen(pcmfeed *p, uint64_t length, mediainfo *info) {
  setlength(p, length);
- info->duration_ms = (int64_t)(length * 1000 / p->rate);
+ info->durms = (int64_t)(length * 1000 / p->rate);
  return start(p, info);
 }
-mediastatus pcmlive(pcmfeed *p, mediainfo *info) {
+mstatus pcmlive(pcmfeed *p, mediainfo *info) {
  p->length = p->total = INT64_MAX;
  return start(p, info);
 }
-mediastatus pcmseek(void *state, uint64_t sample) {
+mstatus pcmseek(void *state, uint64_t sample) {
  pcmfeed *p = state;
  p->position = sample < p->total ? sample : p->total;
  return mediaok;
 }
-static mediastatus feed(pcmfeed *p, uint64_t first) {
+static mstatus feed(pcmfeed *p, uint64_t first) {
  const uint64_t played = first - p->start < p->frames ? first - p->start : p->frames;
  p->start += played;
  p->frames -= played;
@@ -38,7 +38,7 @@ static mediastatus feed(pcmfeed *p, uint64_t first) {
  const int64_t from = (int64_t)(p->start + p->frames);
  int64_t at;
  size_t n;
- const mediastatus status = p->more(p, out, &at, &n);
+ const mstatus status = p->more(p, out, &at, &n);
  if(status != mediaok) return status;
  const int64_t end = at + (int64_t)n, to = end < (int64_t)p->length ? end : (int64_t)p->length;
  if(to <= from) return mediaok;
@@ -46,18 +46,18 @@ static mediastatus feed(pcmfeed *p, uint64_t first) {
  p->frames += (size_t)(to - from);
  return mediaok;
 }
-mediastatus pcmnext(void *state, packetview *packet) {
+mstatus pcmnext(void *state, pktview *packet) {
  pcmfeed *p = state;
  while(p->position < p->total) {
   const uint64_t left = p->total - p->position;
-  const unsigned count = left < framesamples ? (unsigned)left : framesamples;
+  const unsigned count = left < framelen ? (unsigned)left : framelen;
   uint64_t first = p->position * p->rate / pcmrate, last = (p->position + count - 1) * p->rate / pcmrate;
   if(p->resampler) {
    first -= first < radius - 1 ? first : radius - 1;
    last += radius;
   }
   if(last >= p->length) last = p->length - 1;
-  mediastatus status = mediaok;
+  mstatus status = mediaok;
   if(first < p->start || first > p->start + p->frames) {
    status = p->jump(p, first);
    p->start = first;
@@ -74,7 +74,7 @@ mediastatus pcmnext(void *state, packetview *packet) {
    resample(p->resampler, data, last - first + 1, p->channels, p->position, count, buf);
    data = buf;
   }
-  *packet = (packetview){.data = data, .tssamples = (int64_t)p->position, .frames = count};
+  *packet = (pktview){.data = data, .tssamples = (int64_t)p->position, .frames = count};
   p->position += count;
   return mediaok;
  }

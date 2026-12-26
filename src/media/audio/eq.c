@@ -41,7 +41,7 @@ void equalize(float *pcm, equalizer *e) {
  memcpy(y1, e->out[1], sizeof(y1));
  memcpy(&x2, e->in[0], sizeof(x2));
  memcpy(&x1, e->in[1], sizeof(x1));
- for(size_t i = 0; i < mixsamples; i += 8) {
+ for(size_t i = 0; i < mixlen; i += 8) {
   f8 sum[4] = {};
   for(size_t j = 0; j < 4; ++j) {
    f2 x;

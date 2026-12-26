@@ -21,13 +21,13 @@ static size_t readfile(char *out) {
  close(file);
  return (size_t)size;
 }
-static bool setfilters(config *c, strview list, const char **error) {
+static bool setflt(config *c, strview list, const char **error) {
  c->filters = 0;
  while(list.size) {
   const strview name = texttrim(textsplit(&list, ','));
   size_t i = 0;
-  while(i < filtercount && !textis(name, filternames[i])) ++i;
-  if(i == filtercount) return fail(error, "unknown filter in auxline.conf");
+  while(i < nfilters && !textis(name, fltnames[i])) ++i;
+  if(i == nfilters) return fail(error, "unknown filter in auxline.conf");
   c->filters |= 1U << i;
  }
  return true;
@@ -62,7 +62,7 @@ static bool set(config *c, strview key, strview value, const char **error) {
  for(size_t i = 0; i < _Countof(flags); ++i)
   if(textis(key, flags[i])) return (&c->oauth)[i] = textis(value, "true"), true;
  if(textis(key, "ipv6")) return setblock(c, value, error);
- if(textis(key, "filters")) return setfilters(c, value, error);
+ if(textis(key, "filters")) return setflt(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");
  for(size_t i = 0; i < _Countof(levels); ++i)
   if(textis(value, levels[i])) return c->level = (loglevel)i, true;
@@ -78,16 +78,16 @@ bool readconf(config *c, const char **error) {
                .arl = "",
                .dzkey = "",
                .port = 2777,
-               .opusbitrate = 128000,
+               .opuskbps = 128000,
                .searchlimit = 20,
                .listlimit = 100,
                .fade = 250,
-               .filters = (1U << filtercount) - 1,
+               .filters = (1U << nfilters) - 1,
                .level = loginfo};
  strview rest = {text, readfile(text)};
  while(rest.size) {
   strview value = texttrim(textsplit(&rest, '\n'));
-  if(!value.size || textstarts(value, "//")) continue;
+  if(!value.size || begins(value, "//")) continue;
   const strview key = texttrim(textsplit(&value, '='));
   value = texttrim(value);
   if(value.size > 1 && *value.data == '"' && value.data[value.size - 1] == '"') value = (strview){value.data + 1, value.size - 2};
@@ -104,7 +104,7 @@ bool savetoken(const char *token) {
  if(file < 0) return false;
  while(rest.size) {
   const strview line = textsplit(&rest, '\n');
-  if(!textstarts(line, "token")) write(file, line.data, line.size), write(file, "\n", 1);
+  if(!begins(line, "token")) write(file, line.data, line.size), write(file, "\n", 1);
  }
  write(file, "token=", 6), write(file, token, strlen(token)), write(file, "\n", 1);
  close(file);

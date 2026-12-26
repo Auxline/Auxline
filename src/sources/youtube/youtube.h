@@ -3,12 +3,12 @@
 #include "../sources.h"
 typedef struct song {
  strview id, title, author, artwork;
- int64_t length_ms, position_ms;
+ int64_t lenms, posms;
  bool music;
- char titletext[1024], authortext[1024];
+ char titletext[1024], authorbuf[1024];
 } song;
-typedef enum ytclient { ytweb, ytremix, ytembedded } ytclient;
-bool ytconfigure(strview clients, const char *token);
+typedef enum ytclient { ytweb, ytremix, ytembed } ytclient;
+bool ytconf(strview clients, const char *token);
 bool ytclients(strview list);
 [[nodiscard]] char *ytlogin(void);
 bool ytauth(src *s, char header[tokenmax]);
@@ -27,7 +27,7 @@ jval *ytfind(jval *node, const char *key);
 jval *yttab(jval *tabs);
 bool ytrow(jval *node, song *t);
 strview ytartists(jval *runs, char out[1024]);
-bool ytplaylist(src *s, strview id, strview video, int64_t position_ms);
+bool ytlist(src *s, strview id, strview video, int64_t posms);
 bool ytalbum(src *s, strview id);
 bool ytartist(src *s, strview channel, bool radio);
 bool ytrelated(src *s, strview video);

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../protocol/filters.h"
 #include "clock.h"
+#include "json.h"
 #include "service.h"
 #include "webcurl.h"
 #include <stdio.h>
-typedef struct migration {
+typedef struct migjob {
  job job;
  Service *service;
  wsreply *reply;
@@ -14,10 +15,10 @@ typedef struct migration {
  weburl url;
  json body;
  char session[33], guild[21], target[64], node[256], password[1040];
- uint64_t rev, voicegen, seekgen;
+ uint64_t rev, vgen, seekgen;
  int64_t until, position;
-} migration;
-static unsigned remote(migration *m, bool patch, httpreply **out, int64_t until) {
+} migjob;
+static unsigned remote(migjob *m, bool patch, httpreply **out, int64_t until) {
  const strview password = textfrom(m->password);
  const webreq req = {.url = &m->url,
                      .method = patch ? "PATCH" : "GET",
@@ -37,8 +38,8 @@ static bool playing(const httpreply *reply, int64_t from) {
  return ok;
 }
 static void work(job *j) {
- migration *m = (migration *)j;
- const int64_t until = mono_ms() + 8000;
+ migjob *m = (migjob *)j;
+ const int64_t until = monoms() + 8000;
  const bool stage = m->phase == staging;
  httpreply *reply = nullptr;
  unsigned code = stage ? remote(m, false, &reply, until) : 404;
@@ -47,7 +48,7 @@ static void work(job *j) {
  code = code == 404 ? remote(m, true, &reply, until) : 0;
  replyfree(reply);
  m->ok = stage && code == 200;
- while(!stage && code == 200 && !m->ok && mono_ms() < until) {
+ while(!stage && code == 200 && !m->ok && monoms() < until) {
   thrd_sleep(&(struct timespec){.tv_nsec = 250'000'000}, nullptr);
   reply = nullptr;
   code = remote(m, false, &reply, until);
@@ -56,22 +57,22 @@ static void work(job *j) {
  }
  webpark(&m->conn);
 }
-static void done(job *j) { ((migration *)j)->busy = false; }
-static void launch(migration *m, enum phase phase) {
+static void done(job *j) { ((migjob *)j)->busy = false; }
+static void launch(migjob *m, enum phase phase) {
  m->phase = phase;
  m->busy = true;
  jobadd(m->service, &m->job);
 }
-void migrateend(Service *s, unsigned status, const char *text) {
- migration *m = s->migration;
+void migend(Service *s, unsigned status, const char *text) {
+ migjob *m = s->migjob;
  if(!m) return;
- s->migration = nullptr;
+ s->migjob = nullptr;
  replysend(m->reply, status, "application/json", textfrom(text));
  httpfree(m->conn);
  free(m->body.data);
  free(m);
 }
-static void addsettings(json *b, const plr *p) {
+static void addset(json *b, const plr *p) {
  add(b, "{\"track\":{\"encoded\":");
  quote(b, p->track->encoded);
  if(p->track->dub.size) pair(b, "audioTrackId", p->track->dub);
@@ -81,21 +82,21 @@ static void addsettings(json *b, const plr *p) {
  }
  add(b, "},\"paused\":true,\"volume\":%d,\"audioLevels\":%s", p->volume, yes(p->audiolevels));
  if(p->bitrate) add(b, ",\"bitrate\":%d", p->bitrate);
- if(p->filterfade >= 0) add(b, ",\"filterRamp\":%d", p->filterfade);
+ if(p->fltfade >= 0) add(b, ",\"filterRamp\":%d", p->fltfade);
  if(p->seekfade >= 0) add(b, ",\"seekRamp\":%d", p->seekfade);
  if(p->pausefade >= 0) add(b, ",\"pauseRamp\":%d", p->pausefade);
- if(p->end_ms) add(b, ",\"endTime\":%" PRId64, p->end_ms);
+ if(p->endms) add(b, ",\"endTime\":%" PRId64, p->endms);
  if(p->next.size) {
   add(b, ",\"nextTrack\":{\"encoded\":");
   quote(b, p->next);
   add(b, "}");
  }
  add(b, ",\"filters\":");
- addfilters(b, &p->filters);
+ addflt(b, &p->filters);
  add(b, "}");
 }
 static void addstart(json *b, const plr *p) {
- add(b, "{\"paused\":false,\"position\":%" PRId64 ",\"voice\":{\"token\":", p->position_ms);
+ add(b, "{\"paused\":false,\"position\":%" PRId64 ",\"voice\":{\"token\":", p->posms);
  quote(b, p->voice->token);
  pair(b, "endpoint", p->voice->endpoint);
  pair(b, "sessionId", p->voice->session);
@@ -106,27 +107,27 @@ static void change(Service *s, player *p, bool hangup) {
  plr *next = plrclone(p->now);
  if(hangup) {
   plrvoice(next, nullptr);
-  next->voicegen = ++s->voicegens;
+  next->vgen = ++s->vgens;
  } else {
   next->paused = true;
   ++next->pausegen;
  }
- commitplayer(s, p->owner, p, next);
+ plrcommit(s, p->owner, p, next);
 }
-void migratetick(Service *s, int64_t now) {
- migration *m = s->migration;
+void migtick(Service *s, int64_t now) {
+ migjob *m = s->migjob;
  if(!m || m->busy) return;
  if(!m->ok && (m->phase == staging || m->phase == starting)) {
-  migrateend(
-  s, 502, m->phase == staging ? "{\"error\":\"destination rejected preparation, source unchanged\"}" : "{\"error\":\"destination did not confirm playback, source left paused\"}");
+  migend(s, 502,
+         m->phase == staging ? "{\"error\":\"destination rejected preparation, source unchanged\"}" : "{\"error\":\"destination did not confirm playback, source left paused\"}");
   return;
  }
  const sess *c = sessfind(s, textfrom(m->session));
- player *p = playerfind(s, c, textfrom(m->guild));
+ player *p = plrfind(s, c, textfrom(m->guild));
  const plr *live = p ? p->now : nullptr;
  const bool cut = m->phase == detaching || m->phase == starting;
- if(!live || !live->track || live->srcrev != m->rev || live->seekgen != m->seekgen || (cut ? live->voice != nullptr : !live->voice || live->voicegen != m->voicegen)) {
-  migrateend(s, 409, "{\"error\":\"source player changed during migration\"}");
+ if(!live || !live->track || live->srcrev != m->rev || live->seekgen != m->seekgen || (cut ? live->voice != nullptr : !live->voice || live->vgen != m->vgen)) {
+  migend(s, 409, "{\"error\":\"source player changed during migration\"}");
   return;
  }
  switch(m->phase) {
@@ -139,16 +140,16 @@ void migratetick(Service *s, int64_t now) {
   if(live->playing && now < m->until) return;
   free(m->body.data);
   m->body = (json){};
-  m->position = live->position_ms;
+  m->position = live->posms;
   m->phase = detaching;
   m->until = now + 3000;
   addstart(&m->body, live);
-  if(live->playing) migrateend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
+  if(live->playing) migend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
   else change(s, p, true);
   return;
  case detaching:
-  if(deckhangup(p->deck)) launch(m, starting);
-  else if(now >= m->until) migrateend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
+  if(deckhang(p->deck)) launch(m, starting);
+  else if(now >= m->until) migend(s, 502, "{\"error\":\"could not disconnect source voice, source left paused\"}");
   return;
  case starting: break;
  }
@@ -157,32 +158,32 @@ void migratetick(Service *s, int64_t now) {
  quote(&b, textfrom(m->node));
  add(&b, ",\"sessionId\":\"%s\"}", m->target);
  deliver(s, p->owner, &b);
- playerdrop(p, true);
- migrateend(s, 204, "");
+ plrdrop(p, true);
+ migend(s, 204, "");
 }
-bool migrating(const Service *s, const sess *c, strview guild) {
- const migration *m = s->migration;
+bool migbusy(const Service *s, const sess *c, strview guild) {
+ const migjob *m = s->migjob;
  return m && !strcmp(m->session, c->id) && textis(guild, m->guild);
 }
-void migratego(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply) {
- const player *p = playerfind(s, c, guild);
+void miggo(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply) {
+ const player *p = plrfind(s, c, guild);
  const plr *live = p ? p->now : nullptr;
- if(s->migration) {
-  replyerror(reply, 409, "migration in progress", req->path);
+ if(s->migjob) {
+  replybad(reply, 409, "migration in progress", req->path);
   return;
  }
  if(!live || !live->track || !live->voice || live->paused || !live->playing || !live->track->view.seekable) {
-  replyerror(reply, live ? 409 : 404, live ? "player must be playing a seekable track" : "player not found", req->path);
+  replybad(reply, live ? 409 : 404, live ? "player must be playing a seekable track" : "player not found", req->path);
   return;
  }
- jdoc *doc = jparse(req->body.data, req->body.size);
+ jdoc *doc = jsonbody(req->body);
  jval *root = jroot(doc);
  const char *node = jstrv(jget(root, "node")), *target = jstrv(jget(root, "sessionId")), *password = jstrv(jget(root, "password"));
- migration *m = node && target && password ? calloc(1, sizeof(*m)) : nullptr;
+ migjob *m = node && target && password ? calloc(1, sizeof(*m)) : nullptr;
  if(!m || !urlparse(textfrom(node), &m->url)) {
   jfree(doc);
   free(m);
-  replyerror(reply, 400, "expected a node, sessionId and password", req->path);
+  replybad(reply, 400, "expected a node, sessionId and password", req->path);
   return;
  }
  snprintf(m->node, sizeof(m->node), "%s", node);
@@ -196,9 +197,9 @@ void migratego(Service *s, sess *c, strview guild, const wsreq *req, wsreply *re
  m->service = s;
  m->reply = reply;
  m->rev = live->srcrev;
- m->voicegen = live->voicegen;
+ m->vgen = live->vgen;
  m->seekgen = live->seekgen;
- addsettings(&m->body, live);
- s->migration = m;
+ addset(&m->body, live);
+ s->migjob = m;
  launch(m, staging);
 }

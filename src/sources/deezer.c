@@ -16,18 +16,18 @@ static void song(src *s, jval *t, strview cover) {
  if(jisfalse(jget(t, "readable"))) return;
  snprintf(id, sizeof(id), "%" PRIu64, juintv(jget(t, "id")));
  snprintf(uri, sizeof(uri), "https://www.deezer.com/track/%s", id);
- addsong(s, (trackref){.identifier = textfrom(id),
+ addsong(s, (trackref){.ident = textfrom(id),
                        .uri = textfrom(uri),
                        .title = jsonfield(t, "title"),
                        .author = author.size ? author : textfrom("unknown artist"),
-                       .length_ms = jsonint(t, "duration") * 1000,
-                       .artworkurl = artwork.size ? artwork : cover,
+                       .lenms = jsonint(t, "duration") * 1000,
+                       .arturl = artwork.size ? artwork : cover,
                        .isrc = jsonfield(t, "isrc")});
 }
 static void songs(src *s, jval *items, strview cover, size_t max) {
  size_t i, n;
  jval *item;
- jarr_foreach(items, i, n, item) if(s->list->count < max) song(s, item, cover);
+ jarreach(items, i, n, item) if(s->list->count < max) song(s, item, cover);
 }
 static bool list(src *s, jval *root, strview kind, strview id) {
  const bool album = textis(kind, "album"), artist = textis(kind, "artist");
@@ -51,16 +51,16 @@ static bool list(src *s, jval *root, strview kind, strview id) {
  addlist(s, jsonfield(root, artist ? "name" : "title"),
          (listinfo){.kind = type,
                     .hastotal = !artist,
-                    .totaltracks = total,
-                    .identifier = id,
+                    .alltracks = total,
+                    .ident = id,
                     .uri = textfrom(uri),
-                    .artworkurl = cover,
+                    .arturl = cover,
                     .author = jsonfield(author, "name"),
                     .authorurl = jsonfield(author, "link")},
          artist || s->list->count < total);
  return true;
 }
-bool deezerload(src *s, strview id) {
+bool dzload(src *s, strview id) {
  char location[2048], url[256];
  if(!texttake(&id, "deezer:")) {
   if(sameci(urlhost(&id), "link.deezer.com")) {
@@ -94,7 +94,7 @@ bool deezerload(src *s, strview id) {
  jfree(doc);
  return ok;
 }
-bool deezersearch(src *s, strview query) {
+bool dzfind(src *s, strview query) {
  char url[1024];
  size_t n = (size_t)snprintf(url, sizeof(url), "https://api.deezer.com/search?limit=%zu&q=", searchmax);
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
@@ -111,7 +111,7 @@ static struct {
 static size_t count;
 static mtx_t lock;
 static const char *dzkey = "";
-void deezerinit(const char *arl, const char *key) {
+void dzinit(const char *arl, const char *key) {
  for(strview rest = (dzkey = key, textfrom(arl)); rest.size && count < 8; count += cookies[count].size != 0) cookies[count] = textsplit(&rest, ',');
 }
 static void gwerror(jdoc *doc, const char *method) {
@@ -127,19 +127,19 @@ static jdoc *gw(src *s, size_t at, const char *method, strview body) {
  const strview head[] = {textfrom(header), textfrom("Content-Type: application/json")};
  const bool in = sessions[at].until;
  if(in) mtx_unlock(&lock);
- jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = head, .headercount = 2, .body = body, .want = "Set-Cookie", .got = set, .gotmax = sizeof(set)}, nullptr);
+ jdoc *doc = pulljson(s, (fetchreq){.url = textfrom(url), .headers = head, .nheads = 2, .body = body, .want = "Set-Cookie", .got = set, .gotmax = sizeof(set)}, nullptr);
  if(in) mtx_lock(&lock);
  if(between(textfrom(set), "sid=", ";").size) textcopyz(sessions[at].sid, between(textfrom(set), "sid=", ";"));
  return doc ? (gwerror(doc, method), doc) : nullptr;
 }
 static bool login(src *s, size_t at) {
- if(mono_ms() < sessions[at].until) return sessions[at].api[0] != 0;
+ if(monoms() < sessions[at].until) return sessions[at].api[0] != 0;
  jdoc *doc = (sessions[at] = (typeof(sessions[at])){}, gw(s, at, "deezer.getUserData", textfrom("{}")));
  jval *results = jget(jroot(doc), "results"), *user = jget(results, "USER");
  const strview api = jsonfield(results, "checkForm"), license = jsonfield(jget(user, "OPTIONS"), "license_token");
  const bool ok = api.size && license.size;
- if(ok) textcopyz(sessions[at].api, api), textcopyz(sessions[at].license, license), sessions[at].until = mono_ms() + 3600000;
- else if(doc) lose(s, noaccess, "deezer arl rejected"), sessions[at].until = mono_ms() + 60000;
+ if(ok) textcopyz(sessions[at].api, api), textcopyz(sessions[at].license, license), sessions[at].until = monoms() + 3600000;
+ else if(doc) lose(s, noaccess, "deezer arl rejected"), sessions[at].until = monoms() + 60000;
  return jfree(doc), ok;
 }
 static bool stream(src *s, size_t at, strview id) {
@@ -150,12 +150,12 @@ static bool stream(src *s, size_t at, strview id) {
  if(!token.size) return doc ? (sessions[at].until = 0, jfree(doc), lose(s, nomatch, "deezer track has no stream")) : false;
  snprintf(body, sizeof(body),
           "{\"license_token\":\"%s\",\"media\":[{\"type\":\"FULL\",\"formats\":[{\"cipher\":\"BF_CBC_STRIPE\",\"format\":\"MP3_320\"},{\"cipher\":\"BF_CBC_STRIPE\",\"format\":"
-          "\"MP3_128\"},{\"cipher\":\"BF_CBC_STRIPE\",\"format\":\"MP3_64\"}]}],\"track_tokens\":[\"%.*s\"]}",
+          "\"MP3_128\"}]}],\"track_tokens\":[\"%.*s\"]}",
           sessions[at].license, (int)token.size, token.data);
  textcopyz(s->media->stripe, fallback.size ? fallback : id), textcopyz(s->media->dzkey, textfrom(dzkey)), jfree(doc);
  const strview headers[] = {textfrom("Content-Type: application/json")};
  mtx_unlock(&lock);
- doc = pulljson(s, (fetchreq){.url = textfrom("https://media.deezer.com/v1/get_url"), .headers = headers, .headercount = 1, .body = textfrom(body)}, nullptr);
+ doc = pulljson(s, (fetchreq){.url = textfrom("https://media.deezer.com/v1/get_url"), .headers = headers, .nheads = 1, .body = textfrom(body)}, nullptr);
  mtx_lock(&lock);
  jval *first = jfirst(jget(jroot(doc), "data")), *error = jfirst(jget(first, "errors"));
  const strview url = jsonfield(jfirst(jget(jarrat(jget(first, "media"), 0), "sources")), "url");
@@ -163,7 +163,7 @@ static bool stream(src *s, size_t at, strview id) {
  if(error) logline(logwarn, "deezer", "get_url · %" PRId64 " · %.*s", jsonint(error, "code"), (int)jsonfield(error, "message").size, jsonfield(error, "message").data);
  return doc && !ok ? (lose(s, nomatch, "deezer track has no stream"), sessions[at].until = 0, jfree(doc), ok) : (jfree(doc), ok);
 }
-bool deezermedia(src *s, strview id, uint32_t, strview) {
+bool dzmedia(src *s, strview id, uint32_t, strview) {
  for(size_t at = (mtx_lock(&lock), 0); at < count && *dzkey; ++at)
   if(login(s, at) && stream(s, at, id)) return mtx_unlock(&lock), true;
  return mtx_unlock(&lock), false;

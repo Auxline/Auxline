@@ -8,7 +8,7 @@
 #include <unistd.h>
 #define grey "\x1b[38;2;120;133;150m"
 loglevel logleast = loginfo;
-logtime log_ms(int64_t ms) {
+logtime logms(int64_t ms) {
  logtime out;
  if(ms < 1000) snprintf(out.text, sizeof(out.text), "%" PRId64 "ms", ms);
  else snprintf(out.text, sizeof(out.text), "%.1fs", (double)ms / 1000);

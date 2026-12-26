@@ -22,7 +22,7 @@ bool urlparse(strview s, weburl *u) {
  u->tls = takeci(&s, "https://");
  return (u->tls || takeci(&s, "http://")) && place(u, s);
 }
-bool urlredirect(weburl *u, strview to) {
+bool urlhop(weburl *u, strview to) {
  if(!to.size) return false;
  if(startsci(to, "http://") || startsci(to, "https://")) return urlparse(to, u);
  if(texttake(&to, "//")) return place(u, to);

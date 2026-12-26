@@ -8,7 +8,7 @@ void reverbset(reverb *r, const fxreverb *to) {
  r->mix = to->mix;
  r->damping = to->damping * 0.95f;
 }
-void reverberate(float *pcm, reverb *r) {
+void reverbrun(float *pcm, reverb *r) {
  tape *t = r->tape;
  const f4 feedback = r->feedback;
  const float wet = r->mix, damping = r->damping;
@@ -19,7 +19,7 @@ void reverberate(float *pcm, reverb *r) {
   start += lengths[i];
   ends[i] = start;
  }
- for(size_t i = 0; i < mixsamples; i += 2) {
+ for(size_t i = 0; i < mixlen; i += 2) {
   const f4 late = {*at[0], *at[1], *at[2], *at[3]};
   filtered = late + (filtered - late) * damping;
   const f4 pairs = __builtin_shufflevector(filtered, filtered, 0, 0, 2, 2) + __builtin_shufflevector(filtered, -filtered, 1, 5, 3, 7);

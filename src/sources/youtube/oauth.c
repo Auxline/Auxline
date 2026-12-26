@@ -8,7 +8,7 @@ static char refresh[1024];
 static jdoc *post(src *s, const char *url, const char *form) {
  const strview headers[] = {textfrom("Content-Type: application/x-www-form-urlencoded")};
  long code;
- httpreply *reply = pull(s, (fetchreq){.url = textfrom(url), .body = textfrom(form), .headers = headers, .headercount = 1}, &code);
+ httpreply *reply = pull(s, (fetchreq){.url = textfrom(url), .body = textfrom(form), .headers = headers, .nheads = 1}, &code);
  return reply ? jsontake(reply) : nullptr;
 }
 char *ytlogin(void) {
@@ -43,7 +43,7 @@ bool ytauth(src *s, char header[tokenmax]) {
  static int64_t until;
  if(!*refresh) return false;
  mtx_lock(&lock);
- const int64_t now = mono_ms();
+ const int64_t now = monoms();
  if(now >= until) {
   char form[2048];
   snprintf(form, sizeof(form), app secret "&refresh_token=%s&grant_type=refresh_token", refresh);
@@ -54,7 +54,7 @@ bool ytauth(src *s, char header[tokenmax]) {
    snprintf(bearer, sizeof(bearer), "Authorization: Bearer %.*s", (int)access.size, access.data);
    until = now + (jsonint(root, "expires_in") - 60) * 1000;
   } else {
-   logline(logwarn, "youtube", "token refresh failed · %.*s · %s", (int)reason.size, reason.data, log_ms(mono_ms() - now).text);
+   logline(logwarn, "youtube", "token refresh failed · %.*s · %s", (int)reason.size, reason.data, logms(monoms() - now).text);
   }
   jfree(doc);
  }
@@ -63,7 +63,7 @@ bool ytauth(src *s, char header[tokenmax]) {
  mtx_unlock(&lock);
  return ok || lose(s, noaccess, "token refresh failed");
 }
-bool ytconfigure(strview clients, const char *token) {
+bool ytconf(strview clients, const char *token) {
  snprintf(refresh, sizeof(refresh), "%s", token);
  return ytclients(clients);
 }

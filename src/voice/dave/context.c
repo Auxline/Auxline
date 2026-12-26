@@ -11,7 +11,7 @@ typedef struct {
  uint32_t next;
 } sender;
 struct davectx {
- struct voiceconn *voice;
+ struct vconn *voice;
  mlskeys me;
  mlsgroup *group, *pending;
  mlsprop *queue;
@@ -40,13 +40,13 @@ static void settle(davectx *c, mlsgroup *group) {
   free(p);
  }
 }
-davectx *davenew(uint64_t user, uint64_t channel, struct voiceconn *v) {
+davectx *davenew(uint64_t user, uint64_t channel, struct vconn *v) {
  davectx *c = malloc(sizeof(*c));
  *c = (davectx){.voice = v, .me = {.user = user, .channel = channel}};
  return c;
 }
 bool daveready(const davectx *c) { return !c->version || c->audio.ready; }
-void davesession(davectx *c, uint16_t version) {
+void davesess(davectx *c, uint16_t version) {
  settle(c, nullptr);
  c->audio = (sender){};
  c->fresh = false;
@@ -58,28 +58,28 @@ void davesession(davectx *c, uint16_t version) {
 }
 void davefree(davectx *c) {
  if(!c) return;
- davesession(c, 0);
+ davesess(c, 0);
  free(c->me.ext.buf);
  free(c);
 }
-void daveexecute(davectx *c, int id) {
+void daverun(davectx *c, int id) {
  if(id != c->transition) return;
- if(!c->coming) davesession(c, 0);
+ if(!c->coming) davesess(c, 0);
  if(!c->fresh) return;
  c->fresh = false;
  c->audio.next = 1;
  memcpy(c->audio.secret, c->next, 32);
  ratchet(&c->audio);
 }
-void daveprepare(davectx *c, int id, uint16_t version) {
+void daveprep(davectx *c, int id, uint16_t version) {
  c->transition = id;
  c->coming = version;
  if(id) davereply(c->voice, 23, id);
- else daveexecute(c, id);
+ else daverun(c, id);
 }
 static void propose(davectx *c, bin in) {
  if(!c->group) c->group = mlsstart(&c->me);
- mlspropose(&c->queue, c->group->epoch, in);
+ mlsoffer(&c->queue, c->group->epoch, in);
  mlsfree(c->pending);
  c->pending = nullptr;
  if(!c->queue) return;
@@ -100,14 +100,14 @@ void daveread(davectx *c, uint8_t op, const uint8_t *data, size_t n) {
  else if(!group || memcmp(in.data + in.len - 66, group->tag, 33)) group = mlsapply(&c->me, c->group, c->queue, in);
  if(!group) {
   davereply(c->voice, 31, id);
-  davesession(c, 1);
+  davesess(c, 1);
   return;
  }
  if(group->leaf.set) c->me.leaf = group->leaf;
  settle(c, group);
  c->fresh = true;
  memcpy(c->next, group->media, 32);
- daveprepare(c, id, 1);
+ daveprep(c, id, 1);
 }
 size_t daveseal(davectx *c, const uint8_t *opus, size_t n, uint8_t *out) {
  if(!c->version) {

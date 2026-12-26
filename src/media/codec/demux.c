@@ -13,10 +13,10 @@ static const demuxops *pick(const uint8_t *head) {
  if(!memcmp(head + 4, "ftyp", 4)) return &aacops;
  return magic >> 21 == 0x7ff || !memcmp(head, "ID3", 3) ? &mp3ops : nullptr;
 }
-mediastatus demuxopen(mediain *io, int64_t want_ms, mediademux **out) {
- demuxin source = {.io = io, .want_ms = want_ms};
+mstatus demuxopen(mediain *io, int64_t wantms, mediademux **out) {
+ demuxin source = {.io = io, .wantms = wantms};
  const demuxops *ops = io->ops->segments ? &aacops : nullptr;
- mediastatus status = ops ? mediaok : io->ops->size(io, &source.size);
+ mstatus status = ops ? mediaok : io->ops->size(io, &source.size);
  if(status == mediaok && !ops) {
   uint8_t head[8];
   status = ioexact(io, head, sizeof(head));
@@ -28,14 +28,14 @@ mediastatus demuxopen(mediain *io, int64_t want_ms, mediademux **out) {
  demuxer->ops = ops;
  status = ops->open(demuxer + 1, &source, &demuxer->info);
  if(status == mediaok) *out = demuxer;
- else demuxclose(demuxer);
+ else demuxend(demuxer);
  return status;
 }
-void demuxclose(mediademux *demuxer) {
+void demuxend(mediademux *demuxer) {
  if(!demuxer) return;
  demuxer->ops->close(demuxer + 1);
  free(demuxer);
 }
 const mediainfo *demuxinfo(const mediademux *demuxer) { return &demuxer->info; }
-mediastatus demuxseek(mediademux *demuxer, uint64_t sample) { return demuxer->ops->seek(demuxer + 1, sample); }
-mediastatus demuxnext(mediademux *demuxer, packetview *packet) { return demuxer->ops->next(demuxer + 1, packet); }
+mstatus demuxseek(mediademux *demuxer, uint64_t sample) { return demuxer->ops->seek(demuxer + 1, sample); }
+mstatus demuxnext(mediademux *demuxer, pktview *packet) { return demuxer->ops->next(demuxer + 1, packet); }

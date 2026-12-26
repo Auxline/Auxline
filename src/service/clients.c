@@ -18,15 +18,15 @@ static void release(Service *s, sess *c) {
  while(c->held) {
   held *h = c->held;
   c->held = h->next;
-  if(c->connection) wssend(s->server, c->connection, jsonview(&h->body));
+  if(c->connid) wssend(s->server, c->connid, jsonview(&h->body));
   free(h->body.data);
   free(h);
  }
  c->tail = &c->held;
 }
 void deliver(Service *s, sess *c, json *b) {
- if(c->connection) {
-  wssend(s->server, c->connection, jsonview(b));
+ if(c->connid) {
+  wssend(s->server, c->connid, jsonview(b));
   free(b->data);
   return;
  }
@@ -38,17 +38,17 @@ void deliver(Service *s, sess *c, json *b) {
 void sessfree(Service *s, sess *c) {
  for(player *p = s->players; p; p = p->next)
   if(p->owner == c) {
-   playerdrop(p, false);
+   plrdrop(p, false);
    p->owner = nullptr;
   }
- c->connection = 0;
+ c->connid = 0;
  release(s, c);
  free(c);
 }
 void sessprune(Service *s, int64_t now) {
  for(sess **at = &s->sessions; *at;) {
   sess *c = *at;
-  if(c->connection || (c->resuming && now < c->dropped_ms + c->timeout_s * 1000)) {
+  if(c->connid || (c->resuming && now < c->droppedms + c->waits * 1000)) {
    at = &c->next;
    continue;
   }
@@ -59,30 +59,30 @@ void sessprune(Service *s, int64_t now) {
   sessfree(s, c);
  }
 }
-unsigned servicews(Service *s, const wsreq *req, const char **body) {
+unsigned servicews(const wsreq *req, const char **body) {
  *body = "{\"error\":\"Not Found\"}";
  if(!textis(req->path, "/v4/websocket")) return 404;
  *body = "{\"error\":\"Unauthorized\"}";
- if(!textis(httpfind(req->head, "Authorization"), s->config->password)) return 401;
+ if(!req->known) return 401;
  *body = "{\"error\":\"invalid user-id header\"}";
  return idvalid(httpfind(req->head, "User-Id")) ? 0 : 400;
 }
 static sess *join(Service *s, strview user) {
  uint8_t id[16];
  sess *c = malloc(sizeof(*c));
- *c = (sess){.next = s->sessions, .timeout_s = 60, .tail = &c->held};
+ *c = (sess){.next = s->sessions, .waits = 60, .tail = &c->held};
  randbytes(id, sizeof(id));
  for(size_t i = 0; i < sizeof(id); ++i) snprintf(c->id + i * 2, 3, "%02x", id[i]);
  textcopyz(c->user, user);
  s->sessions = c;
  return c;
 }
-void serviceopen(Service *s, uint64_t id, const wsreq *req) {
+void svcopen(Service *s, uint64_t id, const wsreq *req) {
  const strview user = httpfind(req->head, "User-Id"), client = httpfind(req->head, "Client-Name");
  sess *c = sessfind(s, httpfind(req->head, "Session-Id"));
  const bool resumed = c && textis(user, c->user);
  if(!resumed) c = join(s, user);
- c->connection = id;
+ c->connid = id;
  json b = {};
  add(&b, "{\"op\":\"ready\",\"resumed\":%s,\"sessionId\":\"%s\"}", yes(resumed), c->id);
  wssend(s->server, id, jsonview(&b));
@@ -94,13 +94,13 @@ void serviceopen(Service *s, uint64_t id, const wsreq *req) {
  free(b.data);
  logline(loginfo, "session", "%s · %.4s · bot %s%s%.*s", resumed ? "resumed" : "connected", c->id, c->user, client.size ? " · " : "", (int)client.size, client.data);
 }
-void serviceend(Service *s, uint64_t id) {
+void svcend(Service *s, uint64_t id) {
  sess *c = s->sessions;
- while(c && c->connection != id) c = c->next;
+ while(c && c->connid != id) c = c->next;
  if(!c) return;
- c->connection = 0;
- c->dropped_ms = mono_ms();
- if(c->resuming) logline(loginfo, "session", "disconnected · %.4s · resumable %" PRId64 "s", c->id, c->timeout_s);
+ c->connid = 0;
+ c->droppedms = monoms();
+ if(c->resuming) logline(loginfo, "session", "disconnected · %.4s · resumable %" PRId64 "s", c->id, c->waits);
  else logline(loginfo, "session", "disconnected · %.4s", c->id);
 }
 void sendstats(Service *s, int64_t now) {
@@ -109,6 +109,6 @@ void sendstats(Service *s, int64_t now) {
  json b = {};
  addstats(s, &b, true);
  for(const sess *c = s->sessions; c; c = c->next)
-  if(c->connection) wssend(s->server, c->connection, jsonview(&b));
+  if(c->connid) wssend(s->server, c->connid, jsonview(&b));
  free(b.data);
 }

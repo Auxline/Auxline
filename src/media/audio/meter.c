@@ -4,8 +4,8 @@
 #include <string.h>
 static constexpr size_t length = 9600;
 typedef double d4 [[gnu::vector_size(32)]];
-static const double coeffs[meterbands] = {1.999732275819124, 1.998929174952731, 1.995717846477207, 1.982889722747621, 1.931851652578137, 1.732050807568877, 1, 0};
-static void close(meter *m) {
+static const double coeffs[bandcount] = {1.999732275819124, 1.998929174952731, 1.995717846477207, 1.982889722747621, 1.931851652578137, 1.732050807568877, 1, 0};
+static void finish(meter *m) {
  const struct tally *t = &m->now;
  metersnap *d = &m->done;
  *d = (metersnap){};
@@ -13,11 +13,11 @@ static void close(meter *m) {
   d->rms[ch] = (float)sqrt(t->squares[ch] / length);
   for(size_t i = 0; i < envbins; ++i) {
    d->envelope[ch][i] = (float)t->envelope[ch][i];
-   d->samplepeak[ch] = fmaxf(d->samplepeak[ch], d->envelope[ch][i]);
+   d->maxpeak[ch] = fmaxf(d->maxpeak[ch], d->envelope[ch][i]);
   }
-  for(size_t i = 0; i < meterbands; ++i) {
+  for(size_t i = 0; i < bandcount; ++i) {
    const double a = t->first[ch][i], b = t->second[ch][i];
-   d->freqprobes[ch][i] = (float)(2 * sqrt(fmax(0, a * a + b * b - coeffs[i] * a * b)) / length);
+   d->probes[ch][i] = (float)(2 * sqrt(fmax(0, a * a + b * b - coeffs[i] * a * b)) / length);
   }
  }
  m->ready = true;
@@ -32,7 +32,7 @@ void meterpush(meter *m, const float *pcm) {
   memcpy(a, t->first[ch], sizeof(a));
   memcpy(b, t->second[ch], sizeof(b));
   double squares = t->squares[ch];
-  for(size_t i = 0; i < framesamples; ++i) {
+  for(size_t i = 0; i < framelen; ++i) {
    const double x = (double)pcm[2 * i + ch];
    double *top = &t->envelope[ch][(t->count + i) / (length / envbins)];
    squares += x * x;
@@ -47,6 +47,6 @@ void meterpush(meter *m, const float *pcm) {
   memcpy(t->first[ch], a, sizeof(a));
   memcpy(t->second[ch], b, sizeof(b));
  }
- t->count += framesamples;
- if(t->count == length) close(m);
+ t->count += framelen;
+ if(t->count == length) finish(m);
 }

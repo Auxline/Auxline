@@ -7,9 +7,9 @@ typedef struct trackopt {
  bool main, dubbed;
 } trackopt;
 typedef struct trackref {
- strview title, author, identifier, sourcename, uri, artworkurl, isrc;
- int64_t length_ms, position_ms;
+ strview title, author, ident, srcname, uri, arturl, isrc;
+ int64_t lenms, posms;
  bool seekable;
- const trackopt *audiotracks;
- size_t trackcount;
+ const trackopt *dubs;
+ size_t dubcount;
 } trackref;

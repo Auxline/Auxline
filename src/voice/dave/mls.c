@@ -57,11 +57,11 @@ static void labeled(blob *out, const char *label, bin text) {
  put(out, text);
 }
 static void hash(uint8_t out[32], bin a, bin b) {
- sha256ctx sha;
- sha256init(&sha);
- sha256add(&sha, a.data, a.len);
- sha256add(&sha, b.data, b.len);
- sha256end(&sha, out);
+ shactx sha;
+ shainit(&sha);
+ shaadd(&sha, a.data, a.len);
+ shaadd(&sha, b.data, b.len);
+ shaend(&sha, out);
 }
 static void ref(uint8_t out[32], const char *label, bin text) {
  blob b = {};
@@ -201,18 +201,18 @@ static void treehash(const bin *nodes, size_t i, uint8_t out[32]) {
  const size_t half = span(i) / 2;
  const uint8_t top[] = {half ? 2 : 1, 0, 0, 0, (uint8_t)(i / 2), nodes[i].len != 0};
  uint8_t kids[66] = {32};
- sha256ctx sha;
- sha256init(&sha);
- sha256add(&sha, top, half ? 1 : 5);
- sha256add(&sha, top + 5, 1);
- sha256add(&sha, nodes[i].data, nodes[i].len);
+ shactx sha;
+ shainit(&sha);
+ shaadd(&sha, top, half ? 1 : 5);
+ shaadd(&sha, top + 5, 1);
+ shaadd(&sha, nodes[i].data, nodes[i].len);
  if(half) {
   treehash(nodes, i - half, kids + 1);
   treehash(nodes, i + half, kids + 34);
   kids[33] = 32;
-  sha256add(&sha, kids, sizeof(kids));
+  shaadd(&sha, kids, sizeof(kids));
  }
- sha256end(&sha, out);
+ shaend(&sha, out);
 }
 static size_t resolve(const bin *nodes, const bool *joins, size_t i, uint8_t to[nodecap], size_t n) {
  const size_t half = span(i) / 2;
@@ -239,7 +239,7 @@ static size_t climb(bin *nodes, size_t from, step *steps) {
  }
  return n;
 }
-static void setparents(bin *nodes, step *steps, size_t n) {
+static void linkup(bin *nodes, step *steps, size_t n) {
  bin above = {};
  while(n) {
   step *s = &steps[--n];
@@ -377,7 +377,7 @@ void mlssender(mlskeys *me, bin sender) {
  size(&me->ext, sender.len + head(sender.len));
  put(&me->ext, sender);
 }
-void mlspropose(mlsprop **queue, uint64_t epoch, bin in) {
+void mlsoffer(mlsprop **queue, uint64_t epoch, bin in) {
  const bool revoke = take(&in, 1);
  in = get(&in);
  while(in.len && revoke) {
@@ -492,7 +492,7 @@ mlsgroup *mlscommit(const mlskeys *me, const mlsgroup *now, mlsprop *queue, blob
    steps[i].pub = pub(&key, steps[i].key);
   }
   next(commit, commit, "path");
-  setparents(nodes, steps, n);
+  linkup(nodes, steps, n);
   if(n) {
    source[1] = 32;
    memcpy(source + 2, steps[0].hash, 32);
@@ -569,7 +569,7 @@ mlsgroup *mlsapply(const mlskeys *me, const mlsgroup *now, mlsprop *queue, bin i
     box = c;
    }
   }
-  setparents(nodes, steps, n);
+  linkup(nodes, steps, n);
  }
  settle(s, me, now, nodes, count, root, ctx);
  if(path) {

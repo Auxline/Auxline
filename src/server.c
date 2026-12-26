@@ -21,7 +21,7 @@ typedef struct conn {
  size_t sent;
  uint64_t id;
  int64_t until, ping;
- bool io, gone, bye;
+ bool io, gone, bye, known;
 } conn;
 struct wsreply {
  conn *conn;
@@ -30,16 +30,17 @@ struct wsreply {
 };
 struct wsserver {
  struct Service *service;
+ const char *password;
  conn *conns;
  int poller, listener, bell;
  atomic_bool stopping;
  uint64_t lastid;
 };
-static int64_t in(int64_t ms) { return mono_ms() + ms; }
+static int64_t in(int64_t ms) { return monoms() + ms; }
 static void respond(conn *c, unsigned status, const char *mime, strview body) {
  const bool bare = status == 204, head = textis(c->http->head.method, "HEAD");
  char text[256];
- size_t n = (size_t)snprintf(text, sizeof(text), "HTTP/1.1 %u %s\r\nConnection: %s\r\n", status, httpreason(status), c->http->keep ? "keep-alive" : "close");
+ size_t n = (size_t)snprintf(text, sizeof(text), "HTTP/1.1 %u %s\r\nConnection: %s\r\n", status, reasonof(status), c->http->keep ? "keep-alive" : "close");
  if(!bare) n += (size_t)snprintf(text + n, sizeof(text) - n, "Content-Type: %s\r\nContent-Length: %zu\r\n", mime, body.size);
  replyadd(&c->out, (strview){text, n});
  replyadd(&c->out, textfrom("\r\n"));
@@ -53,7 +54,7 @@ void replysend(wsreply *reply, unsigned status, const char *mime, strview body) 
  c->reply = nullptr;
  respond(c, status, mime, body);
 }
-void replyabort(wsreply *reply, void (*abort)(void *data), void *data) {
+void replyquit(wsreply *reply, void (*abort)(void *data), void *data) {
  reply->abort = abort;
  reply->data = data;
 }
@@ -68,7 +69,7 @@ static void shut(conn *c, uint16_t code, const char *reason) {
 }
 static void upgrade(wsserver *s, conn *c, const wsreq *req) {
  const char *body;
- const unsigned status = servicews(s->service, req, &body);
+ const unsigned status = servicews(req, &body);
  if(status) {
   c->http->keep = false;
   respond(c, status, "application/json", textfrom(body));
@@ -87,7 +88,7 @@ static void upgrade(wsserver *s, conn *c, const wsreq *req) {
  c->id = ++s->lastid;
  c->ping = in(30'000);
  c->until = INT64_MAX;
- serviceopen(s->service, c->id, req);
+ svcopen(s->service, c->id, req);
 }
 static bool dispatch(wsserver *s, conn *c) {
  const webhead head = c->http->head;
@@ -96,13 +97,13 @@ static bool dispatch(wsserver *s, conn *c) {
  char path[4096];
  size_t size;
  if(!urldecode(raw, path, sizeof(path), &size, false)) return false;
- const wsreq req = {.method = head.method, .path = {path, size}, .query = query, .body = replytext(&c->body), .head = &head};
+ const wsreq req = {.method = head.method, .path = {path, size}, .query = query, .body = &c->body, .head = &head, .known = c->known};
  if(httphas(&head, "Upgrade", "websocket")) return upgrade(s, c, &req), true;
  wsreply *reply = malloc(sizeof(*reply));
  *reply = (wsreply){.conn = c};
  c->reply = reply;
  c->until = INT64_MAX;
- servicehttp(s->service, &req, reply);
+ svchttp(s->service, &req, reply);
  free(c->body.data);
  c->body = (httpreply){};
  return true;
@@ -111,7 +112,7 @@ static bool serve(wsserver *s, conn *c) {
  while(!c->ws) {
   while(c->sent < c->out.size) {
    size_t n;
-   const webrc r = streamwrite(c->http->stream, c->out.data + c->sent, c->out.size - c->sent, &n);
+   const webrc r = sockwrite(c->http->stream, c->out.data + c->sent, c->out.size - c->sent, &n);
    if(r != wcok) return r == wcwriting;
    c->sent += n;
    c->until = in(30'000);
@@ -129,8 +130,9 @@ static bool serve(wsserver *s, conn *c) {
   const webrc r = httpread(c->http, &body);
   if(r == wcreading) c->io = false;
   else c->until = in(30'000);
+  if(r == wcheaders) c->http->keep &= c->known = textis(httpfind(&c->http->head, "Authorization"), s->password);
   if(r == wcbody) replyadd(&c->body, body);
-  else if(r == wcdone ? !dispatch(s, c) : r != wcheaders && r != wcreading) return false;
+  else if(r == wcdone || (r == wcheaders && !c->known) ? !dispatch(s, c) : r != wcheaders && r != wcreading) return false;
  }
  return true;
 }
@@ -157,7 +159,7 @@ static bool talk(conn *c, int64_t now) {
  return r == wcwriting || (r == wcok && !c->bye);
 }
 static void drop(wsserver *s, conn *c) {
- if(c->id) serviceend(s->service, c->id);
+ if(c->id) svcend(s->service, c->id);
  if(c->reply) {
   c->reply->conn = nullptr;
   if(c->reply->abort) c->reply->abort(c->reply->data);
@@ -173,7 +175,7 @@ static void greet(wsserver *s) {
  int fd;
  while((fd = accept4(s->listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC)) >= 0) {
   conn *c = malloc(sizeof(*c));
-  *c = (conn){.next = s->conns, .http = httpopen(streamnew(fd), true), .until = in(30'000), .ping = INT64_MAX};
+  *c = (conn){.next = s->conns, .http = httpopen(socknew(fd), true), .until = in(30'000), .ping = INT64_MAX};
   s->conns = c;
   watch(s, fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, c);
  }
@@ -183,14 +185,14 @@ void wssend(wsserver *s, uint64_t id, strview text) {
   if(c->id == id) wsput(c->ws, 1, text.data, text.size);
 }
 void wswake(wsserver *s) { eventfd_write(s->bell, 1); }
-void serverstop(wsserver *s) {
+void servstop(wsserver *s) {
  atomic_store_explicit(&s->stopping, true, memory_order_relaxed);
  wswake(s);
 }
-void serverrun(wsserver *s) {
+void servrun(wsserver *s) {
  int64_t tick = 0;
  for(bool stopping = false;;) {
-  int64_t now = mono_ms();
+  int64_t now = monoms();
   if(stopping && now >= tick) break;
   if(!stopping && atomic_load_explicit(&s->stopping, memory_order_relaxed)) {
    stopping = true;
@@ -200,11 +202,11 @@ void serverrun(wsserver *s) {
     if(c->ws) shut(c, 1001, "server shutting down");
     else c->until = 0;
   } else if(!stopping && now >= tick) {
-   servicetick(s->service);
+   svctick(s->service);
    tick = now + 250;
   }
   int64_t due = tick;
-  now = mono_ms();
+  now = monoms();
   for(conn **at = &s->conns; *at;) {
    conn *c = *at;
    if(now < c->until && (c->ws || serve(s, c)) && (!c->ws || talk(c, now))) {
@@ -238,19 +240,19 @@ void serverrun(wsserver *s) {
   drop(s, c);
  }
 }
-wsserver *servernew(const char *host, unsigned port, struct Service *service) {
+wsserver *servnew(const char *host, unsigned port, const char *password, struct Service *service) {
  const int listener = listenon(host, port);
  if(listener < 0) return nullptr;
- wsserver *s = malloc(sizeof(*s));
- *s = (wsserver){.service = service, .poller = epoll_create1(EPOLL_CLOEXEC), .listener = listener, .bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
+ static wsserver server;
+ wsserver *s = &server;
+ *s = (wsserver){.service = service, .password = password, .poller = epoll_create1(EPOLL_CLOEXEC), .listener = listener, .bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
  watch(s, listener, EPOLLIN, s);
  watch(s, s->bell, EPOLLIN, nullptr);
  return s;
 }
-void serverfree(wsserver *s) {
+void servfree(wsserver *s) {
  if(!s) return;
  close(s->listener);
  close(s->bell);
  close(s->poller);
- free(s);
 }

@@ -8,7 +8,7 @@ bool urlencode(char *output, size_t cap, size_t *length, strview input) {
  for(size_t i = 0; i < input.size; ++i) {
   if(cap - *length < 4) return false;
   const unsigned char c = (unsigned char)input.data[i];
-  *length += (size_t)sprintf(output + *length, asciialnum(c) || memchr("-_.~", c, 4) ? "%c" : "%%%02X", c);
+  *length += (size_t)sprintf(output + *length, asciiword(c) || memchr("-_.~", c, 4) ? "%c" : "%%%02X", c);
  }
  return true;
 }
@@ -49,26 +49,26 @@ static webrc receive(const fetchreq *q, webconn *conn, int64_t until, httpreply 
   if(conn->head.status == 200 && enough(q, replytext(r), seen)) return wcdone;
  }
 }
-mediastatus grab(const fetchreq *q, httpreply **body, long *httpstatus, const char **why) {
+mstatus grab(const fetchreq *q, httpreply **body, long *httpcode, const char **why) {
  *body = nullptr;
- *httpstatus = 0;
+ *httpcode = 0;
  weburl url;
  urlparse(q->url, &url);
  url.net = q->net;
  bool accept = false;
- for(size_t i = 0; i < q->headercount; ++i) accept |= startsci(q->headers[i], "Accept:");
+ for(size_t i = 0; i < q->nheads; ++i) accept |= startsci(q->headers[i], "Accept:");
  const strview agent = q->agent.size ? q->agent : textfrom(useragent);
  char fields[512];
  snprintf(fields, sizeof(fields), "User-Agent: %.*s\r\nAccept-Encoding: gzip\r\n%s", (int)agent.size, agent.data, accept ? "" : "Accept: */*\r\n");
- const webreq ask = {.url = &url, .method = q->body.size ? "POST" : "GET", .fields = fields, .lines = q->headers, .count = q->headercount, .body = q->body};
- const int64_t now = mono_ms(), wait = q->timeout_ms ? q->timeout_ms : 10000;
+ const webreq ask = {.url = &url, .method = q->body.size ? "POST" : "GET", .fields = fields, .lines = q->headers, .count = q->nheads, .body = q->body};
+ const int64_t now = monoms(), wait = q->waitms ? q->waitms : 10000;
  httpreply *reply = calloc(1, sizeof(*reply));
  webconn *conn = nullptr;
  defer webpark(&conn);
  webrc rc = webask(&conn, &ask, q->check, now + (wait < 5000 ? wait : 5000), now + wait);
  if(rc == wcheaders) rc = receive(q, conn, now + wait, reply);
  if(rc == wcdone) {
-  *httpstatus = conn->head.status;
+  *httpcode = conn->head.status;
   *body = reply;
   return mediaok;
  }

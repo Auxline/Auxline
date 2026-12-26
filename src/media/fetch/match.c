@@ -4,11 +4,11 @@ static void plain(strview in, char out[1025]) {
  static const char fold[] = "aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo ouuuuyty";
  size_t n = 0;
  for(size_t i = 0; i < in.size && n < 1024; ++i) {
-  unsigned char c = asciilower((unsigned char)in.data[i]);
+  unsigned char c = asciilow((unsigned char)in.data[i]);
   const bool quote = c == 0xe2 && i + 1 < in.size && (unsigned char)in.data[i + 1] == 0x80;
   if(c == 0xc3 && i + 1 < in.size) c = (unsigned char)fold[in.data[++i] & 63];
   i += quote ? 2 : c == 0xc2;
-  if(asciialnum(c) || (c >= 128 && c != 0xc2 && !quote)) out[n++] = (char)c;
+  if(asciiword(c) || (c >= 128 && c != 0xc2 && !quote)) out[n++] = (char)c;
   else if(n && out[n - 1] != ' ') out[n++] = ' ';
  }
  if(n && out[n - 1] == ' ') --n;
@@ -57,13 +57,13 @@ const trackref *bestmatch(const trackref *target, const results *found, bool exa
  plain(target->author, author);
  if(!strcmp(author, "unknown artist")) *author = 0;
  const unsigned version = versions(title), allowed = version | versions(author);
- const int64_t slack = target->length_ms > 150000 ? target->length_ms / 10 : 15000;
+ const int64_t slack = target->lenms > 150000 ? target->lenms / 10 : 15000;
  const trackref *best = nullptr;
  int most = -1;
  int64_t nearest = INT64_MAX;
  for(size_t i = 0; i < found->count; ++i) {
   const trackref *t = &found->tracks[i];
-  const int64_t off = llabs(target->length_ms - t->length_ms);
+  const int64_t off = llabs(target->lenms - t->lenms);
   plain(t->title, theirs);
   plain(base(t->title), other);
   plain(t->author, channel);

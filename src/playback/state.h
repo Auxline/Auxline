@@ -14,20 +14,19 @@ struct Deck {
  bool announce;
  atomic_bool stopping, finished;
  stopflag cancel;
- atomic_int_fast64_t sent_ms, lyrics_ms, waiting;
+ atomic_int_fast64_t sentms, lrcms, waiting;
  atomic_uint_fast64_t minute;
  Service *service;
- voiceconn *voice;
+ vconn *voice;
  char user[21];
  playid *pick;
  mediapipe *pipe;
  plr *now, *later;
- voicestatus status;
- uint32_t voicerev;
- bool hasframe, eof, done, started, steady;
- frameview frame;
- int64_t pos, frameend, tail_ms, start_ms, meter_ms, report_ms, lost_ms, waited, minuteat;
- uint64_t minutesent, minutelost;
+ vstatus status;
+ uint32_t vrev;
+ bool eof, done, started, steady;
+ int64_t pos, tailms, startms, meterms, reportms, lostms, waited, minuteat;
+ uint64_t minsent, minlost;
  metersnap meter;
 };
 static inline bool deckquit(const Deck *d) { return atomic_load_explicit(&d->stopping, memory_order_acquire); }

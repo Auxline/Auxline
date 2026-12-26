@@ -181,7 +181,7 @@ void jfree(jdoc *doc) {
  if(!doc) return;
  free(doc->buf), free(doc);
 }
-static void write(json *b, const jval *v) {
+static void dump(json *b, const jval *v) {
  const jtag tag = (jtag)(v->tag & 15);
  const char *comma = "";
  if(tag == jstr) quote(b, (strview){jstrv(v), jlen(v)});
@@ -189,8 +189,8 @@ static void write(json *b, const jval *v) {
   add(b, tag == jobj ? "{" : "[");
   for(const jval *child = jfirst(v); child; child = jnext(child + (tag == jobj)), comma = ",") {
    add(b, "%s", comma);
-   write(b, child);
-   if(tag == jobj) add(b, ":"), write(b, child + 1);
+   dump(b, child);
+   if(tag == jobj) add(b, ":"), dump(b, child + 1);
   }
   add(b, tag == jobj ? "}" : "]");
  } else if(tag >= juint) raw(b, (strview){v->s, jlen(v)});
@@ -198,7 +198,7 @@ static void write(json *b, const jval *v) {
 }
 char *jwrite(const jval *value, size_t *size) {
  json b = {};
- write(&b, value);
+ dump(&b, value);
  add(&b, "");
  if(size) *size = b.size;
  return b.data;

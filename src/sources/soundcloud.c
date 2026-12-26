@@ -35,12 +35,12 @@ static bool playable(const jval *t) {
 static void song(src *s, jval *t) {
  const strview artist = jsonfield(t, "metadata_artist");
  if(!textis(jsonfield(t, "sharing"), "public")) return;
- addsong(s, (trackref){.identifier = jsonfield(t, "urn"),
+ addsong(s, (trackref){.ident = jsonfield(t, "urn"),
                        .uri = jsonfield(t, "permalink_url"),
                        .title = jsonfield(t, "title"),
                        .author = artist.size ? artist : jsonfield(jget(t, "user"), "username"),
-                       .length_ms = jsonint(t, "duration"),
-                       .artworkurl = jsonfield(t, "artwork_url"),
+                       .lenms = jsonint(t, "duration"),
+                       .arturl = jsonfield(t, "artwork_url"),
                        .isrc = jsonfield(jget(t, "publisher_metadata"), "isrc")});
 }
 typedef struct batch {
@@ -61,14 +61,14 @@ static void playlist(src *s, jval *p) {
  jval *items = jget(p, "tracks"), *item;
  const uint64_t have = jarrsize(items), told = juintv(jget(p, "track_count")), total = told > have ? told : have;
  size_t missing = 0, i, n;
- jarr_foreach(items, i, n, item) {
+ jarreach(items, i, n, item) {
   if(i >= listmax || jget(item, "title")) continue;
   batch *b = &batches[missing++ / 50];
   b->ids[b->count++] = juintv(jget(item, "id"));
  }
  pullall(s, (missing + 49) / 50, look, batches);
  missing = 0;
- jarr_foreach(items, i, n, item) {
+ jarreach(items, i, n, item) {
   if(i >= listmax) break;
   if(jget(item, "title")) {
    song(s, item);
@@ -76,7 +76,7 @@ static void playlist(src *s, jval *p) {
   }
   size_t k, count;
   jval *found = jroot(batches[missing++ / 50].doc), *full;
-  jarr_foreach(found, k, count, full) if(jeq(jget(full, "id"), jget(item, "id"))) song(s, full);
+  jarreach(found, k, count, full) if(jeq(jget(full, "id"), jget(item, "id"))) song(s, full);
  }
  for(i = 0; i < _Countof(batches); ++i) jfree(batches[i].doc);
  char id[48];
@@ -84,10 +84,10 @@ static void playlist(src *s, jval *p) {
  addlist(s, jsonfield(p, "title"),
          (listinfo){.kind = jistrue(jget(p, "is_album")) ? "album" : "playlist",
                     .hastotal = true,
-                    .totaltracks = total,
-                    .identifier = textfrom(id),
+                    .alltracks = total,
+                    .ident = textfrom(id),
                     .uri = jsonfield(p, "permalink_url"),
-                    .artworkurl = jsonfield(p, "artwork_url"),
+                    .arturl = jsonfield(p, "artwork_url"),
                     .author = jsonfield(jget(p, "user"), "username")},
          s->list->count < total);
 }
@@ -111,7 +111,7 @@ bool scload(src *s, strview id) {
  if(!doc) return lose(s, code == 404 ? nomatch : nonetwork, "soundcloud page unavailable");
  size_t i, n;
  jval *entry;
- jarr_foreach(jroot(doc), i, n, entry) {
+ jarreach(jroot(doc), i, n, entry) {
   const strview kind = jsonfield(entry, "hydratable");
   jval *data = jget(entry, "data");
   const bool sound = textis(kind, "sound");
@@ -130,7 +130,7 @@ bool scsearch(src *s, strview query) {
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc = ask(s, url);
  jval *item;
- jarr_foreach(jget(jroot(doc), "collection"), i, n, item) if(playable(item)) song(s, item);
+ jarreach(jget(jroot(doc), "collection"), i, n, item) if(playable(item)) song(s, item);
  jfree(doc);
  return doc;
 }
@@ -144,7 +144,7 @@ bool scmedia(src *s, strview id, uint32_t, strview) {
  strview best = {};
  bool drm = false, hls = false;
  size_t i, n;
- jarr_foreach(dig(track, "media", "transcodings"), i, n, item) {
+ jarreach(dig(track, "media", "transcodings"), i, n, item) {
   const strview preset = jsonfield(item, "preset"), protocol = jsonfield(jget(item, "format"), "protocol");
   drm = drm || textis(protocol, "cbc-encrypted-hls");
   if(jistrue(jget(item, "snipped"))) continue;

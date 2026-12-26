@@ -7,10 +7,10 @@ typedef struct pcmfeed {
  uint32_t rate, channels;
  float *cache;
  size_t frames, most;
- mediastatus (*jump)(void *state, uint64_t sample);
- mediastatus (*more)(void *state, float *out, int64_t *at, size_t *frames);
+ mstatus (*jump)(void *state, uint64_t sample);
+ mstatus (*more)(void *state, float *out, int64_t *at, size_t *frames);
 } pcmfeed;
-mediastatus pcmopen(pcmfeed *p, uint64_t length, mediainfo *info);
-mediastatus pcmlive(pcmfeed *p, mediainfo *info);
-mediastatus pcmseek(void *state, uint64_t sample);
-mediastatus pcmnext(void *state, packetview *packet);
+mstatus pcmopen(pcmfeed *p, uint64_t length, mediainfo *info);
+mstatus pcmlive(pcmfeed *p, mediainfo *info);
+mstatus pcmseek(void *state, uint64_t sample);
+mstatus pcmnext(void *state, pktview *packet);

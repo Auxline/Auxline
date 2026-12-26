@@ -12,4 +12,4 @@ void raw(json *b, strview text);
 void quote(json *b, strview text);
 void pair(json *b, const char *key, strview value);
 [[gnu::format(printf, 2, 3)]] void add(json *b, const char *format, ...);
-void writetrack(json *b, const trackref *track, strview encoded, bool options, strview userdata);
+void puttrack(json *b, const trackref *track, strview encoded, bool options, strview userdata);

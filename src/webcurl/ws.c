@@ -13,7 +13,7 @@ wslink *wsopen(webconn *c) {
 }
 void wsfree(wslink *l) {
  if(!l) return;
- streamfree(l->stream);
+ sockfree(l->stream);
  free(l->in);
  free(l->out);
  free(l);
@@ -47,7 +47,7 @@ void wsput(wslink *l, uint8_t opcode, const void *data, size_t n) {
 webrc wsflush(wslink *l) {
  while(l->head < l->tail) {
   size_t n;
-  const webrc r = streamwrite(l->stream, l->out + l->head, l->tail - l->head, &n);
+  const webrc r = sockwrite(l->stream, l->out + l->head, l->tail - l->head, &n);
   if(r != wcok) return r;
   l->head += n;
  }
@@ -101,7 +101,7 @@ webrc wsread(wslink *l, uint8_t *opcode, strview *data) {
   l->len = l->msg + have;
   if(l->pos + need > l->incap) l->in = growarray(l->in, &l->incap, l->pos + need, 1024, 1);
   size_t n;
-  const webrc r = streamread(l->stream, l->in + l->len, l->incap - l->len, &n);
+  const webrc r = sockread(l->stream, l->in + l->len, l->incap - l->len, &n);
   if(r != wcok) {
    if(!l->len) {
     free(l->in);

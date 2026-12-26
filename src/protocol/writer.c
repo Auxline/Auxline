@@ -49,28 +49,28 @@ static void field(json *b, const char *key, strview value) {
  if(value.size) quote(b, value);
  else add(b, "null");
 }
-void writetrack(json *b, const trackref *t, strview encoded, bool options, strview userdata) {
+void puttrack(json *b, const trackref *t, strview encoded, bool options, strview userdata) {
  add(b, "{\"encoded\":");
  if(encoded.size) quote(b, encoded);
- else trackencode(t, b);
+ else trackenc(t, b);
  add(b, ",\"info\":{\"identifier\":");
- quote(b, t->identifier);
+ quote(b, t->ident);
  add(b, ",\"isSeekable\":%s,\"author\":", yes(t->seekable));
  quote(b, t->author);
- add(b, ",\"length\":%" PRId64 ",\"isStream\":false,\"position\":%" PRId64 ",\"title\":", t->length_ms, t->position_ms);
+ add(b, ",\"length\":%" PRId64 ",\"isStream\":false,\"position\":%" PRId64 ",\"title\":", t->lenms, t->posms);
  quote(b, t->title);
  field(b, "uri", t->uri);
- field(b, "artworkUrl", t->artworkurl);
+ field(b, "artworkUrl", t->arturl);
  field(b, "isrc", t->isrc);
- pair(b, "sourceName", t->sourcename);
+ pair(b, "sourceName", t->srcname);
  add(b, "},\"pluginInfo\":{");
- for(size_t i = 0; options && i < t->trackcount; ++i) {
-  const trackopt *item = &t->audiotracks[i];
+ for(size_t i = 0; options && i < t->dubcount; ++i) {
+  const trackopt *item = &t->dubs[i];
   add(b, i ? ",{\"id\":" : "\"audioTracks\":[{\"id\":");
   quote(b, item->id);
   pair(b, "name", item->name);
   add(b, ",\"isDefault\":%s,\"isAutoDubbed\":%s", yes(item->main), yes(item->dubbed));
-  add(b, i + 1 < t->trackcount ? "}" : "}]");
+  add(b, i + 1 < t->dubcount ? "}" : "}]");
  }
  add(b, "},\"userData\":");
  raw(b, userdata.size ? userdata : textfrom("{}"));

@@ -1,5 +1,5 @@
 FROM alpine:edge AS build
-RUN apk add --no-cache clang lld
+RUN apk add --no-cache clang
 ARG relflag
 WORKDIR /build
 COPY . .

@@ -5,44 +5,44 @@
 #include <inttypes.h>
 #include <stdatomic.h>
 static const char *const outcomes[] = {"empty", "track", "search", "playlist", "error", "cancelled"};
-static const char *const reasons[] = {[endfinished] = "finished", [endreplaced] = "replaced", [endstopped] = "stopped", [endfailed] = "failed"};
+static const char *const reasons[] = {[enddone] = "finished", [endswap] = "replaced", [endstop] = "stopped", [endfailed] = "failed"};
 static const char *const phases[] = {"load", "first_audio", "seek"};
 static constexpr int64_t edges[] = {5, 20, 50, 100, 250, 500, 1000, 2500, 5000};
-static struct { atomic_uint_fast64_t ok, failed; } resolves[sourceslen];
-static atomic_uint_fast64_t loads[sourceslen][_Countof(outcomes)];
-static atomic_uint_fast64_t plays[sourceslen + 1], ends[_Countof(reasons)], faults[3], drops;
+static struct { atomic_uint_fast64_t ok, failed; } resolves[srcslen];
+static atomic_uint_fast64_t loads[srcslen][_Countof(outcomes)];
+static atomic_uint_fast64_t plays[srcslen + 1], ends[_Countof(reasons)], faults[3], drops;
 static struct { atomic_uint_fast64_t bins[_Countof(edges) + 1], sum; } spans[_Countof(phases)];
 static void tick(atomic_uint_fast64_t *count) { atomic_fetch_add_explicit(count, 1, memory_order_relaxed); }
 static uint64_t readcount(const atomic_uint_fast64_t *count) { return atomic_load_explicit(count, memory_order_relaxed); }
-static const char *sourcename(size_t source) { return source < sourceslen ? allsources[source].name.data : "other"; }
-void metricload(size_t source, mediastatus status, loadkind kind) {
+static const char *srcname(size_t source) { return source < srcslen ? allsrc[source].name.data : "other"; }
+void metload(size_t source, mstatus status, loadkind kind) {
  tick(status == mediaok ? &resolves[source].ok : &resolves[source].failed);
  tick(&loads[source][status == mediaok ? (int)kind : status == cancelled ? 5 : status == nomatch || status == nosource ? loadempty : 4]);
 }
-void metricplay(strview source) { tick(&plays[sourceindex(source)]); }
-void metricend(unsigned reason) { tick(&ends[reason]); }
-void metricdrop(void) { tick(&drops); }
-void metricfault(mediastatus why) {
+void metplay(strview source) { tick(&plays[srcindex(source)]); }
+void metend(unsigned reason) { tick(&ends[reason]); }
+void metdrop(void) { tick(&drops); }
+void metfault(mstatus why) {
  const bool media = why == badmedia, source = why == nonetwork || why == noaccess || why == timedout || why == nosource || why == nomatch;
  tick(&faults[media ? 1 : source ? 0 : 2]);
 }
-void metrictime(enum metricphase phase, int64_t ms) {
+void mettime(enum metphase phase, int64_t ms) {
  size_t bin = 0;
  while(bin < _Countof(edges) && ms > edges[bin]) ++bin;
  tick(&spans[phase].bins[bin]);
  atomic_fetch_add_explicit(&spans[phase].sum, (uint64_t)ms, memory_order_relaxed);
 }
 static void head(json *b, const char *name, const char *type) { add(b, "# TYPE auxline_%s %s\n", name, type); }
-void putmetrics(json *b) {
+void putmet(json *b) {
  head(b, "source_resolves_total", "counter");
  for(size_t s = 0; s < _Countof(resolves); ++s)
-  add(b, "auxline_source_resolves_total{source=\"%s\",result=\"ok\"} %" PRIu64 "\nauxline_source_resolves_total{source=\"%s\",result=\"failed\"} %" PRIu64 "\n", sourcename(s),
-      readcount(&resolves[s].ok), sourcename(s), readcount(&resolves[s].failed));
+  add(b, "auxline_source_resolves_total{source=\"%s\",result=\"ok\"} %" PRIu64 "\nauxline_source_resolves_total{source=\"%s\",result=\"failed\"} %" PRIu64 "\n", srcname(s),
+      readcount(&resolves[s].ok), srcname(s), readcount(&resolves[s].failed));
  head(b, "loads_total", "counter");
  for(size_t s = 0; s < _Countof(loads); ++s)
-  for(size_t k = 0; k < _Countof(outcomes); ++k) add(b, "auxline_loads_total{source=\"%s\",result=\"%s\"} %" PRIu64 "\n", sourcename(s), outcomes[k], readcount(&loads[s][k]));
+  for(size_t k = 0; k < _Countof(outcomes); ++k) add(b, "auxline_loads_total{source=\"%s\",result=\"%s\"} %" PRIu64 "\n", srcname(s), outcomes[k], readcount(&loads[s][k]));
  head(b, "plays_total", "counter");
- for(size_t s = 0; s < _Countof(plays); ++s) add(b, "auxline_plays_total{source=\"%s\"} %" PRIu64 "\n", sourcename(s), readcount(&plays[s]));
+ for(size_t s = 0; s < _Countof(plays); ++s) add(b, "auxline_plays_total{source=\"%s\"} %" PRIu64 "\n", srcname(s), readcount(&plays[s]));
  head(b, "track_ends_total", "counter");
  for(size_t i = 0; i < _Countof(ends); ++i) add(b, "auxline_track_ends_total{reason=\"%s\"} %" PRIu64 "\n", reasons[i], readcount(&ends[i]));
  head(b, "playback_faults_total", "counter");

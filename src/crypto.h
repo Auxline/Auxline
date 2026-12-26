@@ -9,10 +9,10 @@ typedef struct {
  uint32_t h[8];
  uint64_t len;
  uint8_t buf[64];
-} sha256ctx;
-void sha256init(sha256ctx *c);
-void sha256add(sha256ctx *c, const void *data, size_t n);
-void sha256end(sha256ctx *c, uint8_t out[32]);
+} shactx;
+void shainit(shactx *c);
+void shaadd(shactx *c, const void *data, size_t n);
+void shaend(shactx *c, uint8_t out[32]);
 void sha256(uint8_t out[32], const void *data, size_t n);
 void sha1(uint8_t out[20], const void *a, size_t an, const void *b, size_t bn);
 void md5(uint8_t out[16], const void *data, size_t n);
@@ -31,6 +31,7 @@ typedef struct {
 void aeadinit(aead *a, const uint8_t *key, size_t size, size_t tag);
 size_t aeadseal(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n, const uint8_t *ad, size_t adlen);
 size_t aeadopen(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n);
+void aeadpart(const aead *a, const uint8_t *nonce, uint8_t *data, size_t n, size_t from);
 typedef struct {
  uint8_t priv[32], pub[65];
  bool set;

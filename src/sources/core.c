@@ -9,8 +9,8 @@
 size_t searchmax, listmax;
 static uint64_t nets;
 static atomic_uint_least64_t net;
-static atomic_bool down[sourceslen];
-bool lose(src *s, mediastatus status, const char *why) {
+static atomic_bool down[srcslen];
+bool lose(src *s, mstatus status, const char *why) {
  s->status = blame(s->why, status, why);
  return false;
 }
@@ -18,7 +18,7 @@ bool unsupported(src *s, const char *why) { return lose(s, nosource, why); }
 bool refused(src *s, const char *why) { return lose(s, nonetwork, why); }
 static bool stopped(const void *data) {
  const src *s = data;
- return gaveup(s->cancel) || mono_ms() >= s->until;
+ return gaveup(s->cancel) || monoms() >= s->until;
 }
 httpreply *pull(src *s, fetchreq q, long *code) {
  httpreply *reply;
@@ -43,8 +43,8 @@ jdoc *pulljson(src *s, fetchreq q, long *code) {
  long status;
  if(!code) code = &status;
  q.v6 = q.v6 && nets;
- atomic_bool *off = q.v6 ? &down[s->entry - allsources] : nullptr;
- if(q.v6) q.timeout_ms = 5000;
+ atomic_bool *off = q.v6 ? &down[s->entry - allsrc] : nullptr;
+ if(q.v6) q.waitms = 5000;
  if(q.v6 && !atomic_load_explicit(off, memory_order_relaxed)) q.net = atomic_load_explicit(&net, memory_order_relaxed);
  httpreply *reply = pull(s, q, code);
  if(q.net && blocked(*code)) {
@@ -71,26 +71,26 @@ jdoc *pulljson(src *s, fetchreq q, long *code) {
  lose(s, *code == 404 ? nomatch : nonetwork, badcode(*code));
  return nullptr;
 }
-void begin(src *s, loadkind kind) { s->list = resultsnew(kind); }
+void begin(src *s, loadkind kind) { s->list = resnew(kind); }
 void addsong(src *s, trackref t) {
- if(!t.identifier.size || !t.title.size || !t.author.size || t.length_ms <= 0) return;
+ if(!t.ident.size || !t.title.size || !t.author.size || t.lenms <= 0) return;
  if(t.author.size > 8 && !memcmp(t.author.data + t.author.size - 8, " - Topic", 8)) t.author.size -= 8;
- t.sourcename = s->entry->name;
+ t.srcname = s->entry->name;
  t.seekable = true;
  if(t.isrc.size != 12) t.isrc = (strview){};
  addtrack(s->list, &t);
 }
 void addlist(src *s, strview name, listinfo c, bool partial) {
  c.name = name;
- c.sourcename = s->entry->name;
+ c.srcname = s->entry->name;
  s->list->partial = partial;
  setlist(s->list, &c);
 }
-int64_t clock_ms(strview text) {
+int64_t clockms(strview text) {
  int64_t total = 0, n = 0;
  for(size_t i = 0; i < text.size; ++i) {
-  const unsigned char c = asciilower((unsigned char)text.data[i]);
-  if(asciidigit(c)) {
+  const unsigned char c = asciilow((unsigned char)text.data[i]);
+  if(asciinum(c)) {
    n = n * 10 + c - '0';
    continue;
   }
@@ -111,7 +111,7 @@ strview biggest(jval *images, const char *width) {
  int64_t most = 0;
  size_t i, n;
  jval *image;
- jarr_foreach(images, i, n, image) {
+ jarreach(images, i, n, image) {
   if(jsonint(image, width) <= most) continue;
   most = jsonint(image, width);
   best = jsonfield(image, "url");
@@ -165,28 +165,28 @@ void pullall(src *s, size_t count, void (*run)(src *s, size_t i, void *data), vo
  }
  for(size_t i = 0; i + 1 < n; ++i) thrd_join(threads[i], nullptr);
 }
-static mediastatus finish(const src *s, bool ok) {
+static mstatus finish(const src *s, bool ok) {
  if(ok) return mediaok;
- return mono_ms() >= s->until && !gaveup(s->cancel) ? blame(s->why, timedout, "source took too long") : s->status;
+ return monoms() >= s->until && !gaveup(s->cancel) ? blame(s->why, timedout, "source took too long") : s->status;
 }
-mediastatus sourceload(const srcentry *entry, strview id, bool search, stopflag *cancel, int64_t until, results **out, const char **why) {
+mstatus srcload(const srcentry *entry, strview id, bool search, stopflag *cancel, int64_t until, results **out, const char **why) {
  src s = {.entry = entry, .cancel = cancel, .until = until, .why = why, .status = nomemory, .all = search};
  if(texttake(&id, entry->prefixes[0])) search = true;
- if(search) begin(&s, loadsearch);
- const mediastatus status = finish(&s, search ? entry->search(&s, id) : entry->load(&s, id));
+ if(search) begin(&s, loadfind);
+ const mstatus status = finish(&s, search ? entry->search(&s, id) : entry->load(&s, id));
  if(status == mediaok) *out = s.list;
- else resultsfree(s.list);
+ else resfree(s.list);
  return status;
 }
-mediastatus findmedia(const srcentry *entry, strview id, uint32_t attempt, strview dub, stopflag *cancel, int64_t until, refview *out, const char **why) {
+mstatus findmedia(const srcentry *entry, strview id, uint32_t attempt, strview dub, stopflag *cancel, int64_t until, refview *out, const char **why) {
  src s = {.entry = entry, .cancel = cancel, .until = until, .why = why, .status = nomemory, .media = out};
- const int64_t begun = mono_ms();
+ const int64_t begun = monoms();
  const bool ok = entry->media(&s, id, attempt, dub);
  for(strview rest = id; rest.size;) id = textsplit(&rest, ':');
- if(ok && entry->media != ytmedia) logline(logdebug, entry->name.data, "%s · %.*s · %s", out->hls ? "aac" : "mp3", (int)id.size, id.data, log_ms(mono_ms() - begun).text);
+ if(ok && entry->media != ytmedia) logline(logdebug, entry->name.data, "%s · %.*s · %s", out->hls ? "aac" : "mp3", (int)id.size, id.data, logms(monoms() - begun).text);
  return finish(&s, ok);
 }
-bool sourcesinit(const config *cfg) {
+bool srcsinit(const config *cfg) {
  searchmax = cfg->searchlimit;
  listmax = cfg->listlimit;
  uint64_t start;
@@ -194,29 +194,29 @@ bool sourcesinit(const config *cfg) {
  nets = cfg->nets;
  just4 = nets;
  atomic_init(&net, (cfg->net & ~nets) | (start & nets));
- return deezerinit(cfg->arl, cfg->dzkey), ytconfigure(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
+ return dzinit(cfg->arl, cfg->dzkey), ytconf(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
 }
-const srcentry allsources[sourceslen] = {
+const srcentry allsrc[srcslen] = {
 {{"youtube", 7}, {"youtube.com", "youtu.be", "youtube-nocookie.com"}, {"ytmsearch:", "ytsearch:", "ytmradio:", "ytrec:", "ytmrec:"}, ytload, ytsongs, ytmedia},
-{{"spotify", 7}, {"open.spotify.com"}, {"spsearch:", "spotify:"}, spotifyload, spotifysearch, nullptr},
-{{"applemusic", 10}, {"music.apple.com"}, {"apsearch:"}, appleload, applesearch, nullptr},
+{{"spotify", 7}, {"open.spotify.com"}, {"spsearch:", "spotify:"}, spotload, spotfind, nullptr},
+{{"applemusic", 10}, {"music.apple.com"}, {"apsearch:"}, appleload, applefind, nullptr},
 {{"soundcloud", 10}, {"soundcloud.com"}, {"scsearch:"}, scload, scsearch, scmedia},
-{{"deezer", 6}, {"deezer.com"}, {"dzsearch:", "deezer:"}, deezerload, deezersearch, deezermedia},
+{{"deezer", 6}, {"deezer.com"}, {"dzsearch:", "deezer:"}, dzload, dzfind, dzmedia},
 {{"amazonmusic", 11},
  {"music.amazon.com", "music.amazon.com.br", "music.amazon.co.uk", "music.amazon.de", "music.amazon.fr", "music.amazon.it", "music.amazon.es", "music.amazon.co.jp",
   "music.amazon.in", "music.amazon.com.mx", "music.amazon.ca", "music.amazon.com.au"},
  {"amsearch:"},
- amazonload,
- amazonsearch,
+ amzload,
+ amzfind,
  nullptr},
 {{"bandcamp", 8}, {"bandcamp.com"}, {"bcsearch:", "bandcamp:"}, bcload, bcsearch, bcmedia},
 };
-size_t sourceindex(strview name) {
+size_t srcindex(strview name) {
  size_t i = 0;
- while(i < sourceslen && !textequal(allsources[i].name, name)) ++i;
+ while(i < srcslen && !textequal(allsrc[i].name, name)) ++i;
  return i;
 }
-bool sourceowns(const srcentry *source, strview host) {
+bool srcowns(const srcentry *source, strview host) {
  for(const char *const *domain = source->domains; *domain; ++domain) {
   const size_t size = strlen(*domain);
   if(host.size >= size && asciieq(host.data + host.size - size, *domain, size) && (host.size == size || host.data[host.size - size - 1] == '.')) return true;

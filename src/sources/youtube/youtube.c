@@ -3,12 +3,12 @@
 #include "youtube.h"
 #include <stdio.h>
 static bool search(src *s, strview query) {
- jdoc *doc = ytask(s, ytembedded, "search", "query", query, "EgIQAQ==", (strview){});
+ jdoc *doc = ytask(s, ytembed, "search", "query", query, "EgIQAQ==", (strview){});
  jval *section, *item;
  size_t i, n, j, m;
- begin(s, loadsearch);
- jarr_foreach(dig(jroot(doc), "contents", "sectionListRenderer", "contents"), i, n, section) {
-  jarr_foreach(dig(section, "itemSectionRenderer", "contents"), j, m, item) {
+ begin(s, loadfind);
+ jarreach(dig(jroot(doc), "contents", "sectionListRenderer", "contents"), i, n, section) {
+  jarreach(dig(section, "itemSectionRenderer", "contents"), j, m, item) {
    song t;
    if(s->list->count < searchmax && ytvideo(jget(item, "compactVideoRenderer"), &t) && !hasid(s->list, t.id)) ytadd(s, &t);
   }
@@ -19,7 +19,7 @@ static bool search(src *s, strview query) {
 static void suggest(src *s, jval *items, strview video) {
  size_t i, n;
  jval *item;
- jarr_foreach(items, i, n, item) {
+ jarreach(items, i, n, item) {
   jval *section = dig(item, "itemSectionRenderer", "contents");
   song t;
   suggest(s, section, video);
@@ -30,12 +30,12 @@ static void suggest(src *s, jval *items, strview video) {
 static bool related(src *s, strview video) {
  jdoc *doc = ytask(s, ytweb, "next", "videoId", video, nullptr, (strview){});
  jval *side = dig(jroot(doc), "contents", "twoColumnWatchNextResults", "secondaryResults", "secondaryResults");
- begin(s, loadsearch);
+ begin(s, loadfind);
  suggest(s, jisarr(side) ? side : jget(side, "results"), video);
  jfree(doc);
  return doc;
 }
-static bool single(src *s, strview id, int64_t position_ms) {
+static bool single(src *s, strview id, int64_t posms) {
  jdoc *doc = ytplayer(s, id);
  if(!doc) return false;
  jval *root = jroot(doc), *v = jget(root, "videoDetails");
@@ -46,21 +46,21 @@ static bool single(src *s, strview id, int64_t position_ms) {
  const bool ok = length && ytfinite(v);
  begin(s, loadtrack);
  if(ok)
-  addsong(s, (trackref){.identifier = id,
+  addsong(s, (trackref){.ident = id,
                         .uri = textfrom(uri),
                         .title = jsonfield(v, "title"),
                         .author = jsonfield(v, "author"),
-                        .length_ms = length,
-                        .position_ms = position_ms < length ? position_ms : 0,
-                        .artworkurl = ytimage(jget(v, "thumbnail")),
-                        .audiotracks = options,
-                        .trackcount = ytoptions(root, options)});
+                        .lenms = length,
+                        .posms = posms < length ? posms : 0,
+                        .arturl = ytimage(jget(v, "thumbnail")),
+                        .dubs = options,
+                        .dubcount = ytoptions(root, options)});
  jfree(doc);
  return ok || unsupported(s, "unsupported youtube video");
 }
 typedef struct route {
  strview video, list, channel, query;
- int64_t position_ms;
+ int64_t posms;
  bool music, search;
 } route;
 static route parse(strview url) {
@@ -70,7 +70,7 @@ static route parse(strview url) {
  strview path = urlpath(&url);
  const strview head = textsplit(&path, '/'), start = param(url, "t").size ? param(url, "t") : param(url, "start");
  r.music = sameci(host, "music.youtube.com");
- r.position_ms = clock_ms(start);
+ r.posms = clockms(start);
  r.search = textis(head, "search") || textis(head, "results");
  if(r.search) {
   r.query = param(url, "search_query").size ? param(url, "search_query") : param(url, "q");
@@ -80,8 +80,8 @@ static route parse(strview url) {
  r.video = textis(head, "watch") ? param(url, "v") : sameci(host, "youtu.be") ? head : path;
  if(r.music && (textis(head, "browse") || textis(head, "channel"))) {
   texttake(&path, "MPLA");
-  if(textstarts(path, "UC")) r.channel = path;
-  else if(texttake(&path, "VL") || textstarts(path, "MPRE")) r.list = path;
+  if(begins(path, "UC")) r.channel = path;
+  else if(texttake(&path, "VL") || begins(path, "MPRE")) r.list = path;
  }
  if(!ytisid(r.video)) r.video = (strview){};
  if(r.video.size && (textis(r.list, "LM") || textis(r.list, "LL"))) r.list = (strview){};
@@ -95,17 +95,17 @@ bool ytload(src *s, strview id) {
  size_t size;
  if(radio && !r.channel.size) {
   texttake(&id, "MPLA");
-  return textstarts(id, "UC") ? ytartist(s, id, true) : unsupported(s, "unsupported youtube music artist");
+  return begins(id, "UC") ? ytartist(s, id, true) : unsupported(s, "unsupported youtube music artist");
  }
  if(more) return !r.video.size ? unsupported(s, "unsupported youtube seed") : music ? ytrelated(s, r.video) : related(s, r.video);
  if(r.search) {
   if(!urldecode(r.query, query, sizeof(query), &size, true)) return unsupported(s, "search is too long");
   if(!r.music) return search(s, (strview){query, size});
-  begin(s, loadsearch);
+  begin(s, loadfind);
   return ytsongs(s, (strview){query, size});
  }
- if(textstarts(r.list, "MPRE")) return ytalbum(s, r.list);
- if(r.list.size) return ytplaylist(s, r.list, r.video, r.position_ms);
- if(r.video.size) return single(s, r.video, r.position_ms);
+ if(begins(r.list, "MPRE")) return ytalbum(s, r.list);
+ if(r.list.size) return ytlist(s, r.list, r.video, r.posms);
+ if(r.video.size) return single(s, r.video, r.posms);
  return r.channel.size ? ytartist(s, r.channel, radio) : unsupported(s, "unsupported youtube link");
 }
