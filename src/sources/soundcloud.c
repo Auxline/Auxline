@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sources.h"
-#include <stdio.h>
+#include "sources/sources.h"
+static bool jeq(const jval *a, const jval *b) { return jlen(a) == jlen(b) && !memcmp(a->s, b->s, jlen(a)); }
 static token client;
 static bool find(src *s, char *out) {
  long code;
  httpreply *page= pull(s, (fetchreq){.url= textfrom("https://soundcloud.com/")}, &code);
  if(!page) return false;
  char urls[16][256];
- size_t n= 0;
+ uz n= 0;
  static const char open[]= "src=\"https://a-v2.sndcdn.com/assets/";
- for(strview rest= after(replytext(page), open); n < _Countof(urls) && rest.size; rest= after(rest, open)) {
+ for(strview rest= after(replytext(page), open); n < countof(urls) && rest.size; rest= after(rest, open)) {
   const strview name= textsplit(&(strview){rest.data, rest.size}, '"');
   snprintf(urls[n++], sizeof(*urls), "%s%.*s", open + 5, (int)name.size, name.data);
  }
@@ -44,23 +44,23 @@ static void song(src *s, jval *t) {
                        .isrc= jsonfield(jget(t, "publisher_metadata"), "isrc")});
 }
 typedef struct batch {
- uint64_t ids[50];
- size_t count;
+ u64 ids[50];
+ uz count;
  jdoc *doc;
 } batch;
-static void look(src *s, size_t i, void *data) {
+static void look(src *s, uz i, void *data) {
  batch *b= (batch *)data + i;
  json url= {};
  add(&url, "https://api-v2.soundcloud.com/tracks?ids=");
- for(size_t k= 0; k < b->count; ++k) add(&url, "%s%" PRIu64, k ? "," : "", b->ids[k]);
+ for(uz k= 0; k < b->count; ++k) add(&url, "%s%lu", k ? "," : "", b->ids[k]);
  b->doc= ask(s, url.data);
  free(url.data);
 }
 static void playlist(src *s, jval *p) {
  batch batches[10]= {};
  jval *items= jget(p, "tracks"), *item;
- const uint64_t have= jarrsize(items), told= juintv(jget(p, "track_count")), total= told > have ? told : have;
- size_t missing= 0, i, n;
+ const u64 have= jarrsize(items), told= juintv(jget(p, "track_count")), total= told > have ? told : have;
+ uz missing= 0, i, n;
  jarreach(items, i, n, item) {
   if(i >= listmax || jget(item, "title")) continue;
   batch *b= &batches[missing++ / 50];
@@ -74,13 +74,13 @@ static void playlist(src *s, jval *p) {
    song(s, item);
    continue;
   }
-  size_t k, count;
+  uz k, count;
   jval *found= jroot(batches[missing++ / 50].doc), *full;
   jarreach(found, k, count, full) if(jeq(jget(full, "id"), jget(item, "id"))) song(s, full);
  }
- for(i= 0; i < _Countof(batches); ++i) jfree(batches[i].doc);
+ for(i= 0; i < countof(batches); ++i) jfree(batches[i].doc);
  char id[48];
- snprintf(id, sizeof(id), "soundcloud:playlists:%" PRIu64, juintv(jget(p, "id")));
+ snprintf(id, sizeof(id), "soundcloud:playlists:%lu", juintv(jget(p, "id")));
  addlist(s, jsonfield(p, "title"),
          (listinfo){.kind= jistrue(jget(p, "is_album")) ? "album" : "playlist",
                     .hastotal= true,
@@ -109,7 +109,7 @@ bool scload(src *s, strview id) {
  jdoc *doc= jparse(after(replytext(page), "window.__sc_hydration = "));
  replyfree(page);
  if(!doc) return lose(s, code == 404 ? nomatch : nonetwork, "soundcloud page unavailable");
- size_t i, n;
+ uz i, n;
  jval *entry;
  jarreach(jroot(doc), i, n, entry) {
   const strview kind= jsonfield(entry, "hydratable");
@@ -126,7 +126,7 @@ bool scload(src *s, strview id) {
 }
 bool scsearch(src *s, strview query) {
  char url[2048];
- size_t n= (size_t)snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/search/tracks?limit=%zu&q=", searchmax), i;
+ uz n= (uz)snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/search/tracks?limit=%zu&q=", searchmax), i;
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc= ask(s, url);
  jval *item;
@@ -134,7 +134,7 @@ bool scsearch(src *s, strview query) {
  jfree(doc);
  return doc;
 }
-bool scmedia(src *s, strview id, uint32_t, strview) {
+bool scmedia(src *s, strview id, u32, strview) {
  char url[2048];
  texttake(&id, "soundcloud:tracks:");
  snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/tracks?ids=%.*s", (int)id.size, id.data);
@@ -143,7 +143,7 @@ bool scmedia(src *s, strview id, uint32_t, strview) {
  jval *track= jfirst(jroot(doc)), *item;
  strview best= {};
  bool drm= false, hls= false;
- size_t i, n;
+ uz i, n;
  jarreach(dig(track, "media", "transcodings"), i, n, item) {
   const strview preset= jsonfield(item, "preset"), protocol= jsonfield(jget(item, "format"), "protocol");
   drm= drm || textis(protocol, "cbc-encrypted-hls");

@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../protocol/filters.h"
-#include "clock.h"
-#include "json.h"
-#include "service.h"
-#include "webcurl.h"
-#include <stdio.h>
+#include "service/service.h"
 typedef struct migjob {
  job job;
  Service *service;
@@ -15,17 +10,17 @@ typedef struct migjob {
  weburl url;
  json body;
  char session[33], guild[21], target[64], node[256], password[1040];
- uint64_t rev, vgen, seekgen;
- int64_t until, position;
+ u64 rev, vgen, seekgen;
+ i64 until, position;
 } migjob;
-static unsigned remote(migjob *m, bool patch, httpreply **out, int64_t until) {
+static unsigned remote(migjob *m, bool patch, httpreply **out, i64 until) {
  const strview password= textfrom(m->password);
  const webreq req= {
  .url= &m->url, .method= patch ? "PATCH" : "GET", .fields= "Content-Type: application/json\r\n", .lines= &password, .count= 1, .body= patch ? jsonview(&m->body) : (strview){}};
  if(webask(&m->conn, &req, nullptr, until, until) != wcheaders) return 0;
  return webbody(m->conn, nullptr, out) == wcdone ? m->conn->head.status : 0;
 }
-static bool playing(httpreply *reply, int64_t from) {
+static bool playing(httpreply *reply, i64 from) {
  jdoc *doc= jsonbody(reply);
  jval *root= jroot(doc), *state= jget(root, "state");
  const bool ok= jisobj(jget(root, "track")) && jistrue(jget(state, "ready")) && jintv(jget(state, "position")) > from;
@@ -34,7 +29,7 @@ static bool playing(httpreply *reply, int64_t from) {
 }
 static void work(job *j) {
  migjob *m= (migjob *)j;
- const int64_t until= monoms() + 8000;
+ const i64 until= monoms() + 8000;
  const bool stage= m->phase == staging;
  httpreply *reply= nullptr;
  unsigned code= stage ? remote(m, false, &reply, until) : 404;
@@ -44,7 +39,7 @@ static void work(job *j) {
  replyfree(reply);
  m->ok= stage && code == 200;
  while(!stage && code == 200 && !m->ok && monoms() < until) {
-  thrd_sleep(&(struct timespec){.tv_nsec= 250'000'000}, nullptr);
+  nap(&(struct timespec){.ns= 250'000'000}, nullptr);
   reply= nullptr;
   code= remote(m, false, &reply, until);
   m->ok= code == 200 && playing(reply, m->position);
@@ -60,7 +55,6 @@ static void launch(migjob *m, enum phase phase) {
 }
 static void migend(Service *s, unsigned status, const char *text) {
  migjob *m= s->migjob;
- if(!m) return;
  s->migjob= nullptr;
  replysend(m->reply, status, "application/json", textfrom(text));
  httpfree(m->conn);
@@ -80,13 +74,13 @@ static void addset(json *b, const plr *p) {
  if(p->fltfade >= 0) add(b, ",\"filterRamp\":%d", p->fltfade);
  if(p->seekfade >= 0) add(b, ",\"seekRamp\":%d", p->seekfade);
  if(p->pausefade >= 0) add(b, ",\"pauseRamp\":%d", p->pausefade);
- if(p->endms) add(b, ",\"endTime\":%" PRId64, p->endms);
+ if(p->endms) add(b, ",\"endTime\":%ld", p->endms);
  add(b, ",\"filters\":");
  addflt(b, &p->filters);
  add(b, "}");
 }
 static void addstart(json *b, const plr *p) {
- add(b, "{\"paused\":false,\"position\":%" PRId64 ",\"voice\":{\"token\":", p->posms);
+ add(b, "{\"paused\":false,\"position\":%ld,\"voice\":{\"token\":", p->posms);
  quote(b, p->voice->token);
  pair(b, "endpoint", p->voice->endpoint);
  pair(b, "sessionId", p->voice->session);
@@ -104,7 +98,7 @@ static void change(Service *s, player *p, bool hangup) {
  }
  plrcommit(s, p->owner, p, next);
 }
-void migtick(Service *s, int64_t now) {
+void migtick(Service *s, i64 now) {
  migjob *m= s->migjob;
  if(!m || m->busy) return;
  if(!m->ok) {

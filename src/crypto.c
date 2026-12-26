@@ -1,49 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "bytes.h"
 #include "crypto.h"
-#include <sys/random.h>
-#ifdef __x86_64__
+#ifdef x86
 #include <immintrin.h>
 #else
 #include <arm_neon.h>
 #endif
-void randbytes(void *out, size_t n) {
- uint8_t *p= out;
- while(n) {
-  const ssize_t got= getrandom(p, n, 0);
-  if(got > 0) p+= got, n-= (size_t)got;
- }
-}
-static uint32_t rotr(uint32_t x, int n) { return x >> n | x << (32 - n); }
-static uint32_t rotl(uint32_t x, int n) { return x << n | x >> (32 - n); }
-static void shablock(uint32_t h[8], const uint8_t *p) {
- static const uint32_t k[64]= {0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
-                               0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
-                               0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
-                               0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
-                               0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
-                               0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
- uint32_t w[64], a, b, c, d, e, f, g, hh;
+static u32 rotr(u32 x, int n) { return x >> n | x << (32 - n); }
+static u32 rotl(u32 x, int n) { return x << n | x >> (32 - n); }
+static void shablock(u32 h[8], const u8 *p) {
+ static const u32 k[64]= {0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
+                          0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
+                          0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
+                          0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+                          0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+                          0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+ u32 w[64], a, b, c, d, e, f, g, hh;
  for(int i= 0; i < 16; ++i) w[i]= readbe32(p + 4 * i);
  for(int i= 16; i < 64; ++i) {
-  const uint32_t s0= rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ w[i - 15] >> 3, s1= rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ w[i - 2] >> 10;
+  const u32 s0= rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ w[i - 15] >> 3, s1= rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ w[i - 2] >> 10;
   w[i]= w[i - 16] + s0 + w[i - 7] + s1;
  }
  a= h[0], b= h[1], c= h[2], d= h[3], e= h[4], f= h[5], g= h[6], hh= h[7];
  for(int i= 0; i < 64; ++i) {
-  const uint32_t s1= rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25), ch= (e & f) ^ (~e & g), t1= hh + s1 + ch + k[i] + w[i];
-  const uint32_t s0= rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22), maj= (a & b) ^ (a & c) ^ (b & c), t2= s0 + maj;
+  const u32 s1= rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25), ch= (e & f) ^ (~e & g), t1= hh + s1 + ch + k[i] + w[i];
+  const u32 s0= rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22), maj= (a & b) ^ (a & c) ^ (b & c), t2= s0 + maj;
   hh= g, g= f, f= e, e= d + t1, d= c, c= b, b= a, a= t1 + t2;
  }
  h[0]+= a, h[1]+= b, h[2]+= c, h[3]+= d, h[4]+= e, h[5]+= f, h[6]+= g, h[7]+= hh;
 }
 void shainit(shactx *c) { *c= (shactx){{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}, 0, {}}; }
-void shaadd(shactx *c, const void *data, size_t n) {
- const uint8_t *p= data;
- size_t at= c->len & 63;
+void shaadd(shactx *c, const void *data, uz n) {
+ const u8 *p= data;
+ uz at= c->len & 63;
  c->len+= n;
  if(at) {
-  const size_t take= n < 64 - at ? n : 64 - at;
+  const uz take= n < 64 - at ? n : 64 - at;
   memcpy(c->buf + at, p, take);
   p+= take, n-= take, at+= take;
   if(at == 64) shablock(c->h, c->buf);
@@ -52,9 +43,8 @@ void shaadd(shactx *c, const void *data, size_t n) {
  while(n >= 64) shablock(c->h, p), p+= 64, n-= 64;
  memcpy(c->buf, p, n);
 }
-void shaend(shactx *c, uint8_t out[32]) {
- const uint64_t bits= c->len * 8;
- size_t at= c->len & 63;
+void shaend(shactx *c, u8 out[32]) {
+ uz at= c->len & 63;
  c->buf[at++]= 0x80;
  if(at > 56) {
   memset(c->buf + at, 0, 64 - at);
@@ -62,78 +52,62 @@ void shaend(shactx *c, uint8_t out[32]) {
   at= 0;
  }
  memset(c->buf + at, 0, 56 - at);
- for(int i= 0; i < 8; ++i) c->buf[56 + i]= (uint8_t)(bits >> (7 - i) * 8);
+ memcpy(c->buf + 56, &(u64){bswap(c->len * 8)}, 8);
  shablock(c->h, c->buf);
  for(int i= 0; i < 8; ++i) writebe32(out + 4 * i, c->h[i]);
 }
-void sha256(uint8_t out[32], const void *data, size_t n) {
+void sha256(u8 out[32], const void *data, uz n) {
  shactx c;
  shainit(&c);
  shaadd(&c, data, n);
  shaend(&c, out);
 }
-void sha1(uint8_t out[20], const void *a, size_t an, const void *b, size_t bn) {
- uint32_t h[5]= {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
- uint8_t buf[128];
- const size_t total= an + bn;
+void sha1(u8 out[20], const void *a, uz an, const void *b, uz bn) {
+ u32 h[5]= {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
+ u8 buf[128]= {};
+ const uz total= an + bn, at= total < 56 ? 56 : 120;
  memcpy(buf, a, an);
  memcpy(buf + an, b, bn);
- size_t at= total;
- buf[at++]= 0x80;
- if(at > 56) {
-  memset(buf + at, 0, 120 - at);
-  at= 120;
- } else memset(buf + at, 0, 56 - at), at= 56;
- for(int i= 0; i < 8; ++i) buf[at + (size_t)i]= (uint8_t)(total * 8 >> (7 - i) * 8);
- for(size_t off= 0; off < at + 8; off+= 64) {
-  uint32_t w[80];
+ buf[total]= 0x80;
+ memcpy(buf + at, &(u64){bswap(total * 8)}, 8);
+ for(uz off= 0; off < at + 8; off+= 64) {
+  u32 w[80];
   for(int i= 0; i < 16; ++i) w[i]= readbe32(buf + off + 4 * i);
   for(int i= 16; i < 80; ++i) w[i]= rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-  uint32_t aa= h[0], bb= h[1], cc= h[2], dd= h[3], ee= h[4];
+  u32 aa= h[0], bb= h[1], cc= h[2], dd= h[3], ee= h[4];
   for(int i= 0; i < 80; ++i) {
-   const uint32_t f= i < 20 ? (bb & cc) | (~bb & dd) : i < 40 ? bb ^ cc ^ dd : i < 60 ? (bb & cc) | (bb & dd) | (cc & dd) : bb ^ cc ^ dd;
-   const uint32_t k= i < 20 ? 0x5a827999 : i < 40 ? 0x6ed9eba1 : i < 60 ? 0x8f1bbcdc : 0xca62c1d6;
-   const uint32_t t= rotl(aa, 5) + f + ee + k + w[i];
+   const u32 f= i < 20 ? (bb & cc) | (~bb & dd) : i < 40 ? bb ^ cc ^ dd : i < 60 ? (bb & cc) | (bb & dd) | (cc & dd) : bb ^ cc ^ dd;
+   const u32 k= i < 20 ? 0x5a827999 : i < 40 ? 0x6ed9eba1 : i < 60 ? 0x8f1bbcdc : 0xca62c1d6;
+   const u32 t= rotl(aa, 5) + f + ee + k + w[i];
    ee= dd, dd= cc, cc= rotl(bb, 30), bb= aa, aa= t;
   }
   h[0]+= aa, h[1]+= bb, h[2]+= cc, h[3]+= dd, h[4]+= ee;
  }
  for(int i= 0; i < 5; ++i) writebe32(out + 4 * i, h[i]);
 }
-void md5(uint8_t out[16], const void *data, size_t n) {
- static const uint32_t k[64]= {0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1,
-                               0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453,
-                               0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942,
-                               0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
-                               0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d,
-                               0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391};
- static const uint8_t s[64]= {7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20,
-                              4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
- uint32_t h[4]= {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
- uint8_t buf[128];
- memcpy(buf, data, n);
- size_t at= n;
- buf[at++]= 0x80;
- if(at > 56) memset(buf + at, 0, 64 - at), at= 64;
- else memset(buf + at, 0, 56 - at), at= 56;
- for(int i= 0; i < 8; ++i) buf[at + (size_t)i]= (uint8_t)(n * 8 >> i * 8);
- for(size_t off= 0; off < at + 8; off+= 64) {
-  uint32_t w[16], a= h[0], b= h[1], c= h[2], d= h[3];
-  for(int i= 0; i < 16; ++i)
-   w[i]=
-   (uint32_t)buf[off + 4 * (size_t)i] | (uint32_t)buf[off + 4 * (size_t)i + 1] << 8 | (uint32_t)buf[off + 4 * (size_t)i + 2] << 16 | (uint32_t)buf[off + 4 * (size_t)i + 3] << 24;
-  for(int i= 0; i < 64; ++i) {
-   const uint32_t f= i < 16 ? (b & c) | (~b & d) : i < 32 ? (d & b) | (~d & c) : i < 48 ? b ^ c ^ d : c ^ (b | ~d);
-   const int g= i < 16 ? i : i < 32 ? (5 * i + 1) & 15 : i < 48 ? (3 * i + 5) & 15 : 7 * i & 15;
-   const uint32_t t= d;
-   d= c, c= b, b+= rotl(a + f + k[i] + w[g], s[i]), a= t;
-  }
-  h[0]+= a, h[1]+= b, h[2]+= c, h[3]+= d;
+void md5(u8 out[16], const void *data, uz n) {
+ static const u32 k[64]= {0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1,
+                          0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453,
+                          0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942,
+                          0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+                          0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d,
+                          0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391};
+ static const u8 s[64]= {7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20,
+                         4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
+ u32 w[16]= {}, a= 0x67452301, b= 0xefcdab89, c= 0x98badcfe, d= 0x10325476;
+ memcpy(w, data, n);
+ ((u8 *)w)[n]= 0x80;
+ w[14]= (u32)n * 8;
+ for(int i= 0; i < 64; ++i) {
+  const u32 f= i < 16 ? (b & c) | (~b & d) : i < 32 ? (d & b) | (~d & c) : i < 48 ? b ^ c ^ d : c ^ (b | ~d);
+  const int g= i < 16 ? i : i < 32 ? (5 * i + 1) & 15 : i < 48 ? (3 * i + 5) & 15 : 7 * i & 15;
+  const u32 t= d;
+  d= c, c= b, b+= rotl(a + f + k[i] + w[g], s[i]), a= t;
  }
- for(int i= 0; i < 4; ++i) out[4 * i]= (uint8_t)h[i], out[4 * i + 1]= (uint8_t)(h[i] >> 8), out[4 * i + 2]= (uint8_t)(h[i] >> 16), out[4 * i + 3]= (uint8_t)(h[i] >> 24);
+ memcpy(out, (const u32[4]){a + 0x67452301, b + 0xefcdab89, c + 0x98badcfe, d + 0x10325476}, 16);
 }
-void hmac256(uint8_t out[32], const uint8_t key[32], const uint8_t *data, size_t n) {
- uint8_t pad[64]= {}, inner[32];
+void hmac256(u8 out[32], const u8 key[32], const u8 *data, uz n) {
+ u8 pad[64]= {}, inner[32];
  memcpy(pad, key, 32);
  shactx c;
  shainit(&c);
@@ -147,50 +121,50 @@ void hmac256(uint8_t out[32], const uint8_t key[32], const uint8_t *data, size_t
  shaadd(&c, inner, 32);
  shaend(&c, out);
 }
-void hkdf(uint8_t *out, size_t n, const uint8_t secret[32], const uint8_t *info, size_t infolen) {
- uint8_t t[32], buf[512];
- size_t tlen= 0;
- for(uint8_t i= 1; n; ++i) {
+void hkdf(u8 *out, uz n, const u8 secret[32], const u8 *info, uz infolen) {
+ u8 t[32], buf[512];
+ uz tlen= 0;
+ for(u8 i= 1; n; ++i) {
   memcpy(buf, t, tlen);
   memcpy(buf + tlen, info, infolen);
   buf[tlen + infolen]= i;
   hmac256(t, secret, buf, tlen + infolen + 1);
   tlen= 32;
-  const size_t take= n < 32 ? n : 32;
+  const uz take= n < 32 ? n : 32;
   memcpy(out, t, take);
   out+= take, n-= take;
  }
 }
-void base64enc(uint8_t *out, const uint8_t *data, size_t n) {
+void base64enc(u8 *out, const u8 *data, uz n) {
  static const char table[]= "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
- size_t at= 0;
- for(size_t i= 0; i < n; i+= 3) {
-  const size_t left= n - i;
-  const uint32_t v= (uint32_t)data[i] << 16 | (left > 1 ? (uint32_t)data[i + 1] << 8 : 0) | (left > 2 ? data[i + 2] : 0);
-  out[at++]= (uint8_t)table[v >> 18 & 63];
-  out[at++]= (uint8_t)table[v >> 12 & 63];
-  out[at++]= left > 1 ? (uint8_t)table[v >> 6 & 63] : (uint8_t)'=';
-  out[at++]= left > 2 ? (uint8_t)table[v & 63] : (uint8_t)'=';
+ uz at= 0;
+ for(uz i= 0; i < n; i+= 3) {
+  const uz left= n - i;
+  const u32 v= (u32)data[i] << 16 | (left > 1 ? (u32)data[i + 1] << 8 : 0) | (left > 2 ? data[i + 2] : 0);
+  out[at++]= (u8)table[v >> 18 & 63];
+  out[at++]= (u8)table[v >> 12 & 63];
+  out[at++]= left > 1 ? (u8)table[v >> 6 & 63] : (u8)'=';
+  out[at++]= left > 2 ? (u8)table[v & 63] : (u8)'=';
  }
  out[at]= 0;
 }
-void base64dec(uint8_t *out, size_t *outlen, const uint8_t *data, size_t n) {
- size_t at= 0;
- uint32_t v= 0;
+void base64dec(u8 *out, uz *outlen, const u8 *data, uz n) {
+ uz at= 0;
+ u32 v= 0;
  int bits= 0;
- for(size_t i= 0; i < n; ++i) {
-  const uint8_t c= data[i];
+ for(uz i= 0; i < n; ++i) {
+  const u8 c= data[i];
   const int digit= c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
   if(digit < 0) continue;
-  v= v << 6 | (uint32_t)digit;
+  v= v << 6 | (u32)digit;
   bits+= 6;
-  if(bits >= 8) out[at++]= (uint8_t)(v >> (bits-= 8));
+  if(bits >= 8) out[at++]= (u8)(v >> (bits-= 8));
  }
  *outlen= at;
  out[at]= 0;
 }
-typedef uint32_t four [[gnu::vector_size(16)]];
-#ifdef __x86_64__
+typedef u32 four simd(16);
+#ifdef x86
 static b16 aesround(b16 s, b16 key) { return (b16)_mm_aesenc_si128((__m128i)s, (__m128i)key); }
 static b16 aeslast(b16 s, b16 key) { return (b16)_mm_aesenclast_si128((__m128i)s, (__m128i)key); }
 static two clmul(two a, two b) { return (two)_mm_clmulepi64_si128((__m128i)a, (__m128i)b, 0); }
@@ -199,27 +173,27 @@ static b16 aesround(b16 s, b16 key) { return vaesmcq_u8(vaeseq_u8(s, (b16){})) ^
 static b16 aeslast(b16 s, b16 key) { return vaeseq_u8(s, (b16){}) ^ key; }
 static two clmul(two a, two b) { return (two)vmull_p64(a[0], b[0]); }
 #endif
-static void aesinit(aead *a, const uint8_t *key, size_t size) {
- uint32_t w[60];
- const size_t step= size / 4;
+static void aesinit(aead *a, const u8 *key, uz size) {
+ u32 w[60];
+ const uz step= size / 4;
  memcpy(w, key, size);
- for(size_t i= step, rcon= 1; i < 60; ++i) {
-  uint32_t t= w[i - 1];
+ for(uz i= step, rcon= 1; i < 60; ++i) {
+  u32 t= w[i - 1];
   if(!(i % step) || i % step == 4) {
    b16 s;
-   memcpy(&s, (const uint32_t[4]){t, t, t, t}, 16);
+   memcpy(&s, (const u32[4]){t, t, t, t}, 16);
    s= aeslast(s, (b16){});
    memcpy(&t, &s, 4);
   }
   if(!(i % step)) {
-   t= rotr(t, 8) ^ (uint32_t)rcon;
+   t= rotr(t, 8) ^ (u32)rcon;
    rcon= rcon << 1 ^ (rcon >> 7) * 0x11b;
   }
   w[i]= w[i - step] ^ t;
  }
  memcpy(a->rk, w, sizeof(w));
 }
-static four spot(const uint8_t *nonce) {
+static four spot(const u8 *nonce) {
  four s= {0, 0, 0, 1U << 24};
  memcpy(&s, nonce, 12);
  return s;
@@ -229,17 +203,17 @@ static b16 aesone(const aead *a, b16 s) {
  for(int i= 1; i < a->rounds; ++i) s= aesround(s, a->rk[i]);
  return aeslast(s, a->rk[a->rounds]);
 }
-static b16 back(b16 x) { return __builtin_shufflevector(x, x, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0); }
-static two flip(two x) { return __builtin_shufflevector(x, x, 1, 0); }
+static b16 back(b16 x) { return shuf(x, x, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0); }
+static two flip(two x) { return shuf(x, x, 1, 0); }
 static two fold(two low, two mid, two high) {
  const two c2= {0xc200000000000000};
  low[1]^= mid[0], high[0]^= mid[1];
  for(int i= 0; i < 2; ++i) low= flip(low) ^ clmul(low, c2);
  return low ^ high;
 }
-static void ghash(const aead *a, const uint8_t *nonce, const uint8_t *ad, size_t adlen, const uint8_t *in, size_t n, uint8_t *tag) {
+static void ghash(const aead *a, const u8 *nonce, const u8 *ad, uz adlen, const u8 *in, uz n, u8 *tag) {
  two low= {}, mid= {}, high= {}, x= {};
- for(size_t blocks= (n + 15) / 16 + 1, left= blocks + !!adlen; left--;) {
+ for(uz blocks= (n + 15) / 16 + 1, left= blocks + !!adlen; left--;) {
   b16 m= {};
   if(!left) m= back((b16)(two){n * 8, adlen * 8});
   else if(left == blocks) memcpy(&m, ad, adlen);
@@ -255,105 +229,105 @@ static void ghash(const aead *a, const uint8_t *nonce, const uint8_t *ad, size_t
  const b16 s= back((b16)x) ^ aesone(a, (b16)spot(nonce));
  memcpy(tag, &s, 16);
 }
-static void aesctr(const aead *a, const uint8_t *nonce, const uint8_t *in, uint8_t *out, size_t n, size_t from) {
+static void aesctr(const aead *a, const u8 *nonce, const u8 *in, u8 *out, uz n, uz from) {
  four block= spot(nonce);
- for(size_t at= 2 + from / 16, skip= from % 16; n; at+= 8, skip= 0) {
+ for(uz at= 2 + from / 16, skip= from % 16; n; at+= 8, skip= 0) {
   b16 s[8], m;
-  for(size_t i= 0; i < 8; ++i) block[3]= __builtin_bswap32((uint32_t)(at + i)), s[i]= (b16)block ^ a->rk[0];
+  for(uz i= 0; i < 8; ++i) block[3]= __builtin_bswap32((u32)(at + i)), s[i]= (b16)block ^ a->rk[0];
   for(int j= 1; j < a->rounds; ++j)
    for(int i= 0; i < 8; ++i) s[i]= aesround(s[i], a->rk[j]);
   for(int i= 0; i < 8; ++i) s[i]= aeslast(s[i], a->rk[a->rounds]);
-  const size_t take= n < 128 - skip ? n : 128 - skip;
+  const uz take= n < 128 - skip ? n : 128 - skip;
   if(take < 128)
-   for(size_t i= 0; i < take; ++i) out[i]= in[i] ^ ((const uint8_t *)s)[skip + i];
+   for(uz i= 0; i < take; ++i) out[i]= in[i] ^ ((const u8 *)s)[skip + i];
   else
    for(int i= 0; i < 8; ++i) memcpy(&m, in + 16 * i, 16), m^= s[i], memcpy(out + 16 * i, &m, 16);
   in+= take, out+= take, n-= take;
  }
 }
-void aeadinit(aead *a, const uint8_t *key, size_t size, size_t tag) {
+void aeadinit(aead *a, const u8 *key, uz size, uz tag) {
  *a= (aead){.rounds= (int)size / 4 + 6, .tag= tag};
  aesinit(a, key, size);
  const two h= (two)back(aesone(a, (b16){}));
- const uint64_t over= h[1] >> 63;
+ const u64 over= h[1] >> 63;
  a->h[0]= (two){h[0] << 1 ^ over, (h[1] << 1 | h[0] >> 63) ^ over * 0xc200000000000000};
  for(int i= 1; i < 4; ++i) {
   const two p= a->h[i - 1], q= a->h[0];
   a->h[i]= fold(clmul(p, q), clmul(flip(p), q) ^ clmul(p, flip(q)), clmul(flip(p), flip(q)));
  }
 }
-size_t aeadseal(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n, const uint8_t *ad, size_t adlen) {
- uint8_t tag[16];
+uz aeadseal(const aead *a, u8 *out, const u8 *nonce, const u8 *in, uz n, const u8 *ad, uz adlen) {
+ u8 tag[16];
  aesctr(a, nonce, in, out, n, 0);
  ghash(a, nonce, ad, adlen, out, n, tag);
  memcpy(out + n, tag, a->tag);
  return n + a->tag;
 }
-size_t aeadopen(const aead *a, uint8_t *out, const uint8_t *nonce, const uint8_t *in, size_t n) {
+uz aeadopen(const aead *a, u8 *out, const u8 *nonce, const u8 *in, uz n) {
  aesctr(a, nonce, in, out, n - a->tag, 0);
  return n - a->tag;
 }
-void aeadpart(const aead *a, const uint8_t *nonce, uint8_t *data, size_t n, size_t from) { aesctr(a, nonce, data, data, n, from); }
-typedef struct { uint64_t v[4]; } num;
+void aeadpart(const aead *a, const u8 *nonce, u8 *data, uz n, uz from) { aesctr(a, nonce, data, data, n, from); }
+typedef struct { u64 v[4]; } num;
 static const num p256p= {{0xffffffffffffffff, 0xffffffff, 0, 0xffffffff00000001}}, p256n= {{0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000}};
 static const num p256r2= {{3, 0xfffffffbffffffff, 0xfffffffffffffffe, 0x4fffffffd}}, one= {{1}};
-static num numload(const uint8_t *p) {
+static num numload(const u8 *p) {
  num r;
- for(int i= 0; i < 4; ++i) memcpy(&r.v[i], p + 24 - 8 * i, 8), r.v[i]= __builtin_bswap64(r.v[i]);
+ for(int i= 0; i < 4; ++i) memcpy(&r.v[i], p + 24 - 8 * i, 8), r.v[i]= bswap(r.v[i]);
  return r;
 }
-static void numstore(uint8_t *p, num a) {
- for(int i= 0; i < 4; ++i) a.v[i]= __builtin_bswap64(a.v[i]), memcpy(p + 24 - 8 * i, &a.v[i], 8);
+static void numstore(u8 *p, num a) {
+ for(int i= 0; i < 4; ++i) a.v[i]= bswap(a.v[i]), memcpy(p + 24 - 8 * i, &a.v[i], 8);
 }
-[[gnu::always_inline]] static inline num trim(num a, uint64_t over, num mod) {
+force num trim(num a, u64 over, num mod) {
  num r;
- uint64_t low= 0;
+ u64 low= 0;
  for(int i= 0; i < 4; ++i) r.v[i]= __builtin_subcl(a.v[i], mod.v[i], low, &low);
- for(int i= 0; i < 4; ++i) r.v[i]^= (r.v[i] ^ a.v[i]) & -(uint64_t)(over < low);
+ for(int i= 0; i < 4; ++i) r.v[i]^= (r.v[i] ^ a.v[i]) & -(u64)(over < low);
  return r;
 }
-[[gnu::always_inline]] static inline num addmod(num a, num b, num mod) {
+force num addmod(num a, num b, num mod) {
  num r;
- uint64_t over= 0;
- for(int i= 0; i < 4; ++i) r.v[i]= __builtin_addcl(a.v[i], b.v[i], over, &over);
+ u64 over= 0;
+ for(int i= 0; i < 4; ++i) r.v[i]= adc(a.v[i], b.v[i], over, &over);
  return trim(r, over, mod);
 }
-[[gnu::always_inline]] static inline num add(num a, num b) { return addmod(a, b, p256p); }
-[[gnu::always_inline]] static inline num sub(num a, num b) {
+force num add(num a, num b) { return addmod(a, b, p256p); }
+force num sub(num a, num b) {
  num r;
- uint64_t low= 0, over= 0;
+ u64 low= 0, over= 0;
  for(int i= 0; i < 4; ++i) r.v[i]= __builtin_subcl(a.v[i], b.v[i], low, &low);
- for(int i= 0; i < 4; ++i) r.v[i]= __builtin_addcl(r.v[i], p256p.v[i] & -low, over, &over);
+ for(int i= 0; i < 4; ++i) r.v[i]= adc(r.v[i], p256p.v[i] & -low, over, &over);
  return r;
 }
-static uint64_t high(uint64_t a, uint64_t b) { return (uint64_t)((unsigned __int128)a * b >> 64); }
-[[gnu::always_inline]] static inline num mul(num a, num b) {
- uint64_t t[6]= {}, c= 0;
+static u64 high(u64 a, u64 b) { return (u64)((u128)a * b >> 64); }
+force num mul(num a, num b) {
+ u64 t[6]= {}, c= 0;
  for(int i= 0; i < 4; ++i) {
-  const uint64_t x= a.v[i];
-  for(int j= 0; j < 4; ++j) t[j]= __builtin_addcl(t[j], x * b.v[j], c, &c);
-  t[4]= __builtin_addcl(t[4], 0, c, &c), t[5]= c, c= 0;
-  for(int j= 0; j < 4; ++j) t[j + 1]= __builtin_addcl(t[j + 1], high(x, b.v[j]), c, &c);
+  const u64 x= a.v[i];
+  for(int j= 0; j < 4; ++j) t[j]= adc(t[j], x * b.v[j], c, &c);
+  t[4]= adc(t[4], 0, c, &c), t[5]= c, c= 0;
+  for(int j= 0; j < 4; ++j) t[j + 1]= adc(t[j + 1], high(x, b.v[j]), c, &c);
   t[5]+= c, c= 0;
-  const uint64_t q= t[0];
-  t[0]= __builtin_addcl(t[1], q << 32, c, &c);
-  t[1]= __builtin_addcl(t[2], q >> 32, c, &c);
-  t[2]= __builtin_addcl(t[3], q * p256p.v[3], c, &c);
-  t[3]= __builtin_addcl(t[4], high(q, p256p.v[3]), c, &c);
+  const u64 q= t[0];
+  t[0]= adc(t[1], q << 32, c, &c);
+  t[1]= adc(t[2], q >> 32, c, &c);
+  t[2]= adc(t[3], q * p256p.v[3], c, &c);
+  t[3]= adc(t[4], high(q, p256p.v[3]), c, &c);
   t[4]= t[5] + c, c= 0;
  }
  return trim((num){{t[0], t[1], t[2], t[3]}}, t[4], p256p);
 }
 static num mulorder(num a, num b) {
- uint64_t t[5]= {};
+ u64 t[5]= {};
  for(int i= 0; i < 4; ++i) {
-  unsigned __int128 c= 0, d= 0;
-  for(int j= 0; j < 4; ++j) c+= (unsigned __int128)a.v[i] * b.v[j] + t[j], t[j]= (uint64_t)c, c>>= 64;
+  u128 c= 0, d= 0;
+  for(int j= 0; j < 4; ++j) c+= (u128)a.v[i] * b.v[j] + t[j], t[j]= (u64)c, c>>= 64;
   c+= t[4];
-  const uint64_t q= t[0] * 0xccd1c8aaee00bc4f;
-  for(int j= 0; j < 4; ++j) d+= (unsigned __int128)q * p256n.v[j] + t[j], t[j ? j - 1 : 0]= (uint64_t)d, d>>= 64;
+  const u64 q= t[0] * 0xccd1c8aaee00bc4f;
+  for(int j= 0; j < 4; ++j) d+= (u128)q * p256n.v[j] + t[j], t[j ? j - 1 : 0]= (u64)d, d>>= 64;
   c+= d;
-  t[3]= (uint64_t)c, t[4]= (uint64_t)(c >> 64);
+  t[3]= (u64)c, t[4]= (u64)(c >> 64);
  }
  num r;
  memcpy(&r, t, 32);
@@ -381,13 +355,13 @@ static point pointadd(point p, point q) {
  const num hh= mul(h, h), hhh= mul(hh, h), v= mul(u, hh), x= sub(sub(mul(r, r), hhh), add(v, v));
  return (point){x, sub(mul(r, sub(v, x)), mul(s, hhh)), mul(mul(p.z, q.z), h)};
 }
-static void pointout(uint8_t out[65], point p) {
+static void pointout(u8 out[65], point p) {
  const num z= invert(p.z, p256p, mul), zz= mul(z, z);
  out[0]= 4;
  numstore(out + 1, mul(mul(p.x, zz), one));
  numstore(out + 33, mul(mul(mul(p.y, zz), z), one));
 }
-static void pointbase(uint8_t out[65], const uint8_t scalar[32]) {
+static void pointbase(u8 out[65], const u8 scalar[32]) {
  static const point g[4]= {{{{0x79e730d418a9143c, 0x75ba95fc5fedb601, 0x79fb732b77622510, 0x18905f76a53755c6}},
                             {{0xddf25357ce95560a, 0x8b4ab8e4ba19e45c, 0xd2e88688dd21f325, 0x8571ff1825885d85}},
                             {{1, 0xffffffff00000000, 0xffffffffffffffff, 0xfffffffe}}},
@@ -405,7 +379,7 @@ static void pointbase(uint8_t out[65], const uint8_t scalar[32]) {
  const num k= numload(scalar);
  for(int i= 63; i >= 0; --i) {
   r= pointdbl(r);
-  const uint64_t d= (k.v[0] >> i & 1) | (k.v[1] >> i & 1) << 1 | (k.v[2] >> i & 1) << 2 | (k.v[3] >> i & 1) << 3;
+  const u64 d= (k.v[0] >> i & 1) | (k.v[1] >> i & 1) << 1 | (k.v[2] >> i & 1) << 2 | (k.v[3] >> i & 1) << 3;
   if(d) r= pointadd(r, t[d]);
  }
  pointout(out, r);
@@ -415,35 +389,35 @@ static void p256pub(p256key *key) {
  key->set= true;
 }
 void p256new(p256key *key) {
- randbytes(key->priv, 32);
+ getrandom(key->priv, 32, 0);
  p256pub(key);
 }
-static const uint8_t zero[32];
-static size_t suite(uint8_t *out, const char *label, const uint8_t *data, size_t n, bool kem) {
- const size_t at= kem ? 12 : 17, len= strlen(label);
+static const u8 zero[32];
+static uz suite(u8 *out, const char *label, const u8 *data, uz n, bool kem) {
+ const uz at= kem ? 12 : 17, len= strlen(label);
  memcpy(out, kem ? "HPKE-v1KEM\0\x10" : "HPKE-v1HPKE\0\x10\0\x1\0\x1", at);
  memcpy(out + at, label, len);
  memcpy(out + at + len, data, n);
  return at + len + n;
 }
-static void hpkext(uint8_t out[32], const uint8_t salt[32], const char *label, const uint8_t *ikm, size_t n, bool kem) {
- uint8_t *buf= malloc(n + 64);
+static void hpkext(u8 out[32], const u8 salt[32], const char *label, const u8 *ikm, uz n, bool kem) {
+ u8 *buf= malloc(n + 64);
  hmac256(out, salt, buf, suite(buf, label, ikm, n, kem));
  free(buf);
 }
-static void hpkexp(uint8_t *out, size_t n, const uint8_t prk[32], const char *label, const uint8_t *info, size_t infolen, bool kem) {
- uint8_t buf[512];
- writebe16(buf, (uint16_t)n);
+static void hpkexp(u8 *out, uz n, const u8 prk[32], const char *label, const u8 *info, uz infolen, bool kem) {
+ u8 buf[512];
+ writebe16(buf, (u16)n);
  hkdf(out, n, prk, buf, 2 + suite(buf + 2, label, info, infolen, kem));
 }
-void p256from(p256key *key, const uint8_t ikm[32]) {
- uint8_t prk[32];
+void p256from(p256key *key, const u8 ikm[32]) {
+ u8 prk[32];
  hpkext(prk, zero, "dkp_prk", ikm, 32, true);
  hpkexp(key->priv, 32, prk, "candidate", zero, 1, true);
  p256pub(key);
 }
-static void hpkekeys(uint8_t key[16], uint8_t nonce[12], const uint8_t dh[32], const uint8_t enc[65], const uint8_t pk[65], const uint8_t *info, size_t infolen) {
- uint8_t context[130], prk[32], shared[32], schedule[65]= {}, secret[32];
+static void hpkekeys(u8 key[16], u8 nonce[12], const u8 dh[32], const u8 enc[65], const u8 pk[65], const u8 *info, uz infolen) {
+ u8 context[130], prk[32], shared[32], schedule[65]= {}, secret[32];
  memcpy(context, enc, 65);
  memcpy(context + 65, pk, 65);
  hpkext(prk, zero, "eae_prk", dh, 32, true);
@@ -454,7 +428,7 @@ static void hpkekeys(uint8_t key[16], uint8_t nonce[12], const uint8_t dh[32], c
  hpkexp(key, 16, secret, "key", schedule, 65, false);
  hpkexp(nonce, 12, secret, "base_nonce", schedule, 65, false);
 }
-void p256dh(uint8_t out[32], const uint8_t priv[32], const uint8_t peer[65]) {
+void p256dh(u8 out[32], const u8 priv[32], const u8 peer[65]) {
  point t[16]= {{}, {mul(numload(peer + 1), p256r2), mul(numload(peer + 33), p256r2), mul(one, p256r2)}}, r= {};
  for(int i= 2; i < 16; ++i) t[i]= i % 2 ? pointadd(t[i - 1], t[1]) : pointdbl(t[i / 2]);
  for(int i= 0; i < 64; ++i) {
@@ -462,12 +436,12 @@ void p256dh(uint8_t out[32], const uint8_t priv[32], const uint8_t peer[65]) {
   const int d= priv[i / 2] >> (i % 2 ? 0 : 4) & 15;
   if(d) r= pointadd(r, t[d]);
  }
- uint8_t full[65];
+ u8 full[65];
  pointout(full, r);
  memcpy(out, full + 1, 32);
 }
-size_t hpkeseal(const uint8_t to[65], const uint8_t *info, size_t infolen, const uint8_t *text, size_t n, uint8_t enc[65], uint8_t *out) {
- uint8_t dh[32], key[16], nonce[12];
+uz hpkeseal(const u8 to[65], const u8 *info, uz infolen, const u8 *text, uz n, u8 enc[65], u8 *out) {
+ u8 dh[32], key[16], nonce[12];
  p256key ephemeral;
  p256new(&ephemeral);
  memcpy(enc, ephemeral.pub, 65);
@@ -477,51 +451,51 @@ size_t hpkeseal(const uint8_t to[65], const uint8_t *info, size_t infolen, const
  aeadinit(&a, key, 16, 16);
  return aeadseal(&a, out, nonce, text, n, nullptr, 0);
 }
-size_t hpkeopen(const p256key *key, const uint8_t *info, size_t infolen, const uint8_t *enc, size_t enclen, const uint8_t *box, size_t n, uint8_t *out) {
+uz hpkeopen(const p256key *key, const u8 *info, uz infolen, const u8 *enc, uz enclen, const u8 *box, uz n, u8 *out) {
  if(enclen != 65) return 0;
- uint8_t dh[32], aeskey[16], nonce[12];
+ u8 dh[32], aeskey[16], nonce[12];
  p256dh(dh, key->priv, enc);
  hpkekeys(aeskey, nonce, dh, enc, key->pub, info, infolen);
  aead a;
  aeadinit(&a, aeskey, 16, 16);
  return aeadopen(&a, out, nonce, box, n);
 }
-size_t p256sign(const p256key *key, const uint8_t digest[32], uint8_t *out) {
- static const num r2= {{0x83244c95be79eea2, 0x4699799c49bd6fa6, 0x2845b2392b6bec59, 0x66e12d94f3d95620}}, none= {};
- uint8_t k[32], full[65], parts[2][32];
- randbytes(k, 32);
+uz p256sign(const p256key *key, const u8 digest[32], u8 *out) {
+ static const num r2= {{0x83244c95be79eea2, 0x4699799c49bd6fa6, 0x2845b2392b6bec59, 0x66e12d94f3d95620}};
+ u8 k[32], full[65], parts[2][32];
+ getrandom(k, 32, 0);
  pointbase(full, k);
- const num r= addmod(numload(full + 1), none, p256n), rd= mulorder(mulorder(r, r2), numload(key->priv));
+ const num r= trim(numload(full + 1), 0, p256n), rd= mulorder(mulorder(r, r2), numload(key->priv));
  numstore(parts[0], r);
- numstore(parts[1], mulorder(invert(mulorder(numload(k), r2), p256n, mulorder), addmod(addmod(numload(digest), none, p256n), rd, p256n)));
- size_t at= 2;
+ numstore(parts[1], mulorder(invert(mulorder(numload(k), r2), p256n, mulorder), addmod(trim(numload(digest), 0, p256n), rd, p256n)));
+ uz at= 2;
  for(int part= 0; part < 2; ++part) {
-  const uint8_t *v= parts[part];
-  size_t start= 0;
+  const u8 *v= parts[part];
+  uz start= 0;
   while(!v[start]) ++start;
   out[at++]= 2;
-  out[at++]= (uint8_t)(32 - start + (v[start] >= 128));
+  out[at++]= (u8)(32 - start + (v[start] >= 128));
   if(v[start] >= 128) out[at++]= 0;
   memcpy(out + at, v + start, 32 - start);
   at+= 32 - start;
  }
- out[0]= 0x30, out[1]= (uint8_t)(at - 2);
+ out[0]= 0x30, out[1]= (u8)(at - 2);
  return at;
 }
-[[gnu::always_inline]] static inline void bfrun(const bfkey *key, uint32_t *l, uint32_t *r, int n, bool seal) {
+force void bfrun(const bfkey *key, u32 *l, u32 *r, int n, bool seal) {
  for(int i= 0; i < 16; ++i)
   for(int k= 0; k < n; ++k) {
-   const uint32_t x= l[k] ^ key->p[seal ? i : 17 - i];
+   const u32 x= l[k] ^ key->p[seal ? i : 17 - i];
    l[k]= r[k] ^ (((key->s[x >> 24] + key->s[256 + (x >> 16 & 255)]) ^ key->s[512 + (x >> 8 & 255)]) + key->s[768 + (x & 255)]);
    r[k]= x;
   }
  for(int k= 0; k < n; ++k) {
-  const uint32_t x= l[k] ^ key->p[seal ? 16 : 1];
+  const u32 x= l[k] ^ key->p[seal ? 16 : 1];
   l[k]= r[k] ^ key->p[seal ? 17 : 0];
   r[k]= x;
  }
 }
-void bfinit(bfkey *key, const uint8_t *data) {
+void bfinit(bfkey *key, const u8 *data) {
  static const char *const pi[]= {
  "243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89452821e638d01377be5466cf34e90c6cc0ac29b7c97c50dd3f84d5b5b54709179216d5d98979fb1bd1310ba698dfb5ac2ffd72dbd01adfb7b"
  "8e1afed6a267e96ba7c9045f12c7f9924a19947b3916cf70801f2e2858efc16636920d871574e69a458fea3f4933d7e0d95748f728eb658718bcd5882154aee7b54a41dc25a59b59c30d5392af26013c5d1b023286085f0ca"
@@ -572,20 +546,20 @@ void bfinit(bfkey *key, const uint8_t *data) {
  "14e6c6c7bd327a140a45e1d006c3f27b9ac9aa53fd62a80f00bb25bfe235bdd2f671126905b2040222b6cbcf7ccd769c2b53113ec01640e3d338abbd602547adf0ba38209cf746ce7677afa1c52075606085cbfe4e8ae88dd"
  "87aaaf9b04cf9aa7e1948c25c02fb8a8c01c36ae4d6ebe1f990d4f869a65cdea03f09252dc208e69fb74e6132ce77e25b578fdfe33ac372e6"};
  const char *p= pi[0];
- for(size_t i= 0; i < 1042; ++i) {
+ for(uz i= 0; i < 1042; ++i) {
   if(i == 348 || i == 696) p= pi[i / 348];
-  uint32_t word= 0;
-  for(size_t j= 0; j < 8; ++j) word= word << 4 | (uint32_t)((*p & 15) + (*p > '9' ? 9 : 0)), ++p;
-  ((uint32_t *)key)[i]= word;
+  u32 word= 0;
+  for(uz j= 0; j < 8; ++j) word= word << 4 | (u32)((*p & 15) + (*p > '9' ? 9 : 0)), ++p;
+  ((u32 *)key)[i]= word;
  }
- for(size_t i= 0; i < 18; ++i) key->p[i]^= readbe32(data + i * 4 % 16);
- uint32_t l= 0, r= 0;
- for(size_t i= 0; i < 1042; i+= 2) bfrun(key, &l, &r, 1, true), ((uint32_t *)key)[i]= l, ((uint32_t *)key)[i + 1]= r;
+ for(uz i= 0; i < 18; ++i) key->p[i]^= readbe32(data + i * 4 % 16);
+ u32 l= 0, r= 0;
+ for(uz i= 0; i < 1042; i+= 2) bfrun(key, &l, &r, 1, true), ((u32 *)key)[i]= l, ((u32 *)key)[i + 1]= r;
 }
-void bfopen(const bfkey *key, uint8_t *data) {
- uint32_t ivl= 0x00010203, ivr= 0x04050607;
- for(const uint8_t *end= data + 2048; data < end; data+= 32) {
-  uint32_t l[4], r[4], lastl[4], lastr[4];
+void bfopen(const bfkey *key, u8 *data) {
+ u32 ivl= 0x00010203, ivr= 0x04050607;
+ for(const u8 *end= data + 2048; data < end; data+= 32) {
+  u32 l[4], r[4], lastl[4], lastr[4];
   for(int k= 0; k < 4; ++k) lastl[k]= l[k]= readbe32(data + 8 * k), lastr[k]= r[k]= readbe32(data + 8 * k + 4);
   bfrun(key, l, r, 4, false);
   for(int k= 0; k < 4; ++k) writebe32(data + 8 * k, l[k] ^ ivl), writebe32(data + 8 * k + 4, r[k] ^ ivr), ivl= lastl[k], ivr= lastr[k];

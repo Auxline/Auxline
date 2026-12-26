@@ -1,11 +1,124 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "config.h"
-#include "../playback/deck.h"
-#include "../protocol/writer.h"
-#include "server.h"
-#include <threads.h>
-#include "jval.h"
+#include "sources/sources.h"
+#include "voice/voice.h"
+typedef struct trackdata {
+ auint refs;
+ trackref view;
+ strview dub;
+} trackdata;
+typedef struct plr {
+ auint refs;
+ char guild[21];
+ bool paused, audiolevels, started, playing;
+ int volume, bitrate, fltfade, seekfade, pausefade;
+ fltset filters;
+ trackdata *track;
+ vstate *voice;
+ strview userdata;
+ u64 trackgen, srcrev, vgen, seekgen, pausegen;
+ i64 posms, seekto, endms, playms, seekms;
+ vstatus status;
+} plr;
+[[nodiscard]] plr *plrclone(const plr *p);
+void plrfree(plr *p);
+void plrtrack(plr *p, const trackref *track, strview dub);
+void plrvoice(plr *p, const vstate *voice);
+struct Service;
+typedef struct Deck Deck;
+typedef enum eventkind { trackon, trackend, trackbad, trackjam, plrupdate, seekev, vevent, levelev } eventkind;
+typedef enum endreason { enddone, endswap, endstop, endfailed } endreason;
+typedef struct deckevent {
+ struct deckevent *next;
+ plr *who;
+ eventkind kind;
+ endreason reason;
+ bool playing;
+ mstatus code;
+ i64 posms, sentat, ms;
+ vstatus status;
+ const char *why;
+ metersnap levels;
+} deckevent;
+[[nodiscard]] Deck *decknew(struct Service *service, strview user, plr *first);
+void decksync(Deck *d, plr *next);
+void deckstop(Deck *d, bool announce);
+bool deckdone(const Deck *d);
+void deckfree(Deck *d);
+[[nodiscard]] deckevent *deckevs(Deck *d);
+void deckstuck(Deck *d, i64 now);
+void decklyric(Deck *d, i64 posms);
+bool deckpos(Deck *d, u64 gen, i64 *posms);
+bool deckhang(const Deck *d);
+bool deckmin(const Deck *d, u64 *sent, u64 *lost);
+struct Deck {
+ wake signal;
+ Deck *next;
+ bool busy, lazy, hot;
+ mutex lock;
+ _Atomic(plr *) pending;
+ deckevent *events, **tail;
+ u64 rev;
+ bool announce;
+ abool stopping, finished;
+ stopflag cancel;
+ ai64 sentms, lrcms, waiting;
+ au64 minute;
+ struct Service *service;
+ vconn *voice;
+ char user[21];
+ playid *pick;
+ mediapipe *pipe;
+ plr *now, *later;
+ vstatus status;
+ u32 vrev;
+ bool eof, done, started, steady;
+ i64 pos, tailms, startms, meterms, reportms, lostms, waited, minuteat;
+ u64 minsent, minlost;
+ metersnap *meter;
+};
+static inline bool deckquit(const Deck *d) { return aload(&d->stopping, acq); }
+void deckapply(Deck *d, plr *next);
+bool deckstep(Deck *d);
+void deckclose(Deck *d);
+void deckemit(Deck *d, const deckevent *e);
+void addflt(json *b, const fltset *v);
+enum metphase { metresolve, metfirst, metseek };
+void metload(uz source, mstatus status, loadkind kind);
+void metplay(strview source);
+void metend(unsigned reason);
+void metfault(mstatus why);
+void metdrop(void);
+void mettime(enum metphase phase, i64 ms);
+void putmet(json *b);
+typedef struct wsserver wsserver;
+typedef struct wsreply wsreply;
+typedef struct wsreq {
+ strview method, path, query;
+ struct httpreply *body;
+ const struct webhead *head;
+ bool known;
+} wsreq;
+void replysend(wsreply *reply, unsigned status, const char *mime, strview body);
+void replyquit(wsreply *reply, void (*abort)(void *data), void *data);
+void wssend(wsserver *s, u64 id, strview text);
+void wswake(wsserver *s);
+[[nodiscard]] wsserver *servnew(const char *host, unsigned port, const char *password, struct Service *service);
+void servrun(wsserver *s);
+void servstop(wsserver *s);
+static inline const char *reasonof(unsigned int status) {
+ switch(status) {
+ case 200: return "OK";
+ case 204: return "No Content";
+ case 400: return "Bad Request";
+ case 401: return "Unauthorized";
+ case 404: return "Not Found";
+ case 409: return "Conflict";
+ case 502: return "Bad Gateway";
+ case 503: return "Service Unavailable";
+ default: return "";
+ }
+}
 typedef struct job {
  struct job *next;
  void (*work)(struct job *j);
@@ -15,8 +128,8 @@ typedef struct sess {
  struct sess *next;
  char id[33], user[21];
  bool resuming;
- uint64_t connid;
- int64_t droppedms, waits;
+ u64 connid;
+ i64 droppedms, waits;
  struct held *held, **tail;
 } sess;
 typedef struct player {
@@ -25,8 +138,8 @@ typedef struct player {
  plr *now;
  Deck *deck;
  struct livelrc *lyrics;
- int64_t sentat, lostms;
- uint64_t played;
+ i64 sentat, lostms;
+ u64 played;
  bool ready;
 } player;
 typedef struct Service {
@@ -35,47 +148,46 @@ typedef struct Service {
  sess *sessions;
  player *players;
  struct migjob *migjob;
- atomic_bool events;
- uint64_t trackgens, vgens, lrcids;
- int64_t nextstats;
- mtx_t lock;
- cnd_t ready;
+ abool events;
+ u64 trackgens, vgens, lrcids;
+ i64 nextstats;
+ mutex lock;
+ cond ready;
  job *todo, *last, *finished;
- size_t threads, idle, active, queued;
- uint64_t accepted, rejected, processed, skipped;
+ uz threads, idle, active, queued;
+ u64 accepted, rejected, processed, skipped;
 } Service;
 typedef struct statssnap {
- int64_t upms;
- uint64_t free, used, allocated, resv;
+ i64 upms;
+ u64 free, used, allocated, resv;
  int cores;
  double sysload, cpuload;
 } statssnap;
 statssnap statstick(void);
-void uptick(int64_t now);
 [[nodiscard]] Service *svcnew(const config *config, const char **error);
 void svcfree(Service *s);
 void svcwake(Service *s);
 void svctick(Service *s);
 void svchttp(Service *s, const wsreq *req, wsreply *reply);
 unsigned servicews(const wsreq *req, const char **body);
-void svcopen(Service *s, uint64_t id, const wsreq *req);
-void svcend(Service *s, uint64_t id);
+void svcopen(Service *s, u64 id, const wsreq *req);
+void svcend(Service *s, u64 id);
 void jobadd(Service *s, job *j);
 void jobsend(Service *s);
 sess *sessfind(Service *s, strview id);
-void sessprune(Service *s, int64_t now);
+void sessprune(Service *s, i64 now);
 void sessfree(Service *s, sess *c);
 void deliver(Service *s, sess *c, json *b);
-void sendstats(Service *s, int64_t now);
+void sendstats(Service *s, i64 now);
 player *plrfind(Service *s, const sess *c, strview guild);
 const char *plrpatch(Service *s, sess *c, player **at, strview guild, jdoc *doc, bool keep);
 player *plrcommit(Service *s, sess *c, player *p, plr *next);
 void plrdrop(player *p, bool announce);
-void plrstick(Service *s, int64_t now);
+void plrstick(Service *s, i64 now);
 void addplr(json *b, const plr *p);
 void addstats(Service *s, json *b, bool event);
 bool idvalid(strview id);
-bool querytext(strview query, const char *key, char *out, size_t cap, strview *value);
+bool querytext(strview query, const char *key, char *out, uz cap, strview *value);
 void replybad(wsreply *reply, unsigned status, const char *message, strview path);
 void replyjson(wsreply *reply, json *b);
 void onload(Service *s, const wsreq *req, wsreply *reply);
@@ -85,4 +197,4 @@ void lrcfree(struct livelrc *live);
 void lrctick(Service *s);
 void miggo(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply);
 bool migbusy(const Service *s, const sess *c, strview guild);
-void migtick(Service *s, int64_t now);
+void migtick(Service *s, i64 now);

@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "clock.h"
-#include "crypto.h"
-#include "log.h"
-#include "service.h"
-#include "webcurl.h"
-#include <stdio.h>
+#include "service/service.h"
 typedef struct held {
  struct held *next;
  json body;
@@ -45,14 +40,14 @@ void sessfree(Service *s, sess *c) {
  release(s, c);
  free(c);
 }
-void sessprune(Service *s, int64_t now) {
+void sessprune(Service *s, i64 now) {
  for(sess **at= &s->sessions; *at;) {
   sess *c= *at;
   if(c->connid || (c->resuming && now < c->droppedms + c->waits * 1000)) {
    at= &c->next;
    continue;
   }
-  size_t players= 0;
+  uz players= 0;
   for(const player *p= s->players; p; p= p->next) players+= p->owner == c && p->now;
   if(c->resuming) logline(loginfo, "session", "expired · %.4s · %zu player%s removed", c->id, players, players == 1 ? "" : "s");
   *at= c->next;
@@ -68,16 +63,16 @@ unsigned servicews(const wsreq *req, const char **body) {
  return idvalid(httpfind(req->head, "User-Id")) ? 0 : 400;
 }
 static sess *join(Service *s, strview user) {
- uint8_t id[16];
+ u8 id[16];
  sess *c= malloc(sizeof(*c));
  *c= (sess){.next= s->sessions, .waits= 60, .tail= &c->held};
- randbytes(id, sizeof(id));
- for(size_t i= 0; i < sizeof(id); ++i) snprintf(c->id + i * 2, 3, "%02x", id[i]);
+ getrandom(id, sizeof(id), 0);
+ for(uz i= 0; i < sizeof(id); ++i) snprintf(c->id + i * 2, 3, "%02x", id[i]);
  textcopyz(c->user, user);
  s->sessions= c;
  return c;
 }
-void svcopen(Service *s, uint64_t id, const wsreq *req) {
+void svcopen(Service *s, u64 id, const wsreq *req) {
  const strview user= httpfind(req->head, "User-Id"), client= httpfind(req->head, "Client-Name");
  sess *c= sessfind(s, httpfind(req->head, "Session-Id"));
  const bool resumed= c && textis(user, c->user);
@@ -92,16 +87,16 @@ void svcopen(Service *s, uint64_t id, const wsreq *req) {
  deliver(s, c, &b);
  logline(loginfo, "session", "%s · %.4s · bot %s%s%.*s", resumed ? "resumed" : "connected", c->id, c->user, client.size ? " · " : "", (int)client.size, client.data);
 }
-void svcend(Service *s, uint64_t id) {
+void svcend(Service *s, u64 id) {
  sess *c= s->sessions;
  while(c && c->connid != id) c= c->next;
  if(!c) return;
  c->connid= 0;
  c->droppedms= monoms();
- if(c->resuming) logline(loginfo, "session", "disconnected · %.4s · resumable %" PRId64 "s", c->id, c->waits);
+ if(c->resuming) logline(loginfo, "session", "disconnected · %.4s · resumable %lds", c->id, c->waits);
  else logline(loginfo, "session", "disconnected · %.4s", c->id);
 }
-void sendstats(Service *s, int64_t now) {
+void sendstats(Service *s, i64 now) {
  if(now < s->nextstats) return;
  s->nextstats= now + 60000;
  json b= {};

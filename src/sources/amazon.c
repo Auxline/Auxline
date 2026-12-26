@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sources.h"
-#include <stdio.h>
-#include <stdlib.h>
+#include "sources/sources.h"
 #define songkeys "id title duration isrc images{url height} contributingArtists{edges{role node{name}}}"
 static token device;
 static bool find(src *s, char *out) {
@@ -17,15 +15,15 @@ static bool find(src *s, char *out) {
 static jdoc *ask(src *s, strview host, strview body) {
  static const char *const fields[][2]= {
  {"deviceId", "x-amzn-device-id"}, {"deviceType", "x-amzn-device-type"}, {"sessionId", "x-amzn-session-id"}, {"musicTerritory", "music-territory"}};
- char text[tokenmax + 1], values[_Countof(fields)][256];
- strview headers[3 + _Countof(fields)]= {textfrom("Content-Type: application/json"), textfrom("Accept: application/graphql-response+json, application/json"),
-                                         textfrom("x-api-key: amzn1.application.0358fbc02a0f449698f433a15e1f8712")};
+ char text[tokenmax + 1], values[countof(fields)][256];
+ strview headers[3 + countof(fields)]= {textfrom("Content-Type: application/json"), textfrom("Accept: application/graphql-response+json, application/json"),
+                                        textfrom("x-api-key: amzn1.application.0358fbc02a0f449698f433a15e1f8712")};
  const char *end= host.data + host.size;
  const char land[]= {(char)(end[-2] & 0x5f), (char)(end[-1] & 0x5f), 0};
  for(bool renew= false;; renew= true) {
   if(!tokenget(s, &device, renew, text, find)) return nullptr;
   jdoc *doc= jparse(textfrom(text));
-  for(size_t i= 0; i < _Countof(fields); ++i) {
+  for(uz i= 0; i < countof(fields); ++i) {
    strview value= jsonfield(jroot(doc), fields[i][0]);
    if(i == 3 && !textis(textfrom(land), "OM")) value= textfrom(textis(textfrom(land), "UK") ? "GB" : land);
    snprintf(values[i], sizeof(*values), "%s: %.*s", fields[i][1], (int)value.size, value.data);
@@ -33,12 +31,12 @@ static jdoc *ask(src *s, strview host, strview body) {
   }
   jfree(doc);
   long code= 0;
-  doc= pulljson(s, (fetchreq){.url= textfrom("https://gql.music.amazon.com/"), .headers= headers, .nheads= _Countof(headers), .body= body}, &code);
+  doc= pulljson(s, (fetchreq){.url= textfrom("https://gql.music.amazon.com/"), .headers= headers, .nheads= countof(headers), .body= body}, &code);
   if(doc || renew || (code != 401 && code != 403)) return doc;
  }
 }
 static strview artists(jval *t, char names[1024]) {
- size_t used= 0, i, n;
+ uz used= 0, i, n;
  jval *artist;
  jarreach(dig(t, "contributingArtists", "edges"), i, n, artist) if(textis(jsonfield(artist, "role"), "PRIMARY")) addname(names, &used, jsonfield(jget(artist, "node"), "name"));
  return (strview){names, used};
@@ -81,12 +79,12 @@ bool amzload(src *s, strview id) {
   free(b.data);
   jval *root= dig(jroot(doc), "data", kind), *items= jget(root, "tracks"), *item;
   if(!album) items= jget(items, "edges");
-  size_t i, n;
+  uz i, n;
   if(!root) ok= doc && lose(s, nomatch, "amazon music resource unavailable");
   else if(one) song(s, host, root);
   jarreach(items, i, n, item) if((i || !*last) && s->list->count < listmax) song(s, host, album ? item : jget(item, "node"));
   if(ok && !one) {
-   const uint64_t total= juintv(jget(root, "trackCount"));
+   const u64 total= juintv(jget(root, "trackCount"));
    addlist(s, jsonfield(root, "title"),
            (listinfo){.kind= kind,
                       .hastotal= !artist,
@@ -115,7 +113,7 @@ bool amzfind(src *s, strview query) {
  add(&b, "}}");
  jdoc *doc= ask(s, textfrom("music.amazon.com"), jsonview(&b));
  free(b.data);
- size_t i, n, j, m;
+ uz i, n, j, m;
  jval *result, *edge;
  jarreach(dig(jroot(doc), "data", "specificationSearch", "result"), i, n, result) {
   jarreach(jget(result, "edges"), j, m, edge) {

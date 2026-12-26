@@ -1,23 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../ascii.h"
-#include "clock.h"
-#include "json.h"
-#include "metrics.h"
-#include "service.h"
-#include "../media/fetch/catalog.h"
-#include "voice.h"
-#include "webcurl.h"
-bool idvalid(strview id) {
- uint64_t value;
- return asciiuint(id.data, id.size, 10, UINT64_MAX, &value) && value;
+#include "service/service.h"
+static httpreply *github(const char *url, const char *type) {
+ const strview accept= textfrom(type);
+ const fetchreq q= {.url= textfrom(url), .headers= &accept, .nheads= 1};
+ httpreply *body;
+ long code;
+ const char *why;
+ grab(&q, &body, &code, &why);
+ if(code == 200) return body;
+ replyfree(body);
+ return nullptr;
 }
-bool querytext(strview query, const char *key, char *out, size_t cap, strview *value) {
+static void newdev(char told[8]) {
+ httpreply *body= github("https://api.github.com/repos/Auxline/Auxline/commits/dev", "Accept: application/vnd.github.sha");
+ if(!body) return;
+ const strview latest= replytext(body);
+ const bool fresh= !begins(latest, gitrev) && !begins(latest, *told ? told : gitrev);
+ if(fresh) memcpy(told, latest.data, 7);
+ replyfree(body);
+ if(fresh) logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/compare/%s...%s\x1b\\%.7s → %s\x1b]8;;\x1b\\", gitrev, told, gitrev, told);
+}
+static void newtag(unsigned long told[3]) {
+ httpreply *body= github("https://api.github.com/repos/Auxline/Auxline/releases/latest", "Accept: application/vnd.github+json");
+ if(!body) return;
+ jdoc *doc= jsontake(body);
+ unsigned long latest[3];
+ const char *tag= jstrv(jget(jroot(doc), "tag_name"));
+ for(uz i= 0, at= 1; i < 3; ++i) {
+  const uz n= strspn(tag + at, "0123456789");
+  asciiuint(tag + at, n, 10, u64max, (u64 *)&latest[i]);
+  at+= n + 1;
+ }
+ jfree(doc);
+ const unsigned long now[3]= {vernum};
+ uz part= 0;
+ while(part < 2 && latest[part] == now[part]) ++part;
+ if(latest[part] <= now[part] || !memcmp(latest, told, sizeof(latest))) return;
+ memcpy(told, latest, sizeof(latest));
+ logline(logwarn, "server", "update available · \x1b]8;;https://github.com/Auxline/Auxline/releases/tag/v%lu.%lu.%lu\x1b\\%s → %lu.%lu.%lu\x1b]8;;\x1b\\", latest[0], latest[1],
+         latest[2], appver, latest[0], latest[1], latest[2]);
+}
+static int check(void *) {
+ static char told[8];
+ static unsigned long toldtag[3];
+ if(relflag) newtag(toldtag);
+ else newdev(told);
+ return 0;
+}
+static void uptick(i64 now) {
+ static i64 next;
+ thrd thread;
+ if(now < next) return;
+ next= now + 1'800'000;
+ thnew(&thread, check, nullptr);
+ thfree(thread);
+}
+bool idvalid(strview id) {
+ u64 value;
+ return asciiuint(id.data, id.size, 10, u64max, &value) && value;
+}
+bool querytext(strview query, const char *key, char *out, uz cap, strview *value) {
  value->data= out;
  return urldecode(param(query, key), out, cap, &value->size, true) && value->size;
 }
 void replybad(wsreply *reply, unsigned status, const char *message, strview path) {
  json b= {};
- add(&b, "{\"timestamp\":%" PRId64 ",\"status\":%u,\"error\":\"%s\",\"message\":\"%s\",\"path\":", wallms(), status, reasonof(status), message);
+ add(&b, "{\"timestamp\":%ld,\"status\":%u,\"error\":\"%s\",\"message\":\"%s\",\"path\":", wallms(), status, reasonof(status), message);
  quote(&b, path);
  add(&b, "}");
  replysend(reply, status, "application/json", jsonview(&b));
@@ -27,40 +75,41 @@ void replyjson(wsreply *reply, json *b) {
  replysend(reply, 200, "application/json", jsonview(b));
  free(b->data);
 }
-static void count(const Service *s, size_t *players, size_t *playing) {
+static uz count(const Service *s, uz *players, uz *playing) {
+ uz sessions= 0;
  *players= *playing= 0;
  for(const player *p= s->players; p; p= p->next) {
   if(!p->now) continue;
   ++*players;
   *playing+= p->now->playing && !p->now->paused && p->now->status.ready;
  }
+ for(const sess *c= s->sessions; c; c= c->next) ++sessions;
+ return sessions;
 }
 void addstats(Service *s, json *b, bool event) {
  const statssnap t= statstick();
- size_t players, playing;
+ uz players, playing;
  count(s, &players, &playing);
- int64_t decks= 0, sent= 0, lost= 0;
+ i64 decks= 0, sent= 0, lost= 0;
  for(const player *p= s->players; p; p= p->next) {
-  uint64_t frames, nulled;
+  u64 frames, nulled;
   if(!p->deck || !deckmin(p->deck, &frames, &nulled)) continue;
-  sent+= (int64_t)frames;
-  lost+= (int64_t)nulled;
+  sent+= (i64)frames;
+  lost+= (i64)nulled;
   ++decks;
  }
  add(b,
-     "{%s\"players\":%zu,\"playingPlayers\":%zu,\"uptime\":%" PRId64 ",\"memory\":{\"free\":%" PRIu64 ",\"used\":%" PRIu64 ",\"allocated\":%" PRIu64 ",\"reservable\":%" PRIu64
-     "},\"cpu\":{\"cores\":%d,\"systemLoad\":%.9g,\"lavalinkLoad\":%.9g},\"frameStats\":",
+     "{%s\"players\":%zu,\"playingPlayers\":%zu,\"uptime\":%ld,\"memory\":{\"free\":%lu,\"used\":%lu,\"allocated\":%lu,\"reservable\":%lu},\"cpu\":{\"cores\":%d,\"systemLoad\":%."
+     "9g,\"lavalinkLoad\":%.9g},\"frameStats\":",
      event ? "\"op\":\"stats\"," : "", players, playing, t.upms, t.free, t.used, t.allocated, t.resv, t.cores, t.sysload, t.cpuload);
- if(decks) add(b, "{\"sent\":%" PRId64 ",\"nulled\":%" PRId64 ",\"deficit\":%" PRId64 "}}", sent / decks, lost / decks, (3000 * decks - sent - lost) / decks);
+ if(decks) add(b, "{\"sent\":%ld,\"nulled\":%ld,\"deficit\":%ld}}", sent / decks, lost / decks, (3000 * decks - sent - lost) / decks);
  else add(b, "null}");
 }
 static void onmetrics(Service *s, wsreply *reply) {
  const statssnap t= statstick();
- size_t players, playing;
- count(s, &players, &playing);
+ uz players, playing;
+ const uz sessions= count(s, &players, &playing);
  const pkttotals voice= vtotals();
- size_t sessions= 0;
- for(const sess *c= s->sessions; c; c= c->next) ++sessions;
  json b= {};
  add(&b,
      "# TYPE auxline_players gauge\nauxline_players %zu\n"
@@ -68,25 +117,25 @@ static void onmetrics(Service *s, wsreply *reply) {
      "# TYPE auxline_sessions gauge\nauxline_sessions %zu\n"
      "# TYPE auxline_process_cpu_ratio gauge\nauxline_process_cpu_ratio %.9g\n"
      "# TYPE auxline_memory_bytes gauge\n"
-     "auxline_memory_bytes{state=\"free\"} %" PRIu64 "\nauxline_memory_bytes{state=\"used\"} %" PRIu64 "\n"
-     "auxline_memory_bytes{state=\"allocated\"} %" PRIu64 "\nauxline_memory_bytes{state=\"reservable\"} %" PRIu64 "\n"
+     "auxline_memory_bytes{state=\"free\"} %lu\nauxline_memory_bytes{state=\"used\"} %lu\n"
+     "auxline_memory_bytes{state=\"allocated\"} %lu\nauxline_memory_bytes{state=\"reservable\"} %lu\n"
      "# TYPE auxline_voice_packets_total counter\n"
-     "auxline_voice_packets_total{result=\"sent\"} %" PRIu64 "\nauxline_voice_packets_total{result=\"lost\"} %" PRIu64 "\n",
+     "auxline_voice_packets_total{result=\"sent\"} %lu\nauxline_voice_packets_total{result=\"lost\"} %lu\n",
      players, playing, sessions, t.cpuload, t.free, t.used, t.allocated, t.resv, voice.sent, voice.lost);
  putmet(&b);
  replysend(reply, 200, "text/plain; version=0.0.4; charset=utf-8", jsonview(&b));
  free(b.data);
 }
-static void list(json *b, const char *key, const strview *names, size_t n) {
+static void list(json *b, const char *key, const strview *names, uz n) {
  add(b, "\"%s\":[", key);
- for(size_t i= 0; i < n; ++i) add(b, "%s\"%.*s\"", i ? "," : "", (int)names[i].size, names[i].data);
+ for(uz i= 0; i < n; ++i) add(b, "%s\"%.*s\"", i ? "," : "", (int)names[i].size, names[i].data);
  add(b, "]");
 }
 static void oninfo(Service *s, wsreply *reply) {
  strview filters[nflt], sources[srcslen];
  const strview features[]= {textfrom("audioLevels"), textfrom("health"), textfrom("lyrics")};
- size_t on= 0;
- for(size_t i= 0; i < nflt; ++i)
+ uz on= 0;
+ for(uz i= 0; i < nflt; ++i)
   if(s->config->filters & 1U << i) filters[on++]= textfrom(fltnames[i]);
  json b= {};
  add(&b,
@@ -102,19 +151,17 @@ static void oninfo(Service *s, wsreply *reply) {
  replyjson(reply, &b);
 }
 static void onhealth(Service *s, wsreply *reply) {
- size_t players, playing, sessions= 0, decks= 0, retiring= 0;
- count(s, &players, &playing);
- for(const sess *c= s->sessions; c; c= c->next) ++sessions;
+ uz players, playing, decks= 0, retiring= 0;
+ const uz sessions= count(s, &players, &playing);
  for(const player *p= s->players; p; p= p->next)
   if(p->deck) ++*(p->now ? &decks : &retiring);
- mtx_lock(&s->lock);
- const size_t workers= s->threads, active= s->active, queued= s->queued;
- mtx_unlock(&s->lock);
+ mlock(&s->lock);
+ const uz workers= s->threads, active= s->active, queued= s->queued;
+ munlock(&s->lock);
  json b= {};
  add(&b,
      "{\"status\":\"ok\",\"sessions\":%zu,\"players\":%zu,\"playingPlayers\":%zu,\"voiceEnabled\":true,\"opusBitrate\":%u,\"playbackWorkers\":{\"active\":%zu,\"retiring\":%zu},"
-     "\"sourceResolver\":{\"workers\":%zu,\"active\":%zu,\"queued\":%zu,\"accepted\":%" PRIu64 ",\"rejected\":%" PRIu64 ",\"processed\":%" PRIu64
-     ",\"cancelledBeforeStart\":%" PRIu64 "}}",
+     "\"sourceResolver\":{\"workers\":%zu,\"active\":%zu,\"queued\":%zu,\"accepted\":%lu,\"rejected\":%lu,\"processed\":%lu,\"cancelledBeforeStart\":%lu}}",
      sessions, players, playing, s->config->bitrate, decks, retiring, workers, active, queued, s->accepted, s->rejected, s->processed, s->skipped);
  replyjson(reply, &b);
 }
@@ -136,7 +183,7 @@ static void decodeall(const wsreq *req, wsreply *reply) {
  jval *root= jroot(doc), *item;
  bool ok= jisarr(root);
  json b= {};
- size_t i, n;
+ uz i, n;
  add(&b, "[");
  jarreach(root, i, n, item) {
   if(i) add(&b, ",");
@@ -163,7 +210,7 @@ static void onsession(sess *c, const wsreq *req, wsreply *reply) {
   return;
  }
  json b= {};
- add(&b, "{\"resuming\":%s,\"timeout\":%" PRId64 "}", yes(c->resuming), c->waits);
+ add(&b, "{\"resuming\":%s,\"timeout\":%ld}", yes(c->resuming), c->waits);
  replyjson(reply, &b);
 }
 static void onplayers(const Service *s, const sess *c, wsreply *reply) {
@@ -178,9 +225,8 @@ static void onplayers(const Service *s, const sess *c, wsreply *reply) {
  replyjson(reply, &b);
 }
 static void onplayer(Service *s, sess *c, strview guild, strview tail, const wsreq *req, wsreply *reply) {
- const int64_t now= monoms();
  const bool get= textis(req->method, "GET"), patch= textis(req->method, "PATCH"), post= textis(req->method, "POST"), remove= textis(req->method, "DELETE");
- if(atomic_load_explicit(&s->events, memory_order_acquire)) plrstick(s, now);
+ if(aload(&s->events, acq)) plrstick(s, monoms());
  player *p= plrfind(s, c, guild);
  if(post && textis(tail, "migrate")) {
   miggo(s, c, guild, req, reply);
@@ -248,10 +294,10 @@ void svchttp(Service *s, const wsreq *req, wsreply *reply) {
  } else replybad(reply, 404, "unknown route", req->path);
 }
 void svcwake(Service *s) {
- if(!atomic_exchange_explicit(&s->events, true, memory_order_acq_rel)) wswake(s->server);
+ if(!aswap(&s->events, true, acqrel)) wswake(s->server);
 }
 void svctick(Service *s) {
- const int64_t now= monoms();
+ const i64 now= monoms();
  sessprune(s, now);
  plrstick(s, now);
  jobsend(s);
@@ -281,6 +327,6 @@ void svcfree(Service *s) {
  }
  while(s->players) {
   plrstick(s, monoms());
-  thrd_sleep(&(struct timespec){.tv_nsec= 1'000'000}, nullptr);
+  nap(&(struct timespec){.ns= 1'000'000}, nullptr);
  }
 }

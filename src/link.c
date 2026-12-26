@@ -65,7 +65,7 @@ static struct {
  u8 out[1 << 26], in[1 << 26];
 } *const g= (void *)0x10000000;
 #ifdef __x86_64__
-enum { machine= 62, calls= 2, page= 0x1000, sys_read= 0, sys_write= 1, sys_exit= 60 };
+enum { machine= 62, calls= 2, page= 0x1000, sysread= 0, syswrite= 1, sysexit= 60 };
 __asm__(".quad 0x10102464c457f, 0, 0x1003e0002, 0x4000b0, 64, 0, 0x38004000000000, 2\n"
         ".quad 0x500000001, 0, 0x400000, 0, 0x4000, 0x4000, 0x1000\n"
         ".quad 0x600000001, 0, 0x10000000, 0, 0, 0x10000000, 0x1000\n"
@@ -76,7 +76,7 @@ static long sys(long n, long a, const void *b, u64 c) {
  return r;
 }
 #else
-enum { machine= 183, calls= 141, page= 0x10000, sys_read= 63, sys_write= 64, sys_exit= 93 };
+enum { machine= 183, calls= 141, page= 0x10000, sysread= 63, syswrite= 64, sysexit= 93 };
 __asm__(".quad 0x10102464c457f, 0, 0x100b70002, 0x4000b0, 64, 0, 0x38004000000000, 2\n"
         ".quad 0x500000001, 0, 0x400000, 0, 0x4000, 0x4000, 0x10000\n"
         ".quad 0x600000001, 0, 0x10000000, 0, 0, 0x10000000, 0x10000\n"
@@ -144,8 +144,8 @@ static void mark(sec *s) {
    u8 *name= g->names[r->sym->name];
    const u32 size= length(name);
    name[size - 1]= '\n';
-   sys(sys_write, 2, name, size);
-   sys(sys_exit, 1, 0, 0);
+   sys(syswrite, 2, name, size);
+   sys(sysexit, 1, 0, 0);
   }
   sec *t= r->to= y->sec;
   if(!(t->flags & merge) || t->align > t->step) {
@@ -255,7 +255,7 @@ static void patch(u8 *out, u64 at, u64 to, u32 kind) {
  u32 segs= 3, kept= 0;
  for(u32 i= 1; i < count; ++i) g->named[slot(names[i])]= i, segs+= names[i][0] == '-';
  u8 *end= g->in;
- for(long n; (n= sys(sys_read, 0, end, 1 << 26)); end+= n);
+ for(long n; (n= sys(sysread, 0, end, 1 << 26)); end+= n);
  for(u8 *in= g->in; in < end;) in= load(in);
  u64 name= 0x74726174735f;
  const sym *entry= g->defs[slot((u8 *)&name)];
@@ -303,6 +303,6 @@ static void patch(u8 *out, u64 at, u64 to, u32 kind) {
   copy(out, s->data, s->size);
   for(const rel *r= s->rels; r < s->rels + s->count; ++r) patch(out + r->off, s->addr + r->off, r->to->addr + r->add, r->kind);
  }
- sys(sys_write, 1, g->out, l->off + l->filesize);
- sys(sys_exit, 0, 0, 0);
+ sys(syswrite, 1, g->out, l->off + l->filesize);
+ sys(sysexit, 0, 0, 0);
 }

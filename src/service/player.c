@@ -1,13 +1,93 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../audio.h"
-#include "../protocol/filters.h"
-#include "clock.h"
-#include "json.h"
-#include "log.h"
-#include "metrics.h"
-#include "service.h"
-#include "voice.h"
-#include <stddefer.h>
+#include "service/service.h"
+typedef struct field {
+ const char *name;
+ uz at;
+ double min, max;
+ float normal;
+} field;
+#define is(member) offsetof(fltset, member)
+static const field fields[nflt][9]= {
+[lowflt]= {{"smoothing", is(smoothing), .normal= 20}},
+[verbflt]= {{"mix", is(reverb.mix), 0, 1, .25f}, {"decay", is(reverb.decay), .1, 10, 1.5f}, {"damping", is(reverb.damping), 0, 1, .5f}},
+[mixflt]= {{"leftToLeft", is(channelmix.ll), 0, 1, 1},
+           {"leftToRight", is(channelmix.lr), 0, 1, 0},
+           {"rightToLeft", is(channelmix.rl), 0, 1, 0},
+           {"rightToRight", is(channelmix.rr), 0, 1, 1}},
+[rotflt]= {{"rotationHz", is(rotation), .normal= 0}},
+[distflt]= {{"sinOffset", is(distortion.sinoffset), .normal= 0},
+            {"sinScale", is(distortion.sinscale), .normal= 1},
+            {"cosOffset", is(distortion.cosoffset), .normal= 0},
+            {"cosScale", is(distortion.cosscale), .normal= 1},
+            {"tanOffset", is(distortion.tanoffset), .normal= 0},
+            {"tanScale", is(distortion.tanscale), .normal= 1},
+            {"offset", is(distortion.offset), .normal= 0},
+            {"scale", is(distortion.scale), .normal= 1}},
+[vibflt]= {{"frequency", is(vibrato.frequency), 0, 14, 2}, {"depth", is(vibrato.depth), 0, 1, .5f}},
+[tremflt]= {{"frequency", is(tremolo.frequency), .normal= 2}, {"depth", is(tremolo.depth), 0, 1, .5f}},
+[timeflt]= {{"speed", is(timescale.speed), .normal= 1}, {"pitch", is(timescale.pitch), .normal= 1}, {"rate", is(timescale.rate), .normal= 1}},
+};
+static float *slot(const fltset *v, const field *f) { return (float *)((char *)(uptr)v + f->at); }
+static bool number(const jval *value, double min, double max, float *out) {
+ const double n= jnum(value);
+ const bool ok= jisnum(value) && (min >= max || (n >= min && n <= max));
+ if(ok) *out= (float)n;
+ return ok;
+}
+static fltset fltnone(void) {
+ fltset v= {};
+ for(uz id= 0; id < nflt; ++id)
+  for(const field *f= fields[id]; f->name; ++f) *slot(&v, f)= f->normal;
+ return v;
+}
+static const char *readflt(const jval *filters, unsigned allowed, fltset *out) {
+ static const char bad[]= "invalid filters";
+ *out= fltnone();
+ if(!jisobj(filters)) return bad;
+ for(uz id= 0; id < nflt; ++id) {
+  const jval *value= jget(filters, fltnames[id]);
+  jval *entry;
+  uz i, n;
+  if(value && !(allowed & 1U << id)) return "player patch sets a disabled filter";
+  if(!value || jisnull(value)) continue;
+  if(id == eqflt ? !jisarr(value) : !jisobj(value)) return bad;
+  jarreach(value, i, n, entry) {
+   const jval *band= jget(entry, "band"), *gain= jget(entry, "gain");
+   if(!jisuint(band) || juintv(band) >= eqbands || (gain && !number(gain, -0.25, 1, &out->gains[juintv(band)]))) return bad;
+  }
+  for(const field *f= fields[id]; f->name; ++f) {
+   const jval *given= jget(value, f->name);
+   if(given && !number(given, f->min, f->max, slot(out, f))) return bad;
+  }
+  out->present|= 1U << id;
+ }
+ if(out->reverb.mix <= 0) out->present&= ~(1U << verbflt);
+ const fxtime t= out->timescale;
+ const float step= t.pitch * t.rate, tempo= t.speed / t.pitch;
+ const bool moving= out->vibrato.frequency > 0 && out->tremolo.frequency > 0;
+ return moving && t.speed > 0 && t.pitch > 0 && step >= .25f && step <= 4 && tempo >= .25f && tempo <= 4 ? nullptr : bad;
+}
+void addflt(json *b, const fltset *v) {
+ const char *comma= "";
+ add(b, "{");
+ for(uz id= 0; id < nflt; ++id) {
+  const char *inner= "";
+  if(!(v->present & 1U << id)) continue;
+  add(b, "%s\"%s\":%s", comma, fltnames[id], id == eqflt ? "[" : "{");
+  for(uz i= 0; id == eqflt && i < eqbands; ++i) {
+   if(v->gains[i] == 0) continue;
+   add(b, "%s{\"band\":%zu,\"gain\":%.9g}", inner, i, (double)v->gains[i]);
+   inner= ",";
+  }
+  for(const field *f= fields[id]; f->name; ++f) {
+   add(b, "%s\"%s\":%.9g", inner, f->name, (double)*slot(v, f));
+   inner= ",";
+  }
+  add(b, id == eqflt ? "]" : "}");
+  comma= ",";
+ }
+ add(b, "}");
+}
 player *plrfind(Service *s, const sess *c, strview guild) {
  player *p= s->players;
  while(p && (p->owner != c || !p->now || !textis(guild, p->now->guild))) p= p->next;
@@ -20,9 +100,9 @@ void plrdrop(player *p, bool announce) {
  p->lyrics= nullptr;
  deckstop(p->deck, announce);
 }
-static void addstate(json *b, const plr *p, int64_t at) {
- add(b, "{\"connected\":%s,\"ready\":%s,\"encrypting\":%s,\"ping\":%" PRId64 ",\"position\":%" PRId64 ",\"time\":%" PRId64, yes(p->status.ready), yes(p->status.ready),
-     yes(p->status.waitdave), p->status.pingms, p->posms, at);
+static void addstate(json *b, const plr *p, i64 at) {
+ add(b, "{\"connected\":%s,\"ready\":%s,\"encrypting\":%s,\"ping\":%ld,\"position\":%ld,\"time\":%ld", yes(p->status.ready), yes(p->status.ready), yes(p->status.waitdave),
+     p->status.pingms, p->posms, at);
 }
 void addplr(json *b, const plr *p) {
  const vstate *v= p->voice ? p->voice : &(const vstate){};
@@ -46,7 +126,7 @@ void addplr(json *b, const plr *p) {
  pair(b, "token", v->token);
  add(b, "},\"volume\":%d}", p->volume);
 }
-static void pushstate(Service *s, const player *p, int64_t sentat, int64_t at) {
+static void pushstate(Service *s, const player *p, i64 sentat, i64 at) {
  const plr *now= p->now;
  if(!now || !p->owner || !p->owner->connid) return;
  json b= {};
@@ -54,7 +134,7 @@ static void pushstate(Service *s, const player *p, int64_t sentat, int64_t at) {
  addstate(&b, now, at);
  if(sentat) {
   const double rate= now->paused || !now->playing ? 0 : now->filters.present & 1U << timeflt ? (double)now->filters.timescale.speed * (double)now->filters.timescale.rate : 1;
-  add(&b, ",\"sentAt\":%" PRId64 ",\"rate\":%.9g", sentat, rate);
+  add(&b, ",\"sentAt\":%ld,\"rate\":%.9g", sentat, rate);
  }
  add(&b, "}}");
  deliver(s, p->owner, &b);
@@ -91,7 +171,7 @@ static bool settrack(plr *p, jval *track) {
  if(view) plrtrack(p, view, jsonfield(track, "audioTrackId"));
  return view;
 }
-static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_t now) {
+static const char *apply(const Service *s, plr *p, jval *root, bool keep, i64 now) {
  static const char bad[]= "invalid player patch";
  jval *track= jget(root, "track"), *encoded= jget(track, "encoded"), *voice= jget(root, "voice");
  jval *position= jget(root, "position"), *end= jget(root, "endTime"), *userdata= jget(track, "userData"), *filters= jget(root, "filters");
@@ -123,7 +203,7 @@ static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_
  if(p->track && end) p->endms= jintv(end);
  if(position && (p->track || !swap)) {
   const trackref *t= p->track ? &p->track->view : nullptr;
-  const int64_t at= jintv(position);
+  const i64 at= jintv(position);
   if(!jisint(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->lenms > 0 && at > t->lenms) : at > 0)) return "position is outside the track";
   if(t) {
    ++p->seekgen;
@@ -136,7 +216,7 @@ static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_
 const char *plrpatch(Service *s, sess *c, player **at, strview guild, jdoc *doc, bool keep) {
  defer jfree(doc);
  jval *root= jroot(doc);
- const int64_t now= monoms();
+ const i64 now= monoms();
  const plr *old= *at ? (*at)->now : nullptr;
  plr fresh= {.volume= 100, .fltfade= -1, .seekfade= -1, .pausefade= -1, .status.pingms= -1, .filters= fltnone()};
  textcopyz(fresh.guild, guild);
@@ -160,7 +240,7 @@ const char *plrpatch(Service *s, sess *c, player **at, strview guild, jdoc *doc,
  *at= plrcommit(s, c, *at, next);
  return nullptr;
 }
-static void logtrack(loglevel level, const char *action, const plr *p, const char *detail, int64_t ms) {
+static void logtrack(loglevel level, const char *action, const plr *p, const char *detail, i64 ms) {
  const trackref *t= &p->track->view;
  const strview text= detail ? textfrom(detail) : t->srcname;
  logline(level, "player", "%s · %s · %.*s%s%.*s%s%s", action, p->guild, (int)t->title.size, t->title.data, text.size ? " · " : "", (int)text.size, text.data, ms ? " · " : "",
@@ -185,20 +265,18 @@ static void addevent(json *b, const char *type, const deckevent *e) {
  const plr *who= e->who;
  trackref track= who->track->view;
  track.posms= e->posms;
- add(b, "{\"op\":\"event\",\"type\":\"%s\",\"guildId\":\"%s\",\"instance\":%" PRIu64 ",\"track\":", type, who->guild, who->trackgen);
+ add(b, "{\"op\":\"event\",\"type\":\"%s\",\"guildId\":\"%s\",\"instance\":%lu,\"track\":", type, who->guild, who->trackgen);
  puttrack(b, &track, (strview){}, false, who->userdata);
 }
 static double level(float value) { return round(fmin((double)value, 1) * 1000) / 1000; }
-static void addvalues(json *b, const char *key, const float *values, size_t n) {
+static void addvalues(json *b, const char *key, const float *values, uz n) {
  add(b, "\"%s\":[", key);
- for(size_t i= 0; i < n; ++i) add(b, "%s%g", i ? "," : "", level(values[i]));
+ for(uz i= 0; i < n; ++i) add(b, "%s%g", i ? "," : "", level(values[i]));
  add(b, "]");
 }
 static void addlevels(json *b, const deckevent *e) {
  const metersnap *m= &e->levels;
- add(b,
-     "{\"op\":\"event\",\"type\":\"AudioLevelsEvent\",\"guildId\":\"%s\",\"position\":%" PRId64
-     ",\"rms\":{\"left\":%g,\"right\":%g},\"peak\":{\"left\":%g,\"right\":%g},\"envelope\":{",
+ add(b, "{\"op\":\"event\",\"type\":\"AudioLevelsEvent\",\"guildId\":\"%s\",\"position\":%ld,\"rms\":{\"left\":%g,\"right\":%g},\"peak\":{\"left\":%g,\"right\":%g},\"envelope\":{",
      e->who->guild, e->posms, level(m->rms[0]), level(m->rms[1]), level(m->maxpeak[0]), level(m->maxpeak[1]));
  addvalues(b, "left", m->envelope[0], envbins);
  add(b, ",");
@@ -210,7 +288,7 @@ static void addlevels(json *b, const deckevent *e) {
  add(b, "}}");
 }
 static const char *howbad(const deckevent *e) { return e->code == nosource || e->code == badmedia ? "suspicious" : "common"; }
-static void onstate(Service *s, player *p, const deckevent *e, bool current, int64_t now) {
+static void onstate(Service *s, player *p, const deckevent *e, bool current, i64 now) {
  const plr *who= e->who;
  plr *live= p->now;
  const bool wired= live && live->vgen == who->vgen;
@@ -231,7 +309,7 @@ static void onstate(Service *s, player *p, const deckevent *e, bool current, int
  if(current) live->posms= e->posms;
  pushstate(s, p, p->sentat, e->kind == plrupdate ? e->sentat : wallms());
 }
-static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
+static void onevent(Service *s, player *p, const deckevent *e, i64 now) {
  static const char *const reasons[]= {[enddone]= "finished", [endswap]= "replaced", [endstop]= "stopped", [endfailed]= "loadFailed"};
  const plr *who= e->who;
  plr *live= p->now;
@@ -280,8 +358,8 @@ static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
  }
  deliver(s, p->owner, &b);
 }
-void plrstick(Service *s, int64_t now) {
- atomic_store_explicit(&s->events, false, memory_order_release);
+void plrstick(Service *s, i64 now) {
+ astore(&s->events, false, rel);
  for(player **at= &s->players; *at;) {
   player *p= *at;
   const bool over= !p->deck || deckdone(p->deck);

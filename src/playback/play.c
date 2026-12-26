@@ -1,28 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../audio.h"
-#include "log.h"
-#include "state.h"
-#include <inttypes.h>
-#include <stdio.h>
-#include <string.h>
+#include "service/service.h"
 static void report(Deck *d, bool playing) {
  d->reportms= playing ? monoms() : 0;
  deckemit(d, &(deckevent){.kind= plrupdate, .posms= d->pos, .sentat= wallms(), .playing= playing, .status= d->status});
 }
 static void stutter(const Deck *d, stutlog s) {
  if(!s.count) return;
- const int64_t from= s.posms / 1000, to= s.endms / 1000;
+ const i64 from= s.posms / 1000, to= s.endms / 1000;
  char count[24]= "", range[32]= "";
- if(s.count > 1) snprintf(count, sizeof(count), " %" PRIu64 "x", s.count);
- if(to != from) snprintf(range, sizeof(range), "...%" PRId64 ":%02" PRId64, to / 60, to % 60);
- logline(logwarn, "player", "stutter%s · %s · %" PRId64 ":%02" PRId64 "%s · %s%s", count, d->now->guild, from / 60, from % 60, range, s.count > 1 ? "max " : "",
-         logms(s.maxms).text);
+ if(s.count > 1) snprintf(count, sizeof(count), " %lux", s.count);
+ if(to != from) snprintf(range, sizeof(range), "...%ld:%02ld", to / 60, to % 60);
+ logline(logwarn, "player", "stutter%s · %s · %ld:%02ld%s · %s%s", count, d->now->guild, from / 60, from % 60, range, s.count > 1 ? "max " : "", logms(s.maxms).text);
 }
-static void seekat(Deck *d, int64_t ms) {
+static void seekat(Deck *d, i64 ms) {
  vclear(d->voice);
  d->meterms= 0;
  d->startms= d->tailms= d->pos= ms;
- atomic_store_explicit(&d->sentms, ms, memory_order_release);
+ astore(&d->sentms, ms, rel);
 }
 static void drop(Deck *d) {
  seekat(d, d->pos);
@@ -53,7 +47,7 @@ static void fail(Deck *d, mstatus code, const char *why) {
 }
 static void tune(Deck *d, const plr *old) {
  const plr *p= d->now;
- if(p->fltfade >= 0) pipeease(d->pipe, ((uint32_t)p->fltfade + framems - 1) / framems);
+ if(p->fltfade >= 0) pipeease(d->pipe, ((u32)p->fltfade + framems - 1) / framems);
  pipevol(d->pipe, p->volume);
  if(p->bitrate) piperate(d->pipe, p->bitrate);
  levelson(d->pipe, p->audiolevels);
@@ -68,7 +62,7 @@ static void load(Deck *d) {
   d->eof= true;
   return;
  }
- uint32_t format= 0;
+ u32 format= 0;
  for(int left= 3; !d->pipe;) {
   const char *why= "could not load the source";
   mediain *input;
@@ -87,7 +81,7 @@ static void load(Deck *d) {
 }
 static void seek(Deck *d) {
  const plr *p= d->now;
- const int64_t from= d->pos, to= p->seekto;
+ const i64 from= d->pos, to= p->seekto;
  const char *why= "unable to seek";
  mstatus rc= mediaok;
  d->lostms= -1;
@@ -96,13 +90,13 @@ static void seek(Deck *d) {
  d->done= false;
  d->eof= to && to == p->track->view.lenms;
  if(d->pipe && !d->eof) {
-  const int64_t begun= monoms();
+  const i64 begun= monoms();
   rc= pipeseek(d->pipe, to, &why);
-  const int64_t ms= monoms() - begun;
+  const i64 ms= monoms() - begun;
   if(gaveup(&d->cancel)) return;
   if(ms >= 450 || rc != mediaok)
-   logline(logwarn, "player", "%s · %s · %" PRId64 ":%02" PRId64 " → %" PRId64 ":%02" PRId64 "%s · %s", rc == mediaok ? "slow seek" : "seek", p->guild, from / 60000,
-           from / 1000 % 60, to / 60000, to / 1000 % 60, rc == mediaok ? "" : " · failed", logms(ms).text);
+   logline(logwarn, "player", "%s · %s · %ld:%02ld → %ld:%02ld%s · %s", rc == mediaok ? "slow seek" : "seek", p->guild, from / 60000, from / 1000 % 60, to / 60000, to / 1000 % 60,
+           rc == mediaok ? "" : " · failed", logms(ms).text);
  }
  if(rc == mediaok) deckemit(d, &(deckevent){.kind= seekev, .posms= d->pos});
  else fail(d, rc, why);
@@ -121,11 +115,11 @@ static void rewire(Deck *d) {
  if(p->voice) vdial(d->voice, textfrom(d->user), p->guild, p->voice);
  else vhangup(d->voice);
 }
-static int64_t endof(const frameview *f) { return (int64_t)(f->samplepos / (pcmrate / 1000)) + framems; }
+static i64 endof(const frameview *f) { return (i64)(f->samplepos / (pcmrate / 1000)) + framems; }
 static bool fade(Deck *d, unsigned ms) {
  const int tail= vtail(d->voice);
  const char *why;
- int64_t end= d->tailms;
+ i64 end= d->tailms;
  if(!tail) return false;
  if(tail > 1) {
   piperamp(d->pipe, ms, false);
@@ -156,9 +150,9 @@ void deckapply(Deck *d, plr *next) {
   d->done= false;
   seekat(d, next->posms);
  }
- mtx_lock(&d->lock);
+ mlock(&d->lock);
  d->now= next;
- mtx_unlock(&d->lock);
+ munlock(&d->lock);
  if(rewired) rewire(d);
  if(d->pipe) tune(d, old);
  if(d->pipe && !next->paused && (faded || waspaused)) piperamp(d->pipe, ramp, true);
@@ -168,16 +162,16 @@ void deckapply(Deck *d, plr *next) {
  if(next->paused && !waspaused && d->started) report(d, false);
  plrfree(old);
 }
-static void countmin(Deck *d, const vstat *s, int64_t now) {
+static void countmin(Deck *d, const vstat *s, i64 now) {
  d->steady&= !d->now->paused && d->pipe && s->status.ready && !s->status.waitdave;
  if(now - d->minuteat < 60000) return;
- atomic_store_explicit(&d->minute, d->steady ? (s->sent - d->minsent) << 32 | (s->lost - d->minlost) : 0, memory_order_relaxed);
+ astore(&d->minute, d->steady ? (s->sent - d->minsent) << 32 | (s->lost - d->minlost) : 0, relaxed);
  d->minuteat= now;
  d->minsent= s->sent;
  d->minlost= s->lost;
  d->steady= true;
 }
-static void hear(Deck *d, const vstat *s, int64_t now) {
+static void hear(Deck *d, const vstat *s, i64 now) {
  stutter(d, s->stutter);
  countmin(d, s, now);
  if(s->rev != d->vrev) {
@@ -187,9 +181,9 @@ static void hear(Deck *d, const vstat *s, int64_t now) {
  }
  if(s->endms < 0 || s->endms == d->pos) return;
  d->pos= s->endms;
- atomic_store_explicit(&d->sentms, d->pos, memory_order_release);
- int_fast64_t line= atomic_load_explicit(&d->lrcms, memory_order_relaxed);
- if(d->pos >= line && atomic_compare_exchange_strong_explicit(&d->lrcms, &line, INT64_MAX, memory_order_relaxed, memory_order_relaxed)) svcwake(d->service);
+ astore(&d->sentms, d->pos, rel);
+ i64 line= aload(&d->lrcms, relaxed);
+ if(d->pos >= line && acas(&d->lrcms, &line, i64max, relaxed, relaxed)) svcwake(d->service);
  if(d->meterms && d->pos >= d->meterms) {
   d->meterms= 0;
   deckemit(d, &(deckevent){.kind= levelev, .posms= d->pos, .levels= *d->meter});
@@ -220,7 +214,7 @@ static bool fetch(Deck *d) {
 }
 bool deckstep(Deck *d) {
  const vstat s= vstats(d->voice);
- const int64_t now= monoms();
+ const i64 now= monoms();
  hear(d, &s, now);
  const plr *p= d->now;
  if(d->later) return (!s.status.ready || !s.queued) && (deckapply(d, d->later), true);
@@ -235,10 +229,10 @@ bool deckstep(Deck *d) {
   finish(d, enddone);
   return true;
  }
- atomic_store_explicit(&d->waiting, d->started ? now : 0, memory_order_relaxed);
- size_t left= s.room;
+ astore(&d->waiting, d->started ? now : 0, relaxed);
+ uz left= s.room;
  while(left && fetch(d)) --left;
- atomic_store_explicit(&d->waiting, 0, memory_order_relaxed);
+ astore(&d->waiting, 0, relaxed);
  return left;
 }
 void deckclose(Deck *d) {

@@ -1,9 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../media/fetch/catalog.h"
-#include "clock.h"
-#include "log.h"
-#include "metrics.h"
-#include "service.h"
+#include "service/service.h"
+static int worker(void *data) {
+ Service *s= data;
+ mlock(&s->lock);
+ for(;;) {
+  struct timespec until;
+  tsget(&until, utc);
+  until.sec+= 5;
+  ++s->idle;
+  while(!s->todo && cndtill(&s->ready, &s->lock, &until) == thok) {}
+  --s->idle;
+  if(!s->todo) break;
+  job *j= s->todo;
+  s->todo= j->next;
+  --s->queued;
+  ++s->active;
+  munlock(&s->lock);
+  j->work(j);
+  mlock(&s->lock);
+  --s->active;
+  j->next= s->finished;
+  s->finished= j;
+  svcwake(s);
+ }
+ --s->threads;
+ munlock(&s->lock);
+ return 0;
+}
+void jobadd(Service *s, job *j) {
+ mlock(&s->lock);
+ if(s->todo) s->last->next= j;
+ else s->todo= j;
+ s->last= j;
+ thrd thread;
+ if(++s->queued > s->idle && s->threads < 64) {
+  thnew(&thread, worker, s);
+  thfree(thread);
+  ++s->threads;
+ }
+ munlock(&s->lock);
+ cndwake(&s->ready);
+}
+void jobsend(Service *s) {
+ mlock(&s->lock);
+ job *j= s->finished;
+ s->finished= nullptr;
+ munlock(&s->lock);
+ while(j) {
+  job *next= j->next;
+  j->done(j);
+  j= next;
+ }
+}
 typedef struct loadjob {
  job job;
  Service *service;
@@ -13,9 +61,9 @@ typedef struct loadjob {
  const char *why;
  mstatus status;
  stopflag cancel;
- int64_t begun;
+ i64 begun;
  bool ran;
- size_t size;
+ uz size;
  char id[];
 } loadjob;
 static void addinfo(json *b, const results *load) {
@@ -27,11 +75,11 @@ static void addinfo(json *b, const results *load) {
  add(b, "\"collection\":{\"sourceName\":");
  quote(b, c->srcname);
  add(b, ",\"loadedTracks\":%zu", load->count);
- for(size_t i= 0; i < _Countof(fields); ++i)
+ for(uz i= 0; i < countof(fields); ++i)
   if(fields[i].value.size) pair(b, fields[i].key, fields[i].value);
- if(c->hastotal) add(b, ",\"totalTracks\":%" PRIu64, c->alltracks);
+ if(c->hastotal) add(b, ",\"totalTracks\":%lu", c->alltracks);
  add(b, ",\"partial\":%s", yes(load->partial));
- if(c->haslen) add(b, ",\"loadedDurationMs\":%" PRIu64, c->knownms);
+ if(c->haslen) add(b, ",\"loadedDurationMs\":%lu", c->knownms);
  add(b, "}");
 }
 static void addload(json *b, const results *load) {
@@ -55,7 +103,7 @@ static void addload(json *b, const results *load) {
  } else {
   add(b, "{\"loadType\":\"search\",\"data\":[");
  }
- for(size_t i= 0; i < load->count; ++i) {
+ for(uz i= 0; i < load->count; ++i) {
   if(i) add(b, ",");
   puttrack(b, &load->tracks[i], (strview){}, false, (strview){});
  }
@@ -88,7 +136,7 @@ static void work(job *j) {
 }
 static void done(job *j) {
  loadjob *l= (loadjob *)j;
- const int64_t ms= monoms() - l->begun;
+ const i64 ms= monoms() - l->begun;
  const bool empty= l->status == nomatch || l->status == nosource;
  json b= {};
  ++*(l->ran ? &l->service->processed : &l->service->skipped);

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sources.h"
-#include <stdio.h>
+#include "sources/sources.h"
 static token access, hash;
 static bool findaccess(src *s, char *out) { return scrape(s, "https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT", "\"accessToken\":\"", "\"", out, tokenmax); }
 static bool findhash(src *s, char *out) {
@@ -27,7 +26,7 @@ static bool findhash(src *s, char *out) {
 }
 static void embedsong(src *s, jval *t, strview id, strview artwork) {
  char names[1024], uri[96];
- size_t used= 0, i, n;
+ uz used= 0, i, n;
  jval *artist;
  if(!jistrue(jget(t, "isPlayable"))) return;
  jarreach(jget(t, "artists"), i, n, artist) addname(names, &used, jsonfield(artist, "name"));
@@ -61,7 +60,7 @@ bool spotload(src *s, strview id) {
  const strview artwork= biggest(dig(entity, "visualIdentity", "image"), "maxWidth");
  begin(s, track ? loadtrack : loadlist);
  if(track) embedsong(s, entity, id, artwork);
- size_t i, n;
+ uz i, n;
  jarreach(items, i, n, item) {
   strview uri= jsonfield(item, "uri");
   if(track || !texttake(&uri, "spotify:track:") || s->list->count == listmax) continue;
@@ -76,7 +75,7 @@ bool spotload(src *s, strview id) {
 }
 static void song(src *s, jval *t) {
  char names[1024], uri[96];
- size_t used= 0, i, n;
+ uz used= 0, i, n;
  jval *artist;
  const strview id= jsonfield(t, "id");
  if(!textis(jsonfield(t, "__typename"), "Track")) return;
@@ -108,7 +107,7 @@ bool spotfind(src *s, strview query) {
   if(!doc && (code == 401 || code == 403) && !renew) renew= true;
   else if(!doc && code == 412 && !rehash) rehash= true;
   else {
-   size_t i, n;
+   uz i, n;
    jval *item;
    jarreach(dig(jroot(doc), "data", "searchV2", "tracksV2", "items"), i, n, item) song(s, dig(item, "item", "data"));
    jfree(doc);
@@ -122,8 +121,8 @@ strview spotisrc(strview id, stopflag *cancel, char isrc[13]) {
  src s= {.entry= &allsrc[1], .cancel= cancel, .until= monoms() + 5000, .why= &why};
  char bearer[tokenmax + 1], url[128], header[tokenmax + 32];
  unsigned _BitInt(128) gid= 0;
- for(size_t i= 0; i < id.size; ++i) gid= gid * 62 + (unsigned)(strchr(digits, id.data[i]) - digits);
- snprintf(url, sizeof(url), "https://spclient.wg.spotify.com/metadata/4/track/%016" PRIx64 "%016" PRIx64, (uint64_t)(gid >> 64), (uint64_t)gid);
+ for(uz i= 0; i < id.size; ++i) gid= gid * 62 + (unsigned)(strchr(digits, id.data[i]) - digits);
+ snprintf(url, sizeof(url), "https://spclient.wg.spotify.com/metadata/4/track/%016lx%016lx", (u64)(gid >> 64), (u64)gid);
  jdoc *doc= nullptr;
  long code;
  for(int tries= 0; !doc && tries < 2 && tokenget(&s, &access, tries, bearer, findaccess); ++tries) {

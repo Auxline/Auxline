@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sources.h"
-#include <stdio.h>
+#include "sources/sources.h"
 static token bearer;
 static bool find(src *s, char *out) {
  char name[256], url[320];
@@ -27,9 +26,9 @@ static strview artwork(jval *attributes, char out[1024]) {
  snprintf(out, 1024, "%.*s600x600%.*s", (int)(url.size - tail.size - 7), url.data, (int)tail.size, tail.data);
  return textfrom(out);
 }
-static void songs(src *s, jval *items, size_t max) {
+static void songs(src *s, jval *items, uz max) {
  char art[1024];
- size_t i, n;
+ uz i, n;
  jval *item;
  jarreach(items, i, n, item) {
   jval *a= jget(item, "attributes");
@@ -69,7 +68,7 @@ bool appleload(src *s, strview id) {
 }
 bool applefind(src *s, strview query) {
  char url[2048];
- size_t n= (size_t)snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/us/search?types=songs&limit=%zu&term=", searchmax < 25 ? searchmax : 25);
+ uz n= (uz)snprintf(url, sizeof(url), "https://amp-api.music.apple.com/v1/catalog/us/search?types=songs&limit=%zu&term=", searchmax < 25 ? searchmax : 25);
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc= ask(s, url);
  songs(s, dig(jroot(doc), "results", "songs", "data"), searchmax);
