@@ -27,7 +27,7 @@ typedef struct player {
  struct livelrc *lyrics;
  int64_t sentat, lostms;
  uint64_t played, sought;
- bool advance, ready, lost;
+ bool ready, lost;
 } player;
 typedef struct Service {
  const config *config;

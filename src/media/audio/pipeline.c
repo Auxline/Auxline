@@ -80,10 +80,7 @@ struct mediapipe {
  const mediainfo *info;
  opusrx *decoder;
  opustx *encoder;
- struct spare {
-  uint8_t packet[opusmost];
-  effects from, to;
- } *spare;
+ struct spare { effects from, to; } *spare;
  struct past {
   uint8_t *data;
   uint32_t size, cap;
@@ -103,6 +100,7 @@ struct mediapipe {
  bool queued, primed, draining, eof, cut, pass, passing;
 };
 static thread_local float frame[mixlen], work[5760 * 2];
+static thread_local uint8_t opus[opusmost];
 static uint64_t atms(int64_t ms) { return (uint64_t)ms * (pcmrate / 1000); }
 static bool dry(const mediapipe *p) {
  const effects *fx= &p->fx;
@@ -157,14 +155,13 @@ static void freepcm(mediapipe *p) {
 }
 static void pcmzero(mediapipe *p) {
  const mediainfo *info= p->info;
- if(p->spare) {
+ if(p->encoder) {
   if(p->decoder) opusback(p->decoder);
   opusreset(p->encoder);
   return;
  }
  p->decoder= info->codec == codecopus ? opusdec((uint8_t)info->channels, info->gain) : nullptr;
  p->encoder= opusenc(p->bitrate);
- p->spare= malloc(sizeof(*p->spare));
 }
 static void copyfx(const mediapipe *p, effects *to, const effects *from) {
  *to= *from;
@@ -174,7 +171,8 @@ static void copyfx(const mediapipe *p, effects *to, const effects *from) {
 }
 static void startfade(mediapipe *p) {
  if(!p->primed || !p->fade || p->queued || p->fading == p->fade) return;
- if(!p->spare) pcmzero(p);
+ if(!p->encoder) pcmzero(p);
+ if(!p->spare) p->spare= malloc(sizeof(*p->spare));
  copyfx(p, p->fading ? &p->spare->to : &p->spare->from, &p->fx);
  p->queued= p->fading;
  if(!p->fading) p->fading= p->fade;
@@ -183,7 +181,10 @@ static void eat(mediapipe *p, size_t frames) {
  if(frames > p->have) frames= p->have;
  p->at+= frames;
  p->have-= frames;
- if(!p->have) p->at= 0;
+ if(p->have) return;
+ free(p->pending);
+ p->pending= nullptr;
+ p->at= p->cap= 0;
 }
 static void push(mediapipe *p, const float *samples, size_t frames) {
  if((p->at + p->have + frames) * 2 > p->cap) {
@@ -414,9 +415,11 @@ static void crossfade(mediapipe *p, float *pcm) {
   copyfx(p, &p->spare->from, &p->spare->to);
   p->queued= false;
   p->fading= p->fade;
- } else if(p->fx.reverb.mix == 0) {
-  droptapes(p);
+  return;
  }
+ free(p->spare);
+ p->spare= nullptr;
+ if(p->fx.reverb.mix == 0) droptapes(p);
 }
 void piperamp(mediapipe *p, unsigned ms, bool in) {
  ramp *r= &p->ramp;
@@ -467,9 +470,9 @@ mstatus pipenext(mediapipe *p, frameview *out, const char **why) {
  else run(&p->fx, pcm);
  p->primed= true;
  runramp(&p->ramp, pcm);
- const int size= encopus(p->encoder, pcm, p->spare->packet);
+ const int size= encopus(p->encoder, pcm, opus);
  meterpush(&p->meter, pcm);
- *out= (frameview){.data= p->spare->packet, .size= (size_t)size, .samplepos= pos};
+ *out= (frameview){.data= opus, .size= (size_t)size, .samplepos= pos};
  if(stretched) return mediaok;
  eat(p, framelen);
  p->pos+= framelen;

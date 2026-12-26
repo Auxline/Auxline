@@ -25,13 +25,12 @@ typedef struct plr {
  fltset filters;
  trackdata *track;
  vstate *voice;
- strview userdata, next;
+ strview userdata;
  uint64_t trackgen, srcrev, vgen, seekgen, pausegen;
  int64_t posms, seekto, endms, playms, seekms;
  vstatus status;
 } plr;
 [[nodiscard]] plr *plrclone(const plr *p);
 void plrfree(plr *p);
-void plrtext(strview *to, strview from);
 void plrtrack(plr *p, const trackref *track, strview encoded, strview dub);
 void plrvoice(plr *p, const vstate *voice);

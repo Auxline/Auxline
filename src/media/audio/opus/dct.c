@@ -2,148 +2,129 @@
 #include "celt.h"
 #include "../vec.h"
 #include <math.h>
-enum { fftn= 960 / 2, minhalf= 60 };
-struct iq { float r, i; };
-static struct iq phase[2 * fftn - minhalf], twiddle[9], twiddles[fftn - 15];
-static struct iq root(int j) {
- double t= 2 * 3.1415926535897932384626 * j / (double)fftn;
- return (struct iq){(float)cos(t), (float)sin(t)};
-}
+enum { minhalf= 60 };
+typedef float wave[2][960];
+typedef struct pair { f8 r, i; } pair;
+static wave phase, turns;
+static float third[2][5][2];
 static void dctinit(void) {
- for(int j= 0; j < 9; j++) twiddle[j]= root(j * 32);
- const int last= fftn / 2;
- struct iq *roots= twiddles + last - 15;
- for(int j= 0; j < last; ++j) roots[j]= root(j);
- for(int m= 15, step= fftn / 30; m < last; m*= 2, step>>= 1)
-  for(int j= 0; j < m; ++j) twiddles[m - 15 + j]= roots[j * step];
- for(int n= 2 * minhalf; n <= 960; n*= 2)
-  for(int j= 0; j < n / 2; j++) {
-   double t= 3.1415926535897932384626 * (j + .125) / n;
-   phase[n / 2 - minhalf + j]= (struct iq){(float)cos(t), (float)sin(t)};
+ for(int m= 15, at= 0; m <= 240; at+= (m + 7) & ~7, m*= 4)
+  for(int k= 0; k < 3 * m; k++) {
+   const double t= 2 * M_PI * (k / m + 1) * (k % m) / (4 * m);
+   turns[0][k / m * 320 + at + k % m]= (float)cos(t);
+   turns[1][k / m * 320 + at + k % m]= (float)sin(t);
+  }
+ for(int k= 0; k < 10; k++) {
+  const double t= 2 * M_PI * (k / 5 + 1) * (k % 5) / 15;
+  third[k / 5][k % 5][0]= (float)cos(t);
+  third[k / 5][k % 5][1]= (float)sin(t);
+ }
+ for(int half= minhalf; half <= 480; half*= 2)
+  for(int j= 0; j < half; j++) {
+   const double t= M_PI * (j + .125) / (2 * half);
+   phase[0][half - minhalf + j]= (float)cos(t);
+   phase[1][half - minhalf + j]= (float)sin(t);
   }
 }
-static void fft5(const f8 *xr, const f8 *xi, f8 *yr, f8 *yi) {
- const f8 xre= xr[1] + xr[4], xim= xi[1] + xi[4], yre= xr[2] + xr[3], yim= xi[2] + xi[3];
- const f8 ure= xr[1] - xr[4], uim= xi[1] - xi[4], vre= xr[2] - xr[3], vim= xi[2] - xi[3];
- const f8 fxre= xre * .3090169944f, fxim= xim * .3090169944f;
- const f8 fyre= yre * -.8090169944f, fyim= yim * -.8090169944f;
- const f8 gxre= xre * -.8090169944f, gxim= xim * -.8090169944f;
- const f8 gyre= yre * .3090169944f, gyim= yim * .3090169944f;
- const f8 hure= ure * .9510565163f, huim= uim * .9510565163f;
- const f8 hvre= vre * .5877852523f, hvim= vim * .5877852523f;
- const f8 kure= ure * .5877852523f, kuim= uim * .5877852523f;
- const f8 kvre= vre * .9510565163f, kvim= vim * .9510565163f;
- const f8 fsre= fxre + fyre, fsim= fxim + fyim, gsre= gxre + gyre, gsim= gxim + gyim;
- const f8 fre= xr[0] + fsre, fim= xi[0] + fsim, gre= xr[0] + gsre, gim= xi[0] + gsim;
- const f8 hre= hure + hvre, him= huim + hvim, kre= kure - kvre, kim= kuim - kvim;
- const f8 xyre= xre + yre, xyim= xim + yim;
- yr[0]= xr[0] + xyre;
- yi[0]= xi[0] + xyim;
- yr[1]= fre - him;
- yi[1]= fim + hre;
- yr[4]= fre + him;
- yi[4]= fim - hre;
- yr[2]= gre - kim;
- yi[2]= gim + kre;
- yr[3]= gre + kim;
- yi[3]= gim - kre;
+static pair get(const wave w, long at) { return (pair){load8(w[0] + at), load8(w[1] + at)}; }
+static void put(wave w, long at, pair v) {
+ store8(w[0] + at, v.r);
+ store8(w[1] + at, v.i);
 }
-static void putcol(struct iq (*block)[15], int k, f8 r, f8 i) {
- const f8 low= __builtin_shufflevector(r, i, 0, 8, 1, 9, 2, 10, 3, 11), high= __builtin_shufflevector(r, i, 4, 12, 5, 13, 6, 14, 7, 15);
- for(int l= 0; l < 4; l++) {
-  block[l][k]= (struct iq){low[2 * l], low[2 * l + 1]};
-  block[l + 4][k]= (struct iq){high[2 * l], high[2 * l + 1]};
+static pair add(pair a, pair b) { return (pair){a.r + b.r, a.i + b.i}; }
+static pair sub(pair a, pair b) { return (pair){a.r - b.r, a.i - b.i}; }
+static pair lean(pair a, pair b, float x) { return (pair){a.r + b.r * x, a.i + b.i * x}; }
+static pair turn(pair a, pair b, float x) { return (pair){a.r - b.i * x, a.i + b.r * x}; }
+static pair spin(pair a, pair b) { return (pair){a.r * b.r - a.i * b.i, a.r * b.i + a.i * b.r}; }
+static void turn8(f8 *v) {
+ turn4(v);
+ turn4(v + 4);
+ for(int k= 0; k < 4; k++) {
+  const f8 low= v[k], high= v[k + 4];
+  v[k]= __builtin_shufflevector(low, high, 0, 1, 2, 3, 8, 9, 10, 11);
+  v[k + 4]= __builtin_shufflevector(low, high, 4, 5, 6, 7, 12, 13, 14, 15);
  }
 }
-static void fft15(const struct iq *in, struct iq (*block)[15], int stride) {
- for(int o= 0; o < stride; o+= 8) {
-  f8 xr[15], xi[15], zr[15], zi[15];
-  for(int j= 0; j < 3; j++)
-   for(int t= 0; t < 5; t++) {
-    const f8 x= load8(in + o + (j + 3 * t) * stride), y= load8(in + o + 4 + (j + 3 * t) * stride);
-    xr[j * 5 + t]= __builtin_shufflevector(x, y, 0, 2, 4, 6, 8, 10, 12, 14);
-    xi[j * 5 + t]= __builtin_shufflevector(x, y, 1, 3, 5, 7, 9, 11, 13, 15);
-   }
-  for(int j= 0; j < 3; j++) fft5(xr + j * 5, xi + j * 5, zr + j * 5, zi + j * 5);
-  for(int k= 0; k < 5; k++) {
-   const struct iq wb= twiddle[k], wc= twiddle[2 * k];
-   const f8 are= zr[k], aim= zi[k];
-   const f8 bre= zr[k + 5] * wb.r - zi[k + 5] * wb.i, bim= zr[k + 5] * wb.i + zi[k + 5] * wb.r;
-   const f8 cre= zr[k + 10] * wc.r - zi[k + 10] * wc.i, cim= zr[k + 10] * wc.i + zi[k + 10] * wc.r;
-   const f8 bcre= bre + cre, bcim= bim + cim;
-   const f8 halfr= bcre * .5f, halfi= bcim * .5f;
-   const f8 dre= are - halfr, dim= aim - halfi;
-   const f8 diffr= bre - cre, diffi= bim - cim;
-   const f8 ere= diffr * .8660254038f, eim= diffi * .8660254038f;
-   putcol(block + o, k, are + bcre, aim + bcim);
-   putcol(block + o, k + 5, dre - eim, dim + ere);
-   putcol(block + o, k + 10, dre + eim, dim - ere);
+static void fft5(const pair *x, pair *y) {
+ const pair a= add(x[1], x[4]), b= add(x[2], x[3]), c= sub(x[1], x[4]), d= sub(x[2], x[3]);
+ const pair e= lean(lean(x[0], a, .3090169944f), b, -.8090169944f), f= lean(lean(x[0], a, -.8090169944f), b, .3090169944f);
+ const pair g= lean(c, d, .6180339887f), h= lean(d, c, -.6180339887f);
+ y[0]= add(add(x[0], a), b);
+ y[1]= turn(e, g, .9510565163f);
+ y[2]= turn(f, h, -.9510565163f);
+ y[3]= turn(f, h, .9510565163f);
+ y[4]= turn(e, g, -.9510565163f);
+}
+static void fft15(const wave in, wave out, int at, int stride) {
+ pair x[5], y[3][5], z[16];
+ for(int j= 0; j < 3; j++) {
+  for(int k= 0; k < 5; k++) x[k]= get(in, at + (j + 3 * k) * stride);
+  fft5(x, y[j]);
+ }
+ for(int k= 0; k < 5; k++) {
+  const float *const p= third[0][k], *const q= third[1][k];
+  const pair b= spin(y[1][k], (pair){p[0] - (f8){}, p[1] - (f8){}}), c= spin(y[2][k], (pair){q[0] - (f8){}, q[1] - (f8){}});
+  const pair s= add(b, c), d= sub(b, c), e= lean(y[0][k], s, -.5f);
+  z[k]= add(y[0][k], s);
+  z[k + 5]= turn(e, d, .8660254038f);
+  z[k + 10]= turn(e, d, -.8660254038f);
+ }
+ z[15]= z[14];
+ for(int k= 0; k < 16; k+= 8) {
+  f8 r[8], i[8];
+  for(int l= 0; l < 8; l++) {
+   r[l]= z[k + l].r;
+   i[l]= z[k + l].i;
   }
+  turn8(r);
+  turn8(i);
+  for(int l= 0; l < 8; l++) put(out, (at + l) * 16 + k, (pair){r[l], i[l]});
  }
 }
-static f8 rotfour(f8 real, f8 imag, const struct iq *rotation) {
- const f8 w= load8(rotation);
- const f8 cross= imag * __builtin_shufflevector(w, w, 1, 0, 3, 2, 5, 4, 7, 6);
- return __builtin_shufflevector(real * w - cross, real * w + cross, 0, 9, 2, 11, 4, 13, 6, 15);
+static void radix4(const wave in, int from, int gap, wave out, int to, int m, int at) {
+ for(int k= (m - 1) & ~7; k >= 0; k-= 8) {
+  pair x[4]= {get(in, from + k)};
+  for(int j= 1; j < 4; j++) x[j]= spin(get(in, from + j * gap + k), get(turns, (j - 1) * 320 + at + k));
+  const pair a= add(x[0], x[2]), b= sub(x[0], x[2]), c= add(x[1], x[3]), d= sub(x[1], x[3]);
+  put(out, to + k, add(a, c));
+  put(out, to + m + k, turn(b, d, 1));
+  put(out, to + 2 * m + k, sub(a, c));
+  put(out, to + 3 * m + k, turn(b, d, -1));
+ }
 }
-static f8 rotquad(const struct iq *input, const struct iq *rotation) {
- const f8 x= load8(input);
- const f8 real= __builtin_shufflevector(x, x, 0, 0, 2, 2, 4, 4, 6, 6);
- const f8 imag= __builtin_shufflevector(x, x, 1, 1, 3, 3, 5, 5, 7, 7);
- return rotfour(real, imag, rotation);
+static void radix2(const wave in, wave out, int m, int at) {
+ for(int k= (m - 1) & ~7; k >= 0; k-= 8) {
+  const pair a= get(in, k), b= spin(get(in, m + k), get(turns, 320 + at + k));
+  put(out, k, add(a, b));
+  put(out, m + k, sub(a, b));
+ }
 }
-static void butterfly(struct iq *lo, struct iq *hi, struct iq a, struct iq b, struct iq w) {
- const struct iq c= {b.r * w.r - b.i * w.i, b.r * w.i + b.i * w.r};
- *lo= (struct iq){a.r + c.r, a.i + c.i};
- *hi= (struct iq){a.r - c.r, a.i - c.i};
-}
-static void fft(struct iq *data, int n) {
+static bool fft(wave a, wave b, int n) {
  const int stride= n / 15;
- struct iq block[fftn / 15][15];
- fft15(data, block, stride);
- static const unsigned char reversed[16]= {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
- const int shift= __builtin_clz((unsigned)stride) - __builtin_clz((unsigned)(fftn / 15));
- for(int j= 0; j < stride; j+= 2) {
-  struct iq *lo= data + j * 15, *hi= lo + 15;
-  const struct iq *a= block[reversed[j / 2] >> shift], *b= a + stride / 2 * 15;
-  for(int q= 0; q < 4; q++) {
-   const int k= q < 3 ? 4 * q : 11;
-   const f8 c= rotquad(b + k, twiddles + k), x= load8(a + k);
-   store8(lo + k, x + c);
-   store8(hi + k, x - c);
-  }
- }
- for(int m= 30; m < n; m*= 2) {
-  const struct iq *const w= twiddles + (m - 15);
-  for(int base= 0; base < n; base+= 2 * m) {
-   struct iq *lo= data + base, *hi= lo + m;
-   int k= 0;
-   for(; k + 4 <= m; k+= 4) {
-    const f8 b= rotquad(hi + k, w + k);
-    const f8 a= load8(lo + k);
-    store8(lo + k, a + b);
-    store8(hi + k, a - b);
-   }
-   for(; k < m; k++) butterfly(lo + k, hi + k, lo[k], hi[k], w[k]);
-  }
- }
+ for(int j= 0; j < stride; j+= 8) fft15(a, b, j, stride);
+ for(int j= 0; j < stride / 4; j++) radix4(b, 16 * (stride > 16 ? j % 4 * 2 + j / 4 : j), 4 * stride, a, 60 * j, 15, 0);
+ for(int j= 0; j < n / 240; j++) radix4(a, 240 * j, 60, b, 240 * j, 60, 16);
+ if(n == 120) radix2(a, b, 60, 16);
+ if(n == 480) radix2(b, a, 240, 80);
+ return n == 120 || n == 240;
 }
 void dctrun(const float *in, float *out, int n) {
- const int half= n / 2;
- const struct iq *rot= phase + (half - minhalf);
- struct iq data[fftn];
- for(int j= 0; j < half; j+= 4) {
-  const f8 front= load8(in + 2 * j), back= load8(in + n - 8 - 2 * j);
-  const f8 real= __builtin_shufflevector(front, front, 0, 0, 2, 2, 4, 4, 6, 6);
-  const f8 imag= -__builtin_shufflevector(back, back, 7, 7, 5, 5, 3, 3, 1, 1);
-  store8(data + j, rotfour(real, imag, rot + j));
+ const long half= n / 2, skew= half - minhalf;
+ wave z[2];
+ for(long j= 0; j < half; j+= 8) {
+  if(j > half - 8) j= half - 8;
+  const float *front= in + 2 * j, *back= in + n - 16 - 2 * j;
+  const f8 r= __builtin_shufflevector(load8(front), load8(front + 8), 0, 2, 4, 6, 8, 10, 12, 14);
+  const f8 i= -__builtin_shufflevector(load8(back), load8(back + 8), 15, 13, 11, 9, 7, 5, 3, 1);
+  put(z[0], j, spin((pair){r, i}, get(phase, skew + j)));
  }
- fft(data, half);
- for(int first= 0, last= half - 4; first <= last; first+= 4, last-= 4) {
-  const f8 front= rotquad(data + first, rot + first);
-  const f8 back= rotquad(data + last, rot + last);
-  store8(out + 2 * first, __builtin_shufflevector(front, back, 0, 15, 2, 13, 4, 11, 6, 9));
-  store8(out + 2 * last, __builtin_shufflevector(back, front, 0, 15, 2, 13, 4, 11, 6, 9));
+ const float (*const x)[960]= z[fft(z[0], z[1], (int)half)];
+ for(long j= 0, l; j < half; j+= 8) {
+  if(j > half - 8) j= half - 8;
+  l= half - 8 - j;
+  const f8 r= spin(get(x, j), get(phase, skew + j)).r, i= spin(get(x, l), get(phase, skew + l)).i;
+  store8(out + 2 * j, __builtin_shufflevector(r, i, 0, 15, 1, 14, 2, 13, 3, 12));
+  store8(out + 2 * j + 8, __builtin_shufflevector(r, i, 4, 11, 5, 10, 6, 9, 7, 8));
  }
 }
 static float win[nooverlap];

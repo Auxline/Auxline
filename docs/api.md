@@ -10,7 +10,6 @@ extras in `PATCH /v4/sessions/{id}/players/{guild}`:
 
 | field | value | what it does |
 |:--|:--|:--|
-| `nextTrack` | `{ "encoded": "..." }` or `null` | plays when the current one finishes by itself |
 | `bitrate` | `32000` to `256000` | opus bitrate |
 | `filterRamp` `seekRamp` `pauseRamp` | `0` to `1000` | fade in ms, `0` cuts |
 | `audioLevels` | bool | sends `AudioLevelsEvent` every 200 ms |

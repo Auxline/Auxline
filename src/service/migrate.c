@@ -82,11 +82,6 @@ static void addset(json *b, const plr *p) {
  if(p->seekfade >= 0) add(b, ",\"seekRamp\":%d", p->seekfade);
  if(p->pausefade >= 0) add(b, ",\"pauseRamp\":%d", p->pausefade);
  if(p->endms) add(b, ",\"endTime\":%" PRId64, p->endms);
- if(p->next.size) {
-  add(b, ",\"nextTrack\":{\"encoded\":");
-  quote(b, p->next);
-  add(b, "}");
- }
  add(b, ",\"filters\":");
  addflt(b, &p->filters);
  add(b, "}");

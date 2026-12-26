@@ -368,14 +368,14 @@ static void curvebits(const struct limits *l, int i, union perband *v) {
  }
 }
 static int clip(const struct limits *l, const union perband *v, int floor, union perband *out) {
- int top= 0, sum= 0;
- for(int k= 2; k >= 0 && !top; k--) top= __builtin_reduce_max((lanes + 8 * k + 1) & (v->row[k] > l->over.row[k]));
+ index8 last= {}, sum= {};
+ for(int k= 0; k < 3; k++) last= __builtin_elementwise_max(last, (lanes + 8 * k + 1) & (v->row[k] > l->over.row[k]));
+ const int top= __builtin_reduce_max(last);
  for(int k= 0; k < 3; k++) {
-  const index8 x= v->row[k], cap= l->cap.row[k];
-  out->row[k]= choose(lanes + 8 * k < top, choose(x < cap, x, cap), floor & (x >= floor));
-  sum+= __builtin_reduce_add(out->row[k]);
+  const index8 x= v->row[k];
+  sum+= out->row[k]= choose(lanes + 8 * k < top, __builtin_elementwise_min(x, l->cap.row[k]), floor & (x >= floor));
  }
- return sum;
+ return __builtin_reduce_add(sum);
 }
 static struct longplan splitbits(struct prefix *s, bool wantdual) {
  const bool writing= s->r.dst;
@@ -395,7 +395,7 @@ static struct longplan splitbits(struct prefix *s, bool wantdual) {
  int ds= is && total >= 8 ? 8 : 0;
  total-= ds;
  struct limits l= {};
- union perband base, next, v, alloc;
+ union perband base, rise, v, alloc;
  int start= 0;
  for(int j= 0; j < bands; j++) {
   int n= cwidth(j) * unit;
@@ -406,26 +406,29 @@ static struct longplan splitbits(struct prefix *s, bool wantdual) {
   l.boost.at[j]= s->boost[j];
   if(s->boost[j]) start= j;
  }
- int low= 0, high= 11;
- while(low + 1 < high) {
-  int i= (low + high) / 2;
-  curvebits(&l, i, &v);
-  if(clip(&l, &v, floor, &alloc) > total) high= i;
-  else low= i;
+ int low= 0;
+ for(int step= 4; step; step/= 4) {
+  int fits= 0;
+  for(int i= low + step; i < min(11, low + 4 * step); i+= step) {
+   curvebits(&l, i, &v);
+   fits+= clip(&l, &v, floor, &alloc) <= total;
+  }
+  low+= fits * step;
  }
  curvebits(&l, low, &base);
- curvebits(&l, high, &next);
- int a= 0, sum= 0;
- for(int step= 64; step;) {
-  step/= 2;
-  for(int k= 0; k < 3; k++) {
-   const index8 rise= next.row[k] - base.row[k];
-   v.row[k]= base.row[k] + ((a + step) * (rise & (rise > 0)) >> 6);
+ curvebits(&l, low + 1, &rise);
+ for(int k= 0; k < 3; k++) rise.row[k]= __builtin_elementwise_max(rise.row[k] - base.row[k], (index8){});
+ int a= 0;
+ for(int step= 16; step; step/= 4) {
+  int fits= 0;
+  for(int i= 1; i < 4; i++) {
+   for(int k= 0; k < 3; k++) v.row[k]= base.row[k] + ((a + i * step) * rise.row[k] >> 6);
+   fits+= clip(&l, &v, floor, &alloc) <= total;
   }
-  sum= clip(&l, &v, floor, &alloc);
-  if(sum <= total) a+= step;
+  a+= fits * step;
  }
- int used= bands;
+ for(int k= 0; k < 3; k++) v.row[k]= base.row[k] + (a * rise.row[k] >> 6);
+ int used= bands, sum= clip(&l, &v, floor, &alloc);
  for(; used > start + 1; used--) {
   int span= edge[used];
   int j= used - 1, left= total - sum, bulk= left / span, rem= left % span;

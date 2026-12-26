@@ -18,7 +18,6 @@ void plrdrop(player *p, bool announce) {
  p->now= nullptr;
  lrcfree(p->lyrics);
  p->lyrics= nullptr;
- p->advance= false;
  deckstop(p->deck, announce);
 }
 static void addstate(json *b, const plr *p, int64_t at) {
@@ -94,7 +93,7 @@ static bool settrack(plr *p, jval *track) {
 }
 static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_t now) {
  static const char bad[]= "invalid player patch";
- jval *track= jget(root, "track"), *encoded= jget(track, "encoded"), *next= jget(root, "nextTrack"), *voice= jget(root, "voice");
+ jval *track= jget(root, "track"), *encoded= jget(track, "encoded"), *voice= jget(root, "voice");
  jval *position= jget(root, "position"), *end= jget(root, "endTime"), *userdata= jget(track, "userData"), *filters= jget(root, "filters");
  const bool halt= jisnull(track) || jisnull(encoded), swap= halt || encoded, waspaused= p->paused;
  if(!ranged(root, "volume", 0, 1000, &p->volume) || !ranged(root, "bitrate", 32000, opusbps, &p->bitrate) || !ranged(root, "filterRamp", 0, 1000, &p->fltfade) ||
@@ -102,14 +101,6 @@ static const char *apply(const Service *s, plr *p, jval *root, bool keep, int64_
   return bad;
  const char *error= filters ? readflt(filters, s->config->filters, &p->filters) : nullptr;
  if(error) return error;
- if(next) {
-  const strview text= jsonfield(next, "encoded");
-  trackref *view= trackdec(text);
-  const bool ok= view || jisnull(next);
-  free(view);
-  if(!ok) return bad;
-  plrtext(&p->next, text);
- }
  if(voice) {
   const vstate state= {
   .token= jsonfield(voice, "token"), .session= jsonfield(voice, "sessionId"), .endpoint= jsonfield(voice, "endpoint"), .channel= jsonfield(voice, "channelId")};
@@ -172,19 +163,6 @@ const char *plrpatch(Service *s, sess *c, strview guild, jdoc *doc, bool keep) {
  }
  plrcommit(s, c, p, next);
  return nullptr;
-}
-static void advance(Service *s, player *p, int64_t now) {
- trackref *track= trackdec(p->now->next);
- p->advance= false;
- if(!track) return;
- plr *next= plrclone(p->now);
- plrtrack(next, track, next->next, (strview){});
- plrtext(&next->next, (strview){});
- next->trackgen= next->srcrev= ++s->trackgens;
- next->playms= next->paused ? 0 : now;
- next->seekms= 0;
- plrcommit(s, p->owner, p, next);
- free(track);
 }
 static void logtrack(loglevel level, const char *action, const plr *p, const char *detail, int64_t ms) {
  const trackref *t= &p->track->view;
@@ -283,10 +261,7 @@ static void onevent(Service *s, player *p, const deckevent *e, int64_t now) {
   break;
  case trackend:
   if(e->reason == enddone && live && live->track && live->srcrev == who->srcrev && live->seekgen != who->seekgen) return;
-  if(current) {
-   plrtrack(live, nullptr, (strview){}, (strview){});
-   p->advance= e->reason == enddone && live->next.size;
-  }
+  if(current) plrtrack(live, nullptr, (strview){}, (strview){});
   metend(e->reason);
   if(e->reason != endfailed) logtrack(loginfo, "ended", who, e->reason == enddone ? "" : reasons[e->reason], 0);
   addevent(&b, "TrackEndEvent", e);
@@ -327,7 +302,6 @@ void plrstick(Service *s, int64_t now) {
    free(e);
    e= next;
   }
-  if(p->advance) advance(s, p, now);
   if(p->now || !over) {
    at= &p->next;
    continue;

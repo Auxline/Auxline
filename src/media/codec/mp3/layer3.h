@@ -3,7 +3,7 @@
 #include <stdint.h>
 typedef struct l3frame { int fbytes, channels, hz; } l3frame;
 typedef struct mp3layer {
- float mdctlap[2][9 * 32];
+ float mdctlap[2][9][32];
  float qmfstate[32][15 * 2];
  int reserv;
  unsigned char header[4];

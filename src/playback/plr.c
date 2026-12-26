@@ -16,20 +16,13 @@ static void retain(atomic_uint *refs) {
 static void release(atomic_uint *refs) {
  if(refs && atomic_fetch_sub_explicit(refs, 1, memory_order_acq_rel) == 1) free(refs);
 }
-void plrtext(strview *to, strview from) {
- const strview old= *to;
- *to= from.size ? textcopyz(malloc(from.size + 1), from) : (strview){};
- textfree(old);
-}
 plr *plrclone(const plr *p) {
  plr *copy= malloc(sizeof(*copy));
  *copy= *p;
  atomic_init(&copy->refs, 1);
- copy->userdata= copy->next= (strview){};
  retain((atomic_uint *)copy->track);
  retain((atomic_uint *)copy->voice);
- plrtext(&copy->userdata, p->userdata);
- plrtext(&copy->next, p->next);
+ if(p->userdata.size) copy->userdata= textcopyz(malloc(p->userdata.size + 1), p->userdata);
  return copy;
 }
 void plrfree(plr *p) {
@@ -37,7 +30,6 @@ void plrfree(plr *p) {
  release((atomic_uint *)p->track);
  release((atomic_uint *)p->voice);
  textfree(p->userdata);
- textfree(p->next);
  free(p);
 }
 void plrtrack(plr *p, const trackref *track, strview encoded, strview dub) {
@@ -54,7 +46,8 @@ void plrtrack(plr *p, const trackref *track, strview encoded, strview dub) {
  p->posms= track ? track->posms : 0;
  p->endms= 0;
  p->playing= p->started= false;
- plrtext(&p->userdata, (strview){});
+ textfree(p->userdata);
+ p->userdata= (strview){};
 }
 void plrvoice(plr *p, const vstate *voice) {
  vstate *data= nullptr;

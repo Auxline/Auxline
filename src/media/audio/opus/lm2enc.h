@@ -90,8 +90,8 @@ static int argmax(const f8 *score, int rows) {
 static float angleof(float a, float b) {
  const float hi= fmaxf(a, b), lo= fminf(a, b);
  if(hi <= 1e-20f) return 0;
- const float z= sqrtf(lo / hi), zz= z * z;
- const float ang= (.6366197724f * z) * (1.f + zz * (-.3328895f + zz * (.1938925f + zz * (-.1173503f + zz * .0411121f))));
+ const float zz= lo / hi;
+ const float ang= .6366197724f * sqrtf(zz) * (1.f + zz * (-.3328895f + zz * (.1938925f + zz * (-.1173503f + zz * .0411121f))));
  return b > a ? 1.f - ang : ang;
 }
 static void writelm2(struct spec *, const float *, int, int, int);
@@ -131,24 +131,29 @@ static void writelm2(struct spec *s, const float *x, int n, int b, int lm) {
   s->room-= cache[q] + 1;
  }
 }
-static void putduo(struct spec *s, float *x, float *y, int n, int b, float l, float r) {
+static void putduo(struct spec *s, const float *left, const float *right, int n, int b, float l, float r) {
  const int top= s->logn + s->lm * 8;
  const int lev= anglvl(b, top, 2 * n - 1, top / 2 - 4), t= tellq(s->r);
  int theta= 0;
+ float x[88], y[88];
  if(lev == 1) {
   if(b > 16 && s->room > 16) {
-   const bool flip= dot(x, y, n) < 0;
+   const bool flip= dot(left, right, n) < 0;
    bit(s->r, flip, 2);
    if(flip) r= -r;
   }
-  for(int i= 0; i < n; i++) x[i]= l * x[i] + r * y[i];
+  for(int i= 0; i < n; i+= 8) store8(x + i, l * load8(left + i) + r * load8(right + i));
  } else {
-  for(int i= 0; i < n; i++) {
-   const float a= l * x[i], z= r * y[i];
-   x[i]= a + z;
-   y[i]= z - a;
+  f8 xx= {}, yy= {};
+  for(int i= 0; i < n; i+= 8) {
+   const f8 a= l * load8(left + i), z= r * load8(right + i);
+   const f8 mid= (f8)((index8)(a + z) & (lanes + i < n)), side= (f8)((index8)(z - a) & (lanes + i < n));
+   store8(x + i, mid);
+   store8(y + i, side);
+   xx+= mid * mid;
+   yy+= side * side;
   }
-  theta= max(0, min(lev, (int)rintf((float)lev * angleof(dot(x, x, n), dot(y, y, n)))));
+  theta= max(0, min(lev, (int)rintf((float)lev * angleof(sum8(xx), sum8(yy)))));
   const int h= lev / 2, low= theta <= h ? 3 * theta : 3 * (h + 1) + theta - h - 1;
   symbol(s->r, (uint32_t)low, (uint32_t)(low + (theta <= h ? 3 : 1)), (uint32_t)(4 * h + 3));
  }
