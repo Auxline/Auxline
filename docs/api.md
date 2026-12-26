@@ -1,6 +1,6 @@
 # api
 
-only what's different from the [lavalink v4 api](https://lavalink.dev/api). `GET /v4/info` lists what's on in `auxline.features`
+only what's different from the [lavalink v4 api](https://lavalink.dev/api). `auxline.features` in `GET /v4/info` has `audioLevels`, `health` and, when it's on, `lyrics`
 
 `encoded` is just base64 of a json, so clients that decode it themselves break. old stuff like `encodedTrack` and `track.identifier` is ignored, send `track.encoded`
 
@@ -25,6 +25,7 @@ extras in `PATCH /v4/sessions/{id}/players/{guild}`:
 
 - `204` and a `PlayerMigratedEvent` once it's playing there
 - the other session has to be connected, with no player in that guild
+- the track has to be playing, not paused and not a live. only one migration at a time. otherwise it answers `409`
 - if the other node refuses, nothing changes. if it dies midway, the player stays here paused
 
 ### lyrics

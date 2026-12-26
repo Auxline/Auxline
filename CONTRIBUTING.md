@@ -1,6 +1,6 @@
 # contributing to auxline
 
-open prs against `dev`. keep your branch up to date by rebasing, not merging. skip comments in code, names should be enough
+open prs against `dev`. keep your branch up to date by rebasing, not merging. no comments in code, ci rejects them. names should be enough. the only exception is the `SPDX-License-Identifier` line at the top of each file
 
 ## commits and pr titles
 
