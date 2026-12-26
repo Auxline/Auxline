@@ -114,8 +114,9 @@ force jval *number(parser *x) {
  v->s= start, v->tag|= 16 | (u64)(p - start) << 8;
  return v;
 }
-static jval *value(parser *x);
-static jval *nest(parser *x, jtag tag) {
+static jval *value(parser *x, int depth);
+static jval *nest(parser *x, jtag tag, int depth) {
+ if(depth == 56) return x->bad= true, nullptr;
  jval *v= node(x, tag), *last= nullptr;
  uz count= 0;
  v->u= 0, ++x->p, skip(x);
@@ -133,17 +134,17 @@ static jval *nest(parser *x, jtag tag) {
   }
   if(last) last->tag|= (u64)(at - last) << 32;
   else v->u= (u64)(at - v);
-  last= value(x), ++count;
+  last= value(x, depth + 1), ++count;
   skip(x);
   if(*x->p++ != ',') return v->tag|= count << 8, v;
  }
 }
-static jval *value(parser *x) {
+static jval *value(parser *x, int depth) {
  skip(x);
  if(x->p >= x->end) return x->bad= true, nullptr;
  switch(*x->p) {
- case '{': return nest(x, jobj);
- case '[': return nest(x, jarr);
+ case '{': return nest(x, jobj, depth);
+ case '[': return nest(x, jarr, depth);
  case '"': {
   uz len;
   char *s= string(x, &len);
@@ -161,15 +162,15 @@ static jdoc *parse(jdoc *doc, char *buf, uz size, bool own) {
  memset(buf + size, '"', 64);
  doc->buf= own ? buf : nullptr;
  parser x= {buf, buf + size, doc->root, false};
- value(&x);
+ value(&x, 0);
  return x.bad ? jfree(doc), nullptr : doc;
 }
 jdoc *jparseown(char *buf, uz size, uz cap) {
  if(cap < size + 64) buf= realloc(buf, size + 64);
- return parse(malloc(sizeof(jdoc) + (size / 2 + 2) * sizeof(jval)), buf, size, true);
+ return parse(malloc(sizeof(jdoc) + (size / 2 + 32) * sizeof(jval)), buf, size, true);
 }
 jdoc *jparse(strview text) {
- const uz cells= text.size / 2 + 2;
+ const uz cells= text.size / 2 + 32;
  jdoc *doc= malloc(sizeof(*doc) + cells * sizeof(jval) + text.size + 64);
  char *buf= (char *)(doc->root + cells);
  memcpy(buf, text.data, text.size);
@@ -296,7 +297,7 @@ trackref *trackdec(strview encoded) {
  char *text= (char *)(t + 1);
  uz size= 0;
  base64dec((u8 *)text, &size, (const u8 *)encoded.data, encoded.size);
- jdoc *doc= parse(malloc(sizeof(jdoc) + (size / 2 + 2) * sizeof(jval)), text, size, false);
+ jdoc *doc= parse(malloc(sizeof(jdoc) + (size / 2 + 32) * sizeof(jval)), text, size, false);
  defer jfree(doc);
  jval *root= jroot(doc);
  *t= (trackref){.title= jsonfield(root, "title"),

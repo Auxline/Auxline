@@ -63,6 +63,7 @@ webrc wsread(wslink *l, u8 *opcode, strview *data) {
    need+= wide + key;
    if(have >= need) {
     const uz n= wide ? readbe(h + 2, wide) : size;
+    if(n > 1 << 20) return wcbroken;
     if(have - need >= n) {
      u8 *p= h + need;
      if(key) mask(p, n);
