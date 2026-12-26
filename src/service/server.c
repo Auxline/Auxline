@@ -248,9 +248,3 @@ wsserver *servnew(const char *host, unsigned port, const char *password, struct 
  watch(s, s->bell, EPOLLIN, nullptr);
  return s;
 }
-void servfree(wsserver *s) {
- if(!s) return;
- close(s->listener);
- close(s->bell);
- close(s->poller);
-}

@@ -14,25 +14,32 @@ static inline void wakeup(wake *w, bool now) {
  if(atomic_fetch_add_explicit(&w->state, 2, memory_order_release) & 1 || now) w->ready(w, now);
 }
 typedef struct vconn vconn;
-typedef struct vcreds { strview user, guild, channel, session, token, endpoint; } vcreds;
+typedef struct vstate {
+ atomic_uint refs;
+ strview token, session, endpoint, channel;
+} vstate;
+typedef struct vstatus {
+ bool ready, waitdave;
+ uint16_t closecode;
+ int64_t pingms;
+ const char *fault;
+} vstatus;
 typedef struct stutlog {
  int64_t posms, endms, maxms;
  uint64_t count;
 } stutlog;
 typedef struct vstat {
- const char *fault;
+ vstatus status;
  uint64_t sent, lost;
- int64_t endms, pingms;
+ int64_t endms;
  size_t queued, room;
  uint32_t rev;
- uint16_t closecode;
- bool ready, waitdave;
  stutlog stutter;
 } vstat;
 typedef struct pkttotals { uint64_t sent, lost; } pkttotals;
 pkttotals vtotals(void);
 [[nodiscard]] vconn *vopen(wake *w);
-void vdial(vconn *v, const vcreds *c);
+void vdial(vconn *v, strview user, const char *guild, const vstate *to);
 void vhangup(vconn *v);
 bool vclosed(vconn *v);
 void vfree(vconn *v);

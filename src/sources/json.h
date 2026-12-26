@@ -3,7 +3,6 @@
 #include "webcurl.h"
 #include <stdlib.h>
 #include "jval.h"
-static inline jdoc *jsonparse(strview text) { return jparse(text.data, text.size); }
 static inline jdoc *jsonbody(httpreply *r) {
  jdoc *doc= jparseown((char *)r->data, r->size, r->cap);
  *r= (httpreply){};

@@ -24,7 +24,7 @@ static jdoc *ask(src *s, strview host, strview body) {
  const char land[]= {(char)(end[-2] & 0x5f), (char)(end[-1] & 0x5f), 0};
  for(bool renew= false;; renew= true) {
   if(!tokenget(s, &device, renew, text, find)) return nullptr;
-  jdoc *doc= jsonparse(textfrom(text));
+  jdoc *doc= jparse(textfrom(text));
   for(size_t i= 0; i < _Countof(fields); ++i) {
    strview value= jsonfield(jroot(doc), fields[i][0]);
    if(i == 3 && !textis(textfrom(land), "OM")) value= textfrom(textis(textfrom(land), "UK") ? "GB" : land);

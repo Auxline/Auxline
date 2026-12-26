@@ -7,7 +7,7 @@ enum { step= 1152 };
 typedef struct mp3 {
  pcmfeed pcm;
  mediain *io;
- uint64_t size, lead, frame, begin;
+ uint64_t lead, frame, begin;
  size_t have, used;
  uint32_t bps;
  bool eof;
@@ -77,7 +77,6 @@ static bool readtag(const uint8_t *p, const l3head *h, uint64_t *frames, uint64_
 static mstatus mp3open(void *state, const demuxin *source, mediainfo *info) {
  mp3 *m= state;
  m->io= source->io;
- m->size= source->size;
  mstatus status= fill(m, 10);
  const uint8_t *p= m->input;
  uint64_t tag= !memcmp(p, "ID3", 3) ? 10 + ((p[6] & 127U) << 21 | (p[7] & 127U) << 14 | (p[8] & 127U) << 7 | (p[9] & 127U)) + (p[5] & 16 ? 10 : 0) : 0;
@@ -98,9 +97,9 @@ static mstatus mp3open(void *state, const demuxin *source, mediainfo *info) {
   m->lead= 529 + delay;
  }
  if(!frames || !memcmp(frame + 4 + (h.crc ? 2 : 0) + h.sidebytes, "Info", 4)) m->bps= ((h.fbytes - (frame[2] >> 1 & 1)) * 8 * h.hertz / step + 999) / 1000 * 125;
- else m->bps= (uint32_t)((m->size - m->begin) * h.hertz / (frames * step));
+ else m->bps= (uint32_t)((source->size - m->begin) * h.hertz / (frames * step));
  if(!frames) {
-  const int64_t ms= (int64_t)((m->size - m->begin) * 1000 / m->bps);
+  const int64_t ms= (int64_t)((source->size - m->begin) * 1000 / m->bps);
   info->durms= source->wantms > 0 && source->wantms < ms ? source->wantms : ms;
   return pcmlive(&m->pcm, info);
  }

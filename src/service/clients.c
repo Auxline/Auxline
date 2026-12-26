@@ -85,13 +85,11 @@ void svcopen(Service *s, uint64_t id, const wsreq *req) {
  c->connid= id;
  json b= {};
  add(&b, "{\"op\":\"ready\",\"resumed\":%s,\"sessionId\":\"%s\"}", yes(resumed), c->id);
- wssend(s->server, id, jsonview(&b));
- free(b.data);
+ deliver(s, c, &b);
  release(s, c);
  b= (json){};
  addstats(s, &b, true);
- wssend(s->server, id, jsonview(&b));
- free(b.data);
+ deliver(s, c, &b);
  logline(loginfo, "session", "%s · %.4s · bot %s%s%.*s", resumed ? "resumed" : "connected", c->id, c->user, client.size ? " · " : "", (int)client.size, client.data);
 }
 void svcend(Service *s, uint64_t id) {

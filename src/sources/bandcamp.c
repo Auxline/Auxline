@@ -26,10 +26,8 @@ static void addmore(src *s, const jdoc *doc) {
 static bool parseid(strview id, uint64_t *track) { return texttake(&id, "bandcamp:track:") && textsplit(&id, ':').size && asciiuint(id.data, id.size, 10, UINT64_MAX, track); }
 static jdoc *attribute(strview html, const char *open) {
  const strview raw= between(html, open, "\"");
- char *text= malloc(raw.size + 8);
- jdoc *doc= jsonparse(unhtml(raw, text, raw.size + 8));
- free(text);
- return doc;
+ char *text= malloc(raw.size + 72);
+ return jparseown(text, unhtml(raw, text, raw.size + 8).size, raw.size + 72);
 }
 static void release(src *s, strview url, bool album, jval *root, uint64_t band) {
  jval *items= jget(root, "trackinfo"), *current= jget(root, "current"), *t;

@@ -468,11 +468,6 @@ unsigned long getauxval(unsigned long type) {
 static int (*vdso)(int, struct timespec *);
 int clock_gettime(int clock, struct timespec *now) { return vdso(clock, now); }
 void timespec_get(struct timespec *now, int) { clock_gettime(CLOCK_REALTIME, now); }
-time_t time(time_t *) {
- struct timespec now;
- clock_gettime(CLOCK_REALTIME, &now);
- return now.tv_sec;
-}
 void thrd_sleep(const struct timespec *want, struct timespec *) { sys2(sys_nanosleep, want, 0); }
 #ifdef __x86_64__
 __asm__(".globl restorer\nrestorer:\n mov $15, %rax\n syscall\n");

@@ -120,12 +120,11 @@ static void hlsfree(void *self) {
  free(s->base);
  free(s);
 }
-mstatus hlsstart(strview url, mediain **out) {
+mediain *hlsstart(weburl *url) {
  static const inops ops= {.destroy= hlsfree, .segments= hlssegs, .segment= hlsseg, .prefetch= hlsahead};
  hlssource *s= calloc(1, sizeof(*s));
  s->index= SIZE_MAX;
  s->input.ops= &ops;
- *out= &s->input;
- s->base= urlnew(url);
- return s->base ? mediaok : nosource;
+ s->base= url;
+ return &s->input;
 }

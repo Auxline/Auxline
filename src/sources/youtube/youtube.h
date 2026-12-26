@@ -8,9 +8,9 @@ typedef struct song {
  char titletext[1024], authorbuf[1024];
 } song;
 typedef enum ytclient { ytweb, ytremix, ytembed } ytclient;
-bool ytconf(strview clients, const char *token);
+extern const char *yttoken;
 bool ytclients(strview list);
-[[nodiscard]] char *ytlogin(void);
+[[nodiscard]] const char *ytlogin(void);
 bool ytauth(src *s, char header[tokenmax]);
 [[nodiscard]] jdoc *ytask(src *s, ytclient client, const char *endpoint, const char *key, strview value, const char *params, strview video);
 [[nodiscard]] jdoc *ytplayer(src *s, strview id);

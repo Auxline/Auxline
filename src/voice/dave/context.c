@@ -6,7 +6,6 @@
 #include <string.h>
 typedef struct {
  aead aead;
- bool ready;
  uint8_t secret[32];
  uint32_t next;
 } sender;
@@ -16,7 +15,6 @@ struct davectx {
  mlsgroup *group, *pending;
  mlsprop *queue;
  sender audio;
- uint8_t next[32];
  bool fresh;
  int transition;
  uint16_t version, coming;
@@ -27,7 +25,6 @@ static void ratchet(sender *s) {
  mlsexpand(key, 16, s->secret, "key", (bin){round, 4});
  mlsexpand(s->secret, 32, s->secret, "secret", (bin){round, 4});
  aeadinit(&s->aead, key, 16, 8);
- s->ready= true;
 }
 static void settle(davectx *c, mlsgroup *group) {
  if(c->pending != group) mlsfree(c->pending);
@@ -45,7 +42,7 @@ davectx *davenew(uint64_t user, uint64_t channel, struct vconn *v) {
  *c= (davectx){.voice= v, .me= {.user= user, .channel= channel}};
  return c;
 }
-bool daveready(const davectx *c) { return !c->version || c->audio.ready; }
+bool daveready(const davectx *c) { return !c->version || c->audio.next; }
 void davesess(davectx *c, uint16_t version) {
  settle(c, nullptr);
  c->audio= (sender){};
@@ -68,7 +65,7 @@ void daverun(davectx *c, int id) {
  if(!c->fresh) return;
  c->fresh= false;
  c->audio.next= 1;
- memcpy(c->audio.secret, c->next, 32);
+ memcpy(c->audio.secret, c->group->media, 32);
  ratchet(&c->audio);
 }
 void daveprep(davectx *c, int id, uint16_t version) {
@@ -106,7 +103,6 @@ void daveread(davectx *c, uint8_t op, const uint8_t *data, size_t n) {
  if(group->leaf.set) c->me.leaf= group->leaf;
  settle(c, group);
  c->fresh= true;
- memcpy(c->next, group->media, 32);
  daveprep(c, id, 1);
 }
 size_t daveseal(davectx *c, const uint8_t *opus, size_t n, uint8_t *out) {

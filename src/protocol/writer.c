@@ -51,7 +51,7 @@ static void field(json *b, const char *key, strview value) {
  if(value.size) quote(b, value);
  else add(b, "null");
 }
-static void trackenc(const trackref *t, json *b) {
+void trackenc(json *b, const trackref *t) {
  json j= {};
  add(&j, "{\"title\":");
  quote(&j, t->title);
@@ -65,18 +65,17 @@ static void trackenc(const trackref *t, json *b) {
  pair(&j, "sourceName", t->srcname);
  add(&j, ",\"position\":%" PRId64 "}", t->posms);
  const size_t size= (j.size + 2) / 3 * 4;
- char *text= malloc(size + 1);
- base64enc((uint8_t *)text, (const uint8_t *)j.data, j.size);
  add(b, "\"");
- raw(b, (strview){text, size});
+ room(b, size + 1);
+ base64enc((uint8_t *)b->data + b->size, (const uint8_t *)j.data, j.size);
+ b->size+= size;
  add(b, "\"");
- free(text);
  free(j.data);
 }
 void puttrack(json *b, const trackref *t, strview encoded, bool options, strview userdata) {
  add(b, "{\"encoded\":");
  if(encoded.size) quote(b, encoded);
- else trackenc(t, b);
+ else trackenc(b, t);
  add(b, ",\"info\":{\"identifier\":");
  quote(b, t->ident);
  add(b, ",\"isSeekable\":%s,\"author\":", yes(t->seekable));
@@ -101,7 +100,7 @@ void puttrack(json *b, const trackref *t, strview encoded, bool options, strview
  add(b, "}");
 }
 trackref *trackdec(strview encoded) {
- trackref *t= calloc(1, sizeof(*t) + encoded.size + 64);
+ trackref *t= malloc(sizeof(*t) + encoded.size + 64);
  char *text= (char *)(t + 1);
  size_t size= 0;
  base64dec((uint8_t *)text, &size, (const uint8_t *)encoded.data, encoded.size);

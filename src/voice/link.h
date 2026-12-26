@@ -15,8 +15,15 @@ typedef struct vframe {
  size_t size, cap;
  char data[];
 } vframe;
+typedef struct vline {
+ mtx_t lock;
+ vconn *poked;
+ size_t count;
+ int poller, bell, alarm;
+} vline;
 struct vconn {
  vconn *next;
+ vline *line;
  size_t seat;
  int64_t timer;
  bool woken, stop, live, io, renew, dead, ready, awaiting, probing, keyed, speaking, paused;

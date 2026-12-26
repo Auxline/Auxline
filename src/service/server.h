@@ -17,7 +17,6 @@ void wswake(wsserver *s);
 [[nodiscard]] wsserver *servnew(const char *host, unsigned port, const char *password, struct Service *service);
 void servrun(wsserver *s);
 void servstop(wsserver *s);
-void servfree(wsserver *s);
 static inline const char *reasonof(unsigned int status) {
  switch(status) {
  case 200: return "OK";

@@ -72,8 +72,8 @@ static const char *errtext(mstatus status, const char *why) {
 }
 static char *logid(char *id) {
  if(strncmp(id, "https://", 8) && strncmp(id, "http://", 7)) return id;
- char *param= strpbrk(id, "?#");
- while(param && (*param == '?' || *param == '&')) {
+ char *param= id + strcspn(id, "?#");
+ while(*param == '?' || *param == '&') {
   char *end= param + 1 + strcspn(param + 1, "&#");
   if(strncmp(param + 1, "si=", 3) && strncmp(param + 1, "drli=", 5) && !(end - param == 8 && !strncmp(param + 1, "list=LM", 7))) param= end;
   else if(*end == '&') memmove(param + 1, end + 1, strlen(end + 1) + 1);

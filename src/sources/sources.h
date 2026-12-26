@@ -55,12 +55,13 @@ static inline strview urlpath(strview *rest) {
  return path;
 }
 static constexpr size_t srcslen= 7, tokenmax= 4096;
-extern size_t searchmax, listmax;
+extern size_t searchmax, listmax, dzcount;
 struct config;
 typedef struct refview {
- strview url;
+ weburl *url;
+ const char *dzkey;
  bool hls;
- char stripe[24], dzkey[17];
+ char stripe[24];
 } refview;
 typedef struct src {
  const struct srcentry *entry;

@@ -50,9 +50,7 @@ int main(void) {
   }
   logline(loginfo, "youtube", "clients %s · oauth %s", clients, config.oauth ? "on" : "off");
  }
- size_t accounts= 0;
- for(strview rest= textfrom(config.arl); rest.size && accounts < 8;) accounts+= textsplit(&rest, ',').size != 0;
- if(accounts && *config.dzkey) logline(loginfo, "deezer", "direct · %zu account%s", accounts, accounts == 1 ? "" : "s");
+ if(dzcount && *config.dzkey) logline(loginfo, "deezer", "direct · %zu account%s", dzcount, dzcount == 1 ? "" : "s");
  servrun(server);
  const int64_t begun= monoms();
  svcfree(service);

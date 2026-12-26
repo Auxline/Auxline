@@ -161,9 +161,8 @@ static jval *value(parser *x) {
 static jdoc *parse(jdoc *doc, char *buf, size_t size, bool own) {
  memset(buf + size, '"', 64);
  doc->buf= own ? buf : nullptr;
- doc->arena= (jval *)(doc + 1);
- parser x= {buf, buf + size, doc->arena, false};
- doc->root= value(&x);
+ parser x= {buf, buf + size, doc->root, false};
+ value(&x);
  return x.bad ? jfree(doc), nullptr : doc;
 }
 jdoc *jparseown(char *buf, size_t size, size_t cap) {
@@ -171,11 +170,12 @@ jdoc *jparseown(char *buf, size_t size, size_t cap) {
  return parse(malloc(sizeof(jdoc) + (size / 2 + 2) * sizeof(jval)), buf, size, true);
 }
 jdoc *jparsein(char *buf, size_t size) { return parse(malloc(sizeof(jdoc) + (size / 2 + 2) * sizeof(jval)), buf, size, false); }
-jdoc *jparse(const char *text, size_t size) {
- jdoc *doc= malloc(sizeof(*doc) + (size / 2 + 2) * sizeof(jval) + size + 64);
- char *buf= (char *)(doc + 1) + (size / 2 + 2) * sizeof(jval);
- memcpy(buf, text, size);
- return parse(doc, buf, size, false);
+jdoc *jparse(strview text) {
+ const size_t cells= text.size / 2 + 2;
+ jdoc *doc= malloc(sizeof(*doc) + cells * sizeof(jval) + text.size + 64);
+ char *buf= (char *)(doc->root + cells);
+ memcpy(buf, text.data, text.size);
+ return parse(doc, buf, text.size, false);
 }
 void jfree(jdoc *doc) {
  if(!doc) return;
@@ -196,10 +196,8 @@ static void dump(json *b, const jval *v) {
  } else if(tag >= juint) raw(b, (strview){v->s, jlen(v)});
  else add(b, "%s", tag == jnull ? "null" : yes(tag == jtrue));
 }
-char *jwrite(const jval *value, size_t *size) {
+strview jwrite(const jval *value) {
  json b= {};
  dump(&b, value);
- add(&b, "");
- if(size) *size= b.size;
- return b.data;
+ return jsonview(&b);
 }

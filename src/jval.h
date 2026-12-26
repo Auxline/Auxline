@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
+#include "text.h"
 typedef enum : uint8_t { jnull, jfalse, jtrue, juint, jsint, jreal, jstr, jarr, jobj } jtag;
 typedef struct jval {
  uint64_t tag;
@@ -13,17 +10,17 @@ typedef struct jval {
  };
 } jval;
 typedef struct jdoc {
- jval *root, *arena;
  char *buf;
+ jval root[];
 } jdoc;
-[[nodiscard]] jdoc *jparse(const char *text, size_t size);
+[[nodiscard]] jdoc *jparse(strview text);
 [[nodiscard]] jdoc *jparseown(char *buf, size_t size, size_t cap);
 [[nodiscard]] jdoc *jparsein(char *buf, size_t size);
 void jfree(jdoc *doc);
-[[nodiscard]] char *jwrite(const jval *value, size_t *size);
+[[nodiscard]] strview jwrite(const jval *value);
 void jraw(const jval *v);
 char *utf8(char *out, uint32_t cp);
-static inline jval *jroot(const jdoc *doc) { return doc ? doc->root : nullptr; }
+static inline jval *jroot(const jdoc *doc) { return doc ? (jval *)(uintptr_t)doc->root : nullptr; }
 static inline size_t jlen(const jval *v) {
  if(v && (v->tag & 16) && (v->tag & 15) == jstr) jraw(v);
  return v ? (size_t)(v->tag >> 8 & 0xffffff) : 0;

@@ -106,7 +106,7 @@ bool scload(src *s, strview id) {
  snprintf(url, sizeof(url), "https://soundcloud.com/%.*s", (int)path.size, path.data);
  httpreply *page= pull(s, (fetchreq){.url= textfrom(url), .htmlparts= &(htmlpart){"window.__sc_hydration = ", "</script>"}, .htmlcount= 1}, &code);
  if(!page) return false;
- jdoc *doc= jsonparse(after(replytext(page), "window.__sc_hydration = "));
+ jdoc *doc= jparse(after(replytext(page), "window.__sc_hydration = "));
  replyfree(page);
  if(!doc) return lose(s, code == 404 ? nomatch : nonetwork, "soundcloud page unavailable");
  size_t i, n;

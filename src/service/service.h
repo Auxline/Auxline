@@ -26,8 +26,8 @@ typedef struct player {
  Deck *deck;
  struct livelrc *lyrics;
  int64_t sentat, lostms;
- uint64_t played, sought;
- bool ready, lost;
+ uint64_t played;
+ bool ready;
 } player;
 typedef struct Service {
  const config *config;
@@ -35,7 +35,7 @@ typedef struct Service {
  sess *sessions;
  player *players;
  struct migjob *migjob;
- atomic_bool events, stopping;
+ atomic_bool events;
  uint64_t trackgens, vgens, lrcids;
  int64_t nextstats;
  mtx_t lock;
@@ -52,7 +52,6 @@ typedef struct statssnap {
 } statssnap;
 statssnap statstick(void);
 void uptick(int64_t now);
-static inline bool stopping(const void *s) { return atomic_load_explicit(&((const Service *)s)->stopping, memory_order_relaxed); }
 [[nodiscard]] Service *svcnew(const config *config, const char **error);
 void svcfree(Service *s);
 void svcwake(Service *s);
@@ -63,15 +62,14 @@ void svcopen(Service *s, uint64_t id, const wsreq *req);
 void svcend(Service *s, uint64_t id);
 void jobadd(Service *s, job *j);
 void jobsend(Service *s);
-void jobsstop(Service *s);
 sess *sessfind(Service *s, strview id);
 void sessprune(Service *s, int64_t now);
 void sessfree(Service *s, sess *c);
 void deliver(Service *s, sess *c, json *b);
 void sendstats(Service *s, int64_t now);
 player *plrfind(Service *s, const sess *c, strview guild);
-const char *plrpatch(Service *s, sess *c, strview guild, jdoc *doc, bool keep);
-void plrcommit(Service *s, sess *c, player *p, plr *next);
+const char *plrpatch(Service *s, sess *c, player **at, strview guild, jdoc *doc, bool keep);
+player *plrcommit(Service *s, sess *c, player *p, plr *next);
 void plrdrop(player *p, bool announce);
 void plrstick(Service *s, int64_t now);
 void addplr(json *b, const plr *p);
@@ -88,4 +86,3 @@ void lrctick(Service *s);
 void miggo(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply);
 bool migbusy(const Service *s, const sess *c, strview guild);
 void migtick(Service *s, int64_t now);
-void migend(Service *s, unsigned status, const char *text);

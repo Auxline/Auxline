@@ -52,11 +52,10 @@ statssnap statstick(void) {
  const uint64_t page= getauxval(AT_PAGESZ);
  struct sysinfo info;
  numbers("/proc/self/statm", mem, 2);
- const uint64_t all= mem[0], rss= mem[1];
  sysinfo(&info);
  s.upms= now - started;
- s.used= rss * page;
- s.allocated= all * page;
+ s.used= mem[1] * page;
+ s.allocated= mem[0] * page;
  s.free= s.allocated - s.used;
  s.resv= (uint64_t)info.totalram * info.mem_unit;
  return s;

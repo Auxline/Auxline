@@ -39,11 +39,10 @@ static const uint8_t *srckeep(void *self, size_t *left) {
  }
  return nullptr;
 }
-static mstatus pump(websource *s, const webcheck *check) {
+static bool pump(websource *s, const webcheck *check) {
  s->first+= s->body.size;
  s->body= (strview){};
- const webrc rc= webstep(s->conn, check, monoms() + 8000, &s->body);
- if(rc != wcbody) return weberror(iocheck(&s->input), rc);
+ if(webstep(s->conn, check, monoms() + 8000, &s->body) != wcbody) return false;
  s->left-= s->body.size;
  if(s->opening) replyadd(s->opening, s->body);
  const uint64_t next= s->first + s->body.size + s->left;
@@ -54,12 +53,12 @@ static mstatus pump(websource *s, const webcheck *check) {
   sockwrite(s->conn->stream, text, n, &n);
   s->conn->ahead= true;
  }
- return mediaok;
+ return true;
 }
 static mstatus load(websource *s) {
  const webcheck check= {stopped, &s->input};
  const uint64_t first= s->input.position, limit= s->total ? 262144 : 65536;
- if(first - s->first < s->body.size + s->left) return pump(s, &check);
+ if(first - s->first < s->body.size + s->left && pump(s, &check)) return mediaok;
  const bool asked= s->conn && s->conn->ahead && first == s->first + s->body.size && (httpnext(s->conn), webstep(s->conn, &check, monoms() + 8000, &s->body) == wcheaders);
  char fields[512];
  snprintf(fields, sizeof(fields), "Range: bytes=%" PRIu64 "-%" PRIu64 "\r\n" webfields, first, first + limit - 1);
@@ -122,13 +121,12 @@ static void srcfree(void *self) {
  free(s->url);
  free(s);
 }
-mstatus openhttp(strview url, mediain **out) {
+mediain *openhttp(weburl *url) {
  static const inops ops= {.read= srcread, .borrow= srckeep, .seek= srcseek, .size= srcsize, .destroy= srcfree};
  websource *s= calloc(1, sizeof(*s));
  s->input.ops= &ops;
- *out= &s->input;
- s->url= urlnew(url);
- return s->url ? mediaok : nosource;
+ s->url= url;
+ return &s->input;
 }
 typedef struct stripe {
  mediain input;
@@ -141,7 +139,7 @@ typedef struct stripe {
 static mstatus stripfill(stripe *s) {
  const uint64_t at= s->input.position / 6144;
  if(s->have && at == s->chunk) return mediaok;
- mstatus status= (s->inner->cancel= s->input.cancel, s->have= 0, s->inner->ops->seek(s->inner, at * 6144));
+ mstatus status= (s->have= 0, s->inner->ops->seek(s->inner, at * 6144));
  for(size_t read; status == mediaok && s->have < sizeof(s->data); s->have+= status == mediaok ? read : 0)
   status= s->inner->ops->read(s->inner, s->data + s->have, sizeof(s->data) - s->have, &read);
  if(status != mediaok && !(status == mediaeof && s->have)) return status;
@@ -162,16 +160,16 @@ static mstatus stripread(void *self, uint8_t *buffer, size_t cap, size_t *read) 
 }
 static mstatus stripseek(void *self, uint64_t position) { return ((stripe *)self)->input.position= position, mediaok; }
 static mstatus stripsize(void *self, uint64_t *size) {
- stripe *s= self;
- return s->inner->cancel= s->input.cancel, s->inner->ops->size(s->inner, size);
+ mediain *inner= ((stripe *)self)->inner;
+ return inner->ops->size(inner, size);
 }
 static void stripfree(void *self) { inputfree(((stripe *)self)->inner), free(self); }
-mstatus wrapstrip(mediain **io, strview id, const char *master) {
+mediain *wrapstrip(mediain *inner, strview id, const char *master) {
  static const inops ops= {.read= stripread, .seek= stripseek, .size= stripsize, .destroy= stripfree};
  stripe *s= calloc(1, sizeof(*s));
  uint8_t digest[16], key[16];
  md5(digest, id.data, id.size);
  for(size_t i= 0; i < 16; ++i)
   key[i]= (uint8_t)("0123456789abcdef"[digest[i / 2] >> (i % 2 ? 0 : 4) & 15] ^ "0123456789abcdef"[digest[8 + i / 2] >> (i % 2 ? 0 : 4) & 15] ^ master[i]);
- return bfinit(&s->key, key), s->input.ops= &ops, s->input.cancel= (*io)->cancel, s->inner= *io, *io= &s->input, mediaok;
+ return bfinit(&s->key, key), s->input.ops= &ops, s->input.cancel= inner->cancel, s->inner= inner, &s->input;
 }

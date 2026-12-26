@@ -4,17 +4,17 @@
 #include <stdio.h>
 #define app "client_id=861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com"
 #define secret "&client_secret=SboVhoG9s0rNafixCSGGKXAT"
-static char refresh[1024];
+const char *yttoken= "";
 static jdoc *post(src *s, const char *url, const char *form) {
  const strview headers[]= {textfrom("Content-Type: application/x-www-form-urlencoded")};
  long code;
- httpreply *reply= pull(s, (fetchreq){.url= textfrom(url), .body= textfrom(form), .headers= headers, .nheads= 1}, &code);
- return reply ? jsontake(reply) : nullptr;
+ return jsontake(pull(s, (fetchreq){.url= textfrom(url), .body= textfrom(form), .headers= headers, .nheads= 1}, &code));
 }
-char *ytlogin(void) {
+const char *ytlogin(void) {
  const char *why= "device login unavailable";
  src s= {.until= INT64_MAX, .why= &why};
- char form[2048], *token= nullptr;
+ char form[2048];
+ const char *token= nullptr;
  jdoc *doc= post(&s, "https://oauth2.googleapis.com/device/code", app "&scope=http%3A%2F%2Fgdata.youtube.com%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube");
  jval *root= jroot(doc);
  const strview device= jsonfield(root, "device_code"), code= jsonfield(root, "user_code"), url= jsonfield(root, "verification_url");
@@ -28,7 +28,7 @@ char *ytlogin(void) {
   root= jroot(doc);
   const strview found= jsonfield(root, "refresh_token"), reason= jsonfield(root, "error");
   const bool slow= textis(reason, "slow_down");
-  if(found.size) token= strndup(found.data, found.size);
+  if(found.size) token= textcopyz(malloc(found.size + 1), found).data;
   interval+= slow ? 5 : 0;
   wait= !token && (slow || textis(reason, "authorization_pending"));
   if(reason.size) why= wait ? "code expired" : "denied";
@@ -41,12 +41,12 @@ bool ytauth(src *s, char header[tokenmax]) {
  static mtx_t lock;
  static char bearer[tokenmax];
  static int64_t until;
- if(!*refresh) return false;
+ if(!*yttoken) return false;
  mtx_lock(&lock);
  const int64_t now= monoms();
  if(now >= until) {
   char form[2048];
-  snprintf(form, sizeof(form), app secret "&refresh_token=%s&grant_type=refresh_token", refresh);
+  snprintf(form, sizeof(form), app secret "&refresh_token=%s&grant_type=refresh_token", yttoken);
   jdoc *doc= post(s, "https://oauth2.googleapis.com/token", form);
   jval *root= jroot(doc);
   const strview access= jsonfield(root, "access_token"), reason= jsonfield(root, "error");
@@ -62,8 +62,4 @@ bool ytauth(src *s, char header[tokenmax]) {
  memcpy(header, bearer, ok ? strlen(bearer) + 1 : 0);
  mtx_unlock(&lock);
  return ok || lose(s, noaccess, "token refresh failed");
-}
-bool ytconf(strview clients, const char *token) {
- snprintf(refresh, sizeof(refresh), "%s", token);
- return ytclients(clients);
 }

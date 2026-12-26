@@ -117,9 +117,8 @@ static void trim(Deck *d) {
 }
 static void rewire(Deck *d) {
  const plr *p= d->now;
- const vstate *v= p->voice;
  d->status= (vstatus){.pingms= -1};
- if(v) vdial(d->voice, &(vcreds){.user= textfrom(d->user), .guild= textfrom(p->guild), .channel= v->channel, .session= v->session, .token= v->token, .endpoint= v->endpoint});
+ if(p->voice) vdial(d->voice, textfrom(d->user), p->guild, p->voice);
  else vhangup(d->voice);
 }
 static int64_t endof(const frameview *f) { return (int64_t)(f->samplepos / (pcmrate / 1000)) + framems; }
@@ -170,7 +169,7 @@ void deckapply(Deck *d, plr *next) {
  plrfree(old);
 }
 static void countmin(Deck *d, const vstat *s, int64_t now) {
- d->steady&= !d->now->paused && d->pipe && s->ready && !s->waitdave;
+ d->steady&= !d->now->paused && d->pipe && s->status.ready && !s->status.waitdave;
  if(now - d->minuteat < 60000) return;
  atomic_store_explicit(&d->minute, d->steady ? (s->sent - d->minsent) << 32 | (s->lost - d->minlost) : 0, memory_order_relaxed);
  d->minuteat= now;
@@ -183,7 +182,7 @@ static void hear(Deck *d, const vstat *s, int64_t now) {
  countmin(d, s, now);
  if(s->rev != d->vrev) {
   d->vrev= s->rev;
-  d->status= (vstatus){.ready= s->ready, .waitdave= s->waitdave, .closecode= s->closecode, .pingms= s->pingms, .fault= s->fault};
+  d->status= s->status;
   deckemit(d, &(deckevent){.kind= vevent, .posms= d->pos, .ms= now, .status= d->status});
  }
  if(s->endms < 0 || s->endms == d->pos) return;
@@ -199,7 +198,7 @@ static void hear(Deck *d, const vstat *s, int64_t now) {
   d->started= true;
   deckemit(d, &(deckevent){.kind= trackon, .posms= d->pos, .sentat= wallms(), .ms= d->waited ? now - d->waited : 0});
  }
- if(now - d->reportms >= 1000) report(d, !d->now->paused && s->ready);
+ if(now - d->reportms >= 1000) report(d, !d->now->paused && s->status.ready);
 }
 static bool fetch(Deck *d) {
  const plr *p= d->now;
@@ -224,8 +223,8 @@ bool deckstep(Deck *d) {
  const int64_t now= monoms();
  hear(d, &s, now);
  const plr *p= d->now;
- if(d->later) return (!s.ready || !s.queued) && (deckapply(d, d->later), true);
- if(!p->track || d->done || p->paused || (!s.ready && (d->pipe || d->eof))) {
+ if(d->later) return (!s.status.ready || !s.queued) && (deckapply(d, d->later), true);
+ if(!p->track || d->done || p->paused || (!s.status.ready && (d->pipe || d->eof))) {
   d->waited= 0;
   return false;
  }

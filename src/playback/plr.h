@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../media/media.h"
-#include <stdatomic.h>
-typedef struct vstate {
- atomic_uint refs;
- strview token, session, endpoint, channel;
-} vstate;
-typedef struct vstatus {
- bool ready, waitdave;
- uint16_t closecode;
- int64_t pingms;
- const char *fault;
-} vstatus;
+#include "../voice/voice.h"
 typedef struct trackdata {
  atomic_uint refs;
  trackref view;
- strview encoded, dub;
+ strview dub;
 } trackdata;
 typedef struct plr {
  atomic_uint refs;
@@ -32,5 +22,5 @@ typedef struct plr {
 } plr;
 [[nodiscard]] plr *plrclone(const plr *p);
 void plrfree(plr *p);
-void plrtrack(plr *p, const trackref *track, strview encoded, strview dub);
+void plrtrack(plr *p, const trackref *track, strview dub);
 void plrvoice(plr *p, const vstate *voice);

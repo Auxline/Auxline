@@ -196,12 +196,11 @@ static void onplayer(Service *s, sess *c, strview guild, strview tail, const wsr
   char text[8];
   strview keep= {};
   querytext(req->query, "noReplace", text, sizeof(text), &keep);
-  const char *error= plrpatch(s, c, guild, jsonbody(req->body), textis(keep, "true"));
+  const char *error= plrpatch(s, c, &p, guild, jsonbody(req->body), textis(keep, "true"));
   if(error) {
    replybad(reply, 400, error, req->path);
    return;
   }
-  p= plrfind(s, c, guild);
  }
  if(!tail.size && (get || patch) && p) {
   json b= {};
@@ -273,14 +272,10 @@ Service *svcnew(const config *config, const char **error) {
  if(catinit(config, error)) {
   *error= "could not bind the port";
   s->server= servnew(config->host, config->port, config->password, s);
-  if(s->server) return s;
  }
- svcfree(s);
- return nullptr;
+ return s->server ? s : nullptr;
 }
 void svcfree(Service *s) {
- jobsstop(s);
- migend(s, 503, "{}");
  while(s->sessions) {
   sess *c= s->sessions;
   s->sessions= c->next;
@@ -290,5 +285,4 @@ void svcfree(Service *s) {
   plrstick(s, monoms());
   thrd_sleep(&(struct timespec){.tv_nsec= 1'000'000}, nullptr);
  }
- servfree(s->server);
 }

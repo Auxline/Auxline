@@ -32,12 +32,12 @@ void plrfree(plr *p) {
  textfree(p->userdata);
  free(p);
 }
-void plrtrack(plr *p, const trackref *track, strview encoded, strview dub) {
+void plrtrack(plr *p, const trackref *track, strview dub) {
  trackdata *data= nullptr;
  if(track) {
-  trackdata copy= {.view= *track, .encoded= encoded, .dub= dub};
+  trackdata copy= {.view= *track, .dub= dub};
   trackref *t= &copy.view;
-  data= pack(sizeof(*data), (strview *[]){&t->title, &t->author, &t->ident, &t->srcname, &t->uri, &t->arturl, &t->isrc, &copy.encoded, &copy.dub}, 9);
+  data= pack(sizeof(*data), (strview *[]){&t->title, &t->author, &t->ident, &t->srcname, &t->uri, &t->arturl, &t->isrc, &copy.dub}, 8);
   *data= copy;
   atomic_init(&data->refs, 1);
  }

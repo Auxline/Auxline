@@ -91,10 +91,7 @@ static void nodekey(p256key *key, const uint8_t secret[32]) {
  next(node, secret, "node");
  p256from(key, node);
 }
-static bin pub(const p256key *key, uint8_t out[65]) {
- memcpy(out, key->pub, 65);
- return (bin){out, 65};
-}
+static bin pub(const p256key *key) { return (bin){key->pub, 65}; }
 static void seal(blob *out, bin to, const char *label, bin ctx, bin text) {
  uint8_t enc[65], box[84];
  blob info= {};
@@ -343,8 +340,7 @@ static void drop(blob *b, size_t n) {
 }
 static void leafnode(blob *out, const mlskeys *me, const p256key *key, bin source, bin tail) {
  const size_t at= out->len;
- uint8_t raw[65];
- put(out, pub(key, raw));
+ put(out, pub(key));
  num(out, 0x4041, 2);
  bytes(out, me->sign.pub, 65);
  num(out, 1, 2);
@@ -356,12 +352,11 @@ static void leafnode(blob *out, const mlskeys *me, const p256key *key, bin sourc
  sign(out, me, "LeafNodeTBS", at, tail);
 }
 void freshkeys(mlskeys *me) {
- uint8_t raw[65];
  p256new(&me->sign);
  p256new(&me->leaf);
  p256new(&me->init);
  num(&me->package, 0x10002, 4);
- put(&me->package, pub(&me->init, raw));
+ put(&me->package, pub(&me->init));
  leafnode(&me->package, me, &me->leaf, (bin){(const uint8_t[17]){1, [9]= 255, 255, 255, 255, 255, 255, 255, 255}, 17}, (bin){});
  num(&me->package, 0, 1);
  sign(&me->package, me, "KeyPackageTBS", 0, (bin){});
@@ -489,7 +484,8 @@ mlsgroup *mlscommit(const mlskeys *me, const mlsgroup *now, mlsprop *queue, blob
    next(commit, commit, "path");
    memcpy(s->path[level(steps[i].node)], commit, 32);
    nodekey(&key, commit);
-   steps[i].pub= pub(&key, steps[i].key);
+   memcpy(steps[i].key, key.pub, 65);
+   steps[i].pub= (bin){steps[i].key, 65};
   }
   next(commit, commit, "path");
   linkup(nodes, steps, n);

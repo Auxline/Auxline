@@ -102,17 +102,17 @@ static struct {
  char api[128], license[1024], sid[128];
  int64_t until;
 } sessions[8];
-static size_t count;
+size_t dzcount;
 static mtx_t lock;
 static const char *dzkey= "";
 void dzinit(const char *arl, const char *key) {
- for(strview rest= (dzkey= key, textfrom(arl)); rest.size && count < 8; count+= cookies[count].size != 0) cookies[count]= textsplit(&rest, ',');
+ for(strview rest= (dzkey= key, textfrom(arl)); rest.size && dzcount < 8; dzcount+= cookies[dzcount].size != 0) cookies[dzcount]= textsplit(&rest, ',');
 }
 static void gwerror(jdoc *doc, const char *method) {
  jval *error= jget(jroot(doc), "error");
  if(!jobjsize(error) && !jarrsize(error) && !jsontext(error).size) return;
- char *text= jwrite(error, nullptr);
- logline(logwarn, "deezer", "%s · %s", method, text ? text : ""), free(text);
+ const strview text= jwrite(error);
+ logline(logwarn, "deezer", "%s · %.*s", method, (int)text.size, text.data), textfree(text);
 }
 static jdoc *gw(src *s, size_t at, const char *method, strview body) {
  char url[512], header[1400], set[512]= {};
@@ -146,19 +146,19 @@ static bool stream(src *s, size_t at, strview id) {
           "{\"license_token\":\"%s\",\"media\":[{\"type\":\"FULL\",\"formats\":[{\"cipher\":\"BF_CBC_STRIPE\",\"format\":\"MP3_320\"},{\"cipher\":\"BF_CBC_STRIPE\",\"format\":"
           "\"MP3_128\"}]}],\"track_tokens\":[\"%.*s\"]}",
           sessions[at].license, (int)token.size, token.data);
- textcopyz(s->media->stripe, fallback.size ? fallback : id), textcopyz(s->media->dzkey, textfrom(dzkey)), jfree(doc);
+ textcopyz(s->media->stripe, fallback.size ? fallback : id), s->media->dzkey= dzkey, jfree(doc);
  const strview headers[]= {textfrom("Content-Type: application/json")};
  mtx_unlock(&lock);
  doc= pulljson(s, (fetchreq){.url= textfrom("https://media.deezer.com/v1/get_url"), .headers= headers, .nheads= 1, .body= textfrom(body)}, nullptr);
  mtx_lock(&lock);
  jval *first= jfirst(jget(jroot(doc), "data")), *error= jfirst(jget(first, "errors"));
- const strview url= jsonfield(jfirst(jget(jarrat(jget(first, "media"), 0), "sources")), "url");
+ const strview url= jsonfield(jfirst(jget(jfirst(jget(first, "media")), "sources")), "url");
  const bool ok= url.size && publish(s, url, false);
  if(error) logline(logwarn, "deezer", "get_url · %" PRId64 " · %.*s", jsonint(error, "code"), (int)jsonfield(error, "message").size, jsonfield(error, "message").data);
  return doc && !ok ? (lose(s, nomatch, "deezer track has no stream"), sessions[at].until= 0, jfree(doc), ok) : (jfree(doc), ok);
 }
 bool dzmedia(src *s, strview id, uint32_t, strview) {
- for(size_t at= (mtx_lock(&lock), 0); at < count && *dzkey; ++at)
+ for(size_t at= (mtx_lock(&lock), 0); at < dzcount && *dzkey; ++at)
   if(login(s, at) && stream(s, at, id)) return mtx_unlock(&lock), true;
  return mtx_unlock(&lock), false;
 }

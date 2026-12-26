@@ -128,7 +128,6 @@ void purge(int64_t);
 int snprintf(char *restrict, size_t, const char *restrict, ...);
 int vsnprintf(char *restrict, size_t, const char *restrict, va_list);
 int sprintf(char *restrict, const char *restrict, ...);
-int asprintf(char **, const char *, ...);
 double strtod(const char *restrict, char **restrict);
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 void *memcpy(void *restrict, const void *restrict, size_t);
@@ -145,8 +144,6 @@ char *strchr(const char *, int);
 char *strstr(const char *, const char *);
 size_t strspn(const char *, const char *);
 size_t strcspn(const char *, const char *);
-char *strpbrk(const char *, const char *);
-char *strndup(const char *, size_t);
 double sin(double), cos(double), remainder(double, double);
 static inline double sqrt(double x) { return __builtin_sqrt(x); }
 static inline float sqrtf(float x) { return __builtin_sqrtf(x); }
@@ -188,7 +185,6 @@ void eventfd_read(int, eventfd_t *);
 void eventfd_write(int, eventfd_t);
 int clock_gettime(int, struct timespec *);
 void timespec_get(struct timespec *, int);
-time_t time(time_t *);
 struct tm *localtime_r(const time_t *, struct tm *);
 ssize_t getrandom(void *, size_t, unsigned);
 void signal(int, void (*)(int));

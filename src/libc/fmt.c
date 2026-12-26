@@ -150,17 +150,6 @@ int sprintf(char *restrict out, const char *restrict format, ...) {
  va_end(args);
  return n;
 }
-int asprintf(char **out, const char *format, ...) {
- va_list args, copy;
- va_start(args, format);
- va_copy(copy, args);
- const int n= vsnprintf(nullptr, 0, format, copy);
- va_end(copy);
- *out= malloc((size_t)n + 1);
- vsnprintf(*out, (size_t)n + 1, format, args);
- va_end(args);
- return n;
-}
 double strtod(const char *restrict text, char **restrict end) {
  const char *p= text + (*text == '-');
  uint64_t mant= 0;
@@ -216,12 +205,3 @@ static size_t span(const char *text, const char *set, int want) {
 }
 size_t strspn(const char *text, const char *set) { return span(text, set, 1); }
 size_t strcspn(const char *text, const char *set) { return span(text, set, 0); }
-char *strpbrk(const char *text, const char *set) {
- text+= strcspn(text, set);
- return *text ? (char *)(uintptr_t)text : nullptr;
-}
-char *strndup(const char *text, size_t n) {
- char *copy= malloc(n + 1);
- memcpy(copy, text, n), copy[n]= 0;
- return copy;
-}

@@ -119,10 +119,9 @@ strview biggest(jval *images, const char *width) {
  return best;
 }
 bool publish(src *s, strview url, bool hls) {
- if(!url.size) return unsupported(s, "no public stream");
- s->media->url= textcopyz(malloc(url.size + 1), url);
+ s->media->url= urlnew(url);
  s->media->hls= hls;
- return true;
+ return s->media->url || unsupported(s, "no public stream");
 }
 bool scrape(src *s, const char *url, const char *open, const char *close, char *out, size_t cap) {
  long code;
@@ -194,7 +193,9 @@ bool srcsinit(const config *cfg) {
  nets= cfg->nets;
  just4= nets;
  atomic_init(&net, (cfg->net & ~nets) | (start & nets));
- return dzinit(cfg->arl, cfg->dzkey), ytconf(textfrom(cfg->clients), cfg->oauth ? cfg->token : "");
+ dzinit(cfg->arl, cfg->dzkey);
+ if(cfg->oauth) yttoken= cfg->token;
+ return ytclients(textfrom(cfg->clients));
 }
 const srcentry allsrc[srcslen]= {
 {{"youtube", 7}, {"youtube.com", "youtu.be", "youtube-nocookie.com"}, {"ytmsearch:", "ytsearch:", "ytmradio:", "ytrec:", "ytmrec:"}, ytload, ytsongs, ytmedia},

@@ -8,7 +8,6 @@ static void keep(strview *text, char out[1024]) {
 typedef struct progress {
  strview video;
  int64_t posms, lenms;
- int32_t picked;
  bool mix, partial;
  char more[2048];
 } progress;
@@ -37,8 +36,8 @@ static void entries(src *s, jval *items, progress *p) {
    p->partial= true;
    continue;
   }
-  if(p->picked < 0 && textequal(t.id, p->video)) {
-   p->picked= (int32_t)s->list->count;
+  if(s->list->selected < 0 && textequal(t.id, p->video)) {
+   s->list->selected= (int32_t)s->list->count;
    if(p->posms < t.lenms) t.posms= p->posms;
   }
   ytadd(s, &t);
@@ -46,7 +45,7 @@ static void entries(src *s, jval *items, progress *p) {
  }
 }
 bool ytlist(src *s, strview id, strview video, int64_t posms) {
- progress p= {.video= video, .posms= posms, .picked= -1, .mix= begins(id, "RD") && !begins(id, "RDCL")};
+ progress p= {.video= video, .posms= posms, .mix= begins(id, "RD") && !begins(id, "RDCL")};
  char browse[256], uri[256], nametext[1024], authorbuf[1024];
  snprintf(browse, sizeof(browse), "VL%.*s", (int)id.size, id.data);
  jdoc *doc= p.mix ? ytask(s, ytweb, "next", "playlistId", id, nullptr, video) : ytask(s, ytweb, "browse", "browseId", textfrom(browse), nullptr, (strview){});
@@ -73,7 +72,6 @@ bool ytlist(src *s, strview id, strview video, int64_t posms) {
  if(!s->list->count) return unsupported(s, "no available youtube playlist tracks");
  if(p.mix) snprintf(uri, sizeof(uri), "https://www.youtube.com/watch?v=%.*s&list=%.*s", (int)video.size, video.data, (int)id.size, id.data);
  else snprintf(uri, sizeof(uri), "https://www.youtube.com/playlist?list=%.*s", (int)id.size, id.data);
- s->list->selected= p.picked;
  addlist(s, name, (listinfo){.kind= p.mix ? "mix" : "playlist", .haslen= true, .knownms= (uint64_t)p.lenms, .ident= id, .uri= textfrom(uri), .author= author},
          p.partial || *p.more);
  return true;

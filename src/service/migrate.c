@@ -22,12 +22,11 @@ static unsigned remote(migjob *m, bool patch, httpreply **out, int64_t until) {
  const strview password= textfrom(m->password);
  const webreq req= {
  .url= &m->url, .method= patch ? "PATCH" : "GET", .fields= "Content-Type: application/json\r\n", .lines= &password, .count= 1, .body= patch ? jsonview(&m->body) : (strview){}};
- const webcheck check= {.stop= stopping, .ctx= m->service};
- if(webask(&m->conn, &req, &check, until, until) != wcheaders) return 0;
- return webbody(m->conn, &check, out) == wcdone ? m->conn->head.status : 0;
+ if(webask(&m->conn, &req, nullptr, until, until) != wcheaders) return 0;
+ return webbody(m->conn, nullptr, out) == wcdone ? m->conn->head.status : 0;
 }
-static bool playing(const httpreply *reply, int64_t from) {
- jdoc *doc= jparse((const char *)reply->data, reply->size);
+static bool playing(httpreply *reply, int64_t from) {
+ jdoc *doc= jsonbody(reply);
  jval *root= jroot(doc), *state= jget(root, "state");
  const bool ok= jisobj(jget(root, "track")) && jistrue(jget(state, "ready")) && jintv(jget(state, "position")) > from;
  jfree(doc);
@@ -59,7 +58,7 @@ static void launch(migjob *m, enum phase phase) {
  m->busy= true;
  jobadd(m->service, &m->job);
 }
-void migend(Service *s, unsigned status, const char *text) {
+static void migend(Service *s, unsigned status, const char *text) {
  migjob *m= s->migjob;
  if(!m) return;
  s->migjob= nullptr;
@@ -70,7 +69,7 @@ void migend(Service *s, unsigned status, const char *text) {
 }
 static void addset(json *b, const plr *p) {
  add(b, "{\"track\":{\"encoded\":");
- quote(b, p->track->encoded);
+ trackenc(b, &p->track->view);
  if(p->track->dub.size) pair(b, "audioTrackId", p->track->dub);
  if(p->userdata.size) {
   add(b, ",\"userData\":");
@@ -108,7 +107,7 @@ static void change(Service *s, player *p, bool hangup) {
 void migtick(Service *s, int64_t now) {
  migjob *m= s->migjob;
  if(!m || m->busy) return;
- if(!m->ok && (m->phase == staging || m->phase == starting)) {
+ if(!m->ok) {
   migend(s, 502,
          m->phase == staging ? "{\"error\":\"destination rejected preparation, source unchanged\"}" : "{\"error\":\"destination did not confirm playback, source left paused\"}");
   return;

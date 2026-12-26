@@ -81,7 +81,6 @@ static void split(lyrics *out, const char *text, int64_t lenms) {
 static unsigned format(lyrics *out, jval *root, int64_t lenms) {
  jval *plain= jget(root, "plainLyrics");
  const char *synced= jstrv(jget(root, "syncedLyrics"));
- if(!jisobj(root)) return 502;
  if(synced) split(out, synced, lenms);
  if(jistrue(jget(root, "instrumental")) || (!out->count && !jlen(plain))) return 204;
  json *b= &out->body;
@@ -105,13 +104,13 @@ static void work(job *j) {
  lrcjob *l= (lrcjob *)j;
  const strview app= textfrom("Lrclib-App-Id: pkXsiZ-nVM17wsgIsb2it7LSNKO4fW9Tgal983Yusfg");
  const int64_t begun= monoms();
- httpreply *body= nullptr;
- long code= 0;
+ httpreply *body;
+ long code;
  const char *why;
- grab(&(fetchreq){.url= textfrom(l->url), .agent= textfrom(useragent), .waitms= 4000, .headers= &app, .nheads= 1, .check= &(webcheck){stopping, l->service}}, &body, &code, &why);
+ grab(&(fetchreq){.url= textfrom(l->url), .agent= textfrom(useragent), .waitms= 4000, .headers= &app, .nheads= 1}, &body, &code, &why);
  l->status= code == 404 ? 204 : 502;
  if(code == 200) {
-  jdoc *doc= jparse((const char *)body->data, body->size);
+  jdoc *doc= jsonbody(body);
   l->status= format(&l->data, jroot(doc), l->lenms);
   jfree(doc);
  }

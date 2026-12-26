@@ -49,16 +49,16 @@ mstatus catload(const srcentry *source, strview id, stopflag *cancel, results **
  metload((size_t)(source - allsrc), status, *out && (*out)->count ? (*out)->type : loadempty);
  return status;
 }
-static mstatus pick(const srcentry *source, strview id, unsigned tried, playid **out) {
- playid *p= *out= malloc(sizeof(*p) + id.size + 1);
- return *p= (playid){.source= source, .tried= tried}, p->id= textcopyz(p->text, id), mediaok;
+static playid *pick(const srcentry *source, strview id, unsigned tried) {
+ playid *p= malloc(sizeof(*p) + id.size + 1);
+ return *p= (playid){.source= source, .tried= tried}, p->id= textcopyz(p->text, id), p;
 }
 mstatus pickplay(const trackref *track, mstatus failed, stopflag *cancel, playid **out, const char **why) {
  unsigned tried= skip, backup= *out != nullptr;
  const size_t index= srcindex(track->srcname);
  const srcentry *own= index < srcslen && enabled[index] ? &allsrc[index] : nullptr;
  if(backup) tried|= (*out)->tried, free(*out), *out= nullptr;
- else if(own && own->media && !(index == 4 && skip)) return pick(own, track->ident, 1U << index, out);
+ else if(own && own->media && !(index == 4 && skip)) return *out= pick(own, track->ident, 1U << index), mediaok;
  else if(!own) return blame(why, nosource, "source is off");
  else *why= "no playback match", failed= nomatch;
  char query[512], code[13];
@@ -78,8 +78,8 @@ mstatus pickplay(const trackref *track, mstatus failed, stopflag *cancel, playid
    else snprintf(query, sizeof(query), at ? "deezer:track/isrc:%.*s" : "ytsearch:%.*s", (int)isrc.size, isrc.data);
    status= srcload(source, textfrom(query), q != 0, cancel, monoms() + (q ? 20000 : 10000), &found, why);
    if(status == mediaok) match= bestmatch(track, found, !q);
-   if(match) status= pick(source, match->ident, tried, out);
-   if(match && status == mediaok && !backup) logline(logdebug, track->srcname.data, "match · %s · %s · %s", source->name.data, match->ident.data, logms(monoms() - begun).text);
+   if(match) *out= pick(source, match->ident, tried);
+   if(match && !backup) logline(logdebug, track->srcname.data, "match · %s · %s · %s", source->name.data, match->ident.data, logms(monoms() - begun).text);
    resfree(found);
   }
   if(match) return status;
@@ -89,17 +89,10 @@ mstatus pickplay(const trackref *track, mstatus failed, stopflag *cancel, playid
 }
 mstatus playsrc(const playid *id, uint32_t attempt, stopflag *cancel, strview dub, mediain **out, const char **why) {
  refview media= {};
- mstatus status= findmedia(id->source, id->id, attempt, dub, cancel, monoms() + 10000, &media, why);
+ const mstatus status= findmedia(id->source, id->id, attempt, dub, cancel, monoms() + 10000, &media, why);
  if(status != mediaok) return status;
- mediain *input= nullptr;
- status= media.hls ? hlsstart(media.url, &input) : openhttp(media.url, &input);
- if(status == mediaok && media.stripe[0]) status= wrapstrip(&input, textfrom(media.stripe), media.dzkey);
- textfree(media.url);
- if(status != mediaok) {
-  inputfree(input);
-  return blame(why, status, "could not open media");
- }
- input->cancel= cancel;
- *out= input;
+ *out= media.hls ? hlsstart(media.url) : openhttp(media.url);
+ (*out)->cancel= cancel;
+ if(media.stripe[0]) *out= wrapstrip(*out, textfrom(media.stripe), media.dzkey);
  return mediaok;
 }

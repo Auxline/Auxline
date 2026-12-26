@@ -92,7 +92,7 @@ static void usekey(vconn *v, jval *d) {
  davesess(v->dave, (uint16_t)juintv(jget(d, "dave_protocol_version")));
 }
 static void onjson(vconn *v, strview text, int64_t now) {
- jdoc *doc= jparse(text.data, text.size);
+ jdoc *doc= jparse(text);
  defer jfree(doc);
  jval *root= jroot(doc), *d= jget(root, "d"), *seq= jget(root, "seq");
  const int id= jinti(jget(d, "transition_id"));

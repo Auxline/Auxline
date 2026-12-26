@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "log.h"
+#include "clock.h"
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,7 +21,7 @@ void logline(loglevel level, const char *category, const char *format, ...) {
  static const char *const names[][2]= {{"soundcloud", "scloud"}, {"applemusic", "apple"}, {"amazonmusic", "amazon"}};
  for(size_t i= 0; i < _Countof(names); ++i)
   if(!strcmp(category, names[i][0])) category= names[i][1];
- const time_t now= time(nullptr);
+ const time_t now= wallms() / 1000;
  struct tm t;
  localtime_r(&now, &t);
  char line[2048];

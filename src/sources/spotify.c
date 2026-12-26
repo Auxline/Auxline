@@ -56,7 +56,7 @@ bool spotload(src *s, strview id) {
  long code;
  httpreply *page= pull(s, (fetchreq){.url= textfrom(url), .htmlparts= &state, .htmlcount= 1}, &code);
  if(!page) return false;
- jdoc *doc= jsonparse(after(replytext(page), state.open));
+ jdoc *doc= jparse(after(replytext(page), state.open));
  jval *entity= dig(jroot(doc), "props", "pageProps", "state", "data", "entity"), *items= jget(entity, "trackList"), *item;
  const strview artwork= biggest(dig(entity, "visualIdentity", "image"), "maxWidth");
  begin(s, track ? loadtrack : loadlist);
