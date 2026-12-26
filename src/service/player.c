@@ -30,7 +30,7 @@ static const field fields[nflt][9]= {
 static float *slot(const fltset *v, const field *f) { return (float *)((char *)(uptr)v + f->at); }
 static bool number(const jval *value, double min, double max, float *out) {
  const double n= jnum(value);
- const bool ok= jisnum(value) && (min >= max || (n >= min && n <= max));
+ const bool ok= jisnum(value) && (min >= max ? fabs(n) < 1e38 : n >= min && n <= max);
  if(ok) *out= (float)n;
  return ok;
 }

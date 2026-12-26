@@ -97,7 +97,7 @@ static inline jdoc *jsontake(httpreply *r) {
  free(r);
  return doc;
 }
-static inline strview jsontext(const jval *value) { return (strview){jstrv(value), jlen(value)}; }
+static inline strview jsontext(const jval *value) { return jisstr(value) ? (strview){value->s, jlen(value)} : (strview){}; }
 static inline strview jsonfield(const jval *value, const char *key) { return jsontext(jget(value, key)); }
 static inline i64 jsonint(const jval *value, const char *key) { return jintv(jget(value, key)); }
 static inline jval *jsonat(jval *value, uz count, const char *const *path) {
