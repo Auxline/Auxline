@@ -225,7 +225,7 @@ bool deckstep(Deck *d) {
  hear(d, &s, now);
  const plr *p= d->now;
  if(d->later) return (!s.ready || !s.queued) && (deckapply(d, d->later), true);
- if(!p->track || d->done || !p->voice || p->paused || (!s.ready && (d->pipe || d->eof))) {
+ if(!p->track || d->done || p->paused || (!s.ready && (d->pipe || d->eof))) {
   d->waited= 0;
   return false;
  }

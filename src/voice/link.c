@@ -17,7 +17,7 @@ static void fail(vconn *v, int64_t now) {
  gwclose(v);
  uint32_t jitter;
  randbytes((uint8_t *)&jitter, sizeof(jitter));
- const uint32_t most= ((const uint8_t[]){3, 6, 12, 24, 30})[v->attempts];
+ const uint32_t most= ((const uint8_t[]){0, 3, 6, 12, 30})[v->attempts];
  if(v->attempts < 4) ++v->attempts;
  if(!v->dead) v->nexttry= now + (most - jitter % (most / 4 + 1)) * INT64_C(1'000'000'000);
 }

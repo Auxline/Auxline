@@ -28,7 +28,7 @@ static bool visitor(src *s, bool renew, char out[tokenmax + 1]) {
   if(!doc) return false;
   textcopyz(saved.text, jsonfield(dig(jroot(doc), "responseContext"), "visitorData"));
   jfree(doc);
-  until= monoms() + 60000;
+  until= monoms() + 3000000;
   uses= 0;
  }
  ++uses;

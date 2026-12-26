@@ -130,7 +130,6 @@ static void onmessage(vconn *v, uint8_t opcode, strview data, int64_t now) {
  if(v->keyed && !v->fault && (!v->ready || waiting != v->awaiting)) {
   v->ready= true;
   v->awaiting= waiting;
-  v->attempts= 0;
   v->closecode= 0;
   v->why= nullptr;
   v->giveup= INT64_MAX;
@@ -191,6 +190,7 @@ void gwstep(vconn *v, int64_t now) {
  }
  if(v->probing) discover(v, now);
  if(now >= v->nextping) {
+  v->attempts= 0;
   uint32_t count[2]= {v->pings++};
   send(v->udp, count, sizeof(count), 0);
   v->nextping= now + 5 * second;

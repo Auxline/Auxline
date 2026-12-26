@@ -107,7 +107,7 @@ static uint64_t atms(int64_t ms) { return (uint64_t)ms * (pcmrate / 1000); }
 static bool dry(const mediapipe *p) {
  const effects *fx= &p->fx;
  return fx->volume == 100 && !p->stretch && fx->reverb.mix == 0 && fx->low.smoothing <= 1 && fx->rotation.hz == 0 && !fx->distorted && !fx->vibrato.on && fx->tremolo.depth == 0 &&
-        !fx->eq.on && !fx->mixed && !p->meter.on && !p->end && !p->fading && !p->ramp.left;
+        !fx->eq.on && !fx->mixed && !p->meter.on && !p->fading && !p->ramp.left;
 }
 static bool canpass(const mediapipe *p) { return p->info->codec == codecopus && p->info->channels == 2 && !p->info->gain; }
 static mstatus tooearly(const mediapipe *p, const char **why) {
@@ -339,6 +339,7 @@ static void startpass(mediapipe *p, frameview *out) {
 }
 static mstatus passframe(mediapipe *p, frameview *out, const char **why) {
  if(!dry(p)) return stoppass(p, nullptr, why);
+ if(p->end && p->pos >= p->end) return p->eof= true, mediaok;
  for(;;) {
   pktview packet;
   const mstatus status= demuxnext(p->demuxer, &packet);

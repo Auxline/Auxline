@@ -72,7 +72,7 @@ void plrcommit(Service *s, sess *c, player *p, plr *next) {
  p->now= next;
  pushstate(s, p, 0, wallms());
  if(p->deck) decksync(p->deck, plrclone(next));
- else if(next->voice) p->deck= decknew(s, textfrom(c->user), plrclone(next));
+ else if(next->voice || next->track) p->deck= decknew(s, textfrom(c->user), plrclone(next));
 }
 static bool ranged(jval *root, const char *key, int min, int max, int *out) {
  jval *value= jget(root, key);
