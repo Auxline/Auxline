@@ -61,7 +61,7 @@ static void packet(vconn *v, const char *opus, size_t size, int64_t at) {
  if(l->held == 64) vflush(l);
  vbatch *b= l->batch;
  const unsigned i= l->held++;
- uint8_t *p= b->data[i], nonce[12]= {};
+ uint8_t *p= i ? (uint8_t *)b->parts[i - 1].iov_base + b->parts[i - 1].iov_len : b->data[0], nonce[12]= {};
  const int64_t gap= v->rtpclock ? at - v->rtpclock : 0;
  if(gap >= slotns * 2) v->timestamp+= ((uint32_t)((gap + slotns / 2) / slotns) - 1) * framelen;
  v->rtpclock= at;

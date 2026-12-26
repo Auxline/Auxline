@@ -192,7 +192,7 @@ static void hear(Deck *d, const vstat *s, int64_t now) {
  if(d->pos >= line && atomic_compare_exchange_strong_explicit(&d->lrcms, &line, INT64_MAX, memory_order_relaxed, memory_order_relaxed)) svcwake(d->service);
  if(d->meterms && d->pos >= d->meterms) {
   d->meterms= 0;
-  deckemit(d, &(deckevent){.kind= levelev, .posms= d->pos, .levels= d->meter});
+  deckemit(d, &(deckevent){.kind= levelev, .posms= d->pos, .levels= *d->meter});
  }
  if(!d->started) {
   d->started= true;
@@ -210,9 +210,9 @@ static bool fetch(Deck *d) {
  if(!f.size) return d->eof= true, false;
  d->tailms= endof(&f);
  if(p->endms && d->tailms > p->endms) d->tailms= p->endms;
- const metersnap *levels= p->audiolevels ? lvltake(d->pipe) : nullptr;
+ const metersnap *levels= lvltake(d->pipe);
  if(levels) {
-  d->meter= *levels;
+  d->meter= memcpy(realloc(d->meter, sizeof(*levels)), levels, sizeof(*levels));
   d->meterms= d->tailms;
  }
  vpush(d->voice, (strview){(const char *)f.data, f.size}, d->tailms);

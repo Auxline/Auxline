@@ -11,8 +11,8 @@
 #include <unistd.h>
 bool just4;
 typedef struct tls {
- aead in, out;
- uint8_t ivin[12], ivout[12], secretin[32], secretout[32];
+ aead in;
+ uint8_t ivin[12], secretin[32], secretout[32];
  uint64_t seqin, seqout;
  uint8_t *raw, *cipher, head[22];
  size_t rlen, plen, ppos, clen, cpos, pend, hlen, body, from;
@@ -58,12 +58,15 @@ static void expand(const uint8_t *secret, const char *label, const uint8_t *ctx,
  hkdf(out, n, secret, info, 4 + labellen + ctxlen);
 }
 static void derive(const uint8_t *secret, const char *label, const uint8_t *hash, uint8_t *out) { expand(secret, label, hash, 32, out, 32); }
-static void rekey(tls *t, bool in) {
+static void keys(const uint8_t *secret, aead *a, uint8_t *iv) {
  uint8_t key[16];
- expand(in ? t->secretin : t->secretout, "key", nullptr, 0, key, 16);
- expand(in ? t->secretin : t->secretout, "iv", nullptr, 0, in ? t->ivin : t->ivout, 12);
- aeadinit(in ? &t->in : &t->out, key, 16, 16);
- *(in ? &t->seqin : &t->seqout)= 0;
+ expand(secret, "key", nullptr, 0, key, 16);
+ expand(secret, "iv", nullptr, 0, iv, 12);
+ aeadinit(a, key, 16, 16);
+}
+static void rekey(tls *t) {
+ keys(t->secretin, &t->in, t->ivin);
+ t->seqin= 0;
 }
 static void nonce(const uint8_t *iv, uint64_t seq, uint8_t *out) {
  memcpy(out, iv, 12);
@@ -72,13 +75,15 @@ static void nonce(const uint8_t *iv, uint64_t seq, uint8_t *out) {
 }
 static void seal(tls *t, const uint8_t *data, size_t n, uint8_t type) {
  if(!t->cipher) t->cipher= malloc(16411);
- uint8_t *p= t->cipher, no[12];
+ uint8_t *p= t->cipher, iv[12], no[12];
+ aead out;
+ keys(t->secretout, &out, iv);
  p[0]= 23, p[1]= 3, p[2]= 3;
  writebe16(p + 3, (uint16_t)(n + 17));
  memcpy(p + 5, data, n);
  p[5 + n]= type;
- nonce(t->ivout, t->seqout++, no);
- t->clen= 5 + aeadseal(&t->out, p + 5, no, p + 5, n + 1, p, 5), t->cpos= 0;
+ nonce(iv, t->seqout++, no);
+ t->clen= 5 + aeadseal(&out, p + 5, no, p + 5, n + 1, p, 5), t->cpos= 0;
 }
 static size_t whole(const tls *t) { return 5 + (size_t)readbe16(t->raw + 3); }
 static uint8_t reveal(tls *t, size_t *n) {
@@ -182,8 +187,7 @@ static bool handshake(webstream *s, const char *host, int64_t until) {
  shaend(&copy, hash);
  derive(secret, "c hs traffic", hash, t->secretout);
  derive(secret, "s hs traffic", hash, t->secretin);
- rekey(t, true);
- rekey(t, false);
+ rekey(t);
  size_t left= 0;
  uint8_t head[4];
  bool done= false;
@@ -224,8 +228,8 @@ static bool handshake(webstream *s, const char *host, int64_t until) {
  t->clen= 0;
  memcpy(t->secretin, appin, 32);
  memcpy(t->secretout, appout, 32);
- rekey(t, true);
- rekey(t, false);
+ rekey(t);
+ t->seqout= 0;
  return true;
 }
 static bool leave(int fd, uint64_t net) {
@@ -280,7 +284,8 @@ static void update(tls *t, bool in) {
  uint8_t next[32];
  expand(in ? t->secretin : t->secretout, "traffic upd", nullptr, 0, next, 32);
  memcpy(in ? t->secretin : t->secretout, next, 32);
- rekey(t, in);
+ if(in) rekey(t);
+ else t->seqout= 0;
 }
 static void drop(tls *t) {
  consume(t);

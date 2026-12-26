@@ -12,7 +12,7 @@ typedef struct mp3 {
  uint32_t bps;
  bool eof;
  mp3layer layer3;
- uint8_t input[8192];
+ uint8_t input[3072];
 } mp3;
 static mstatus fill(mp3 *m, size_t wanted) {
  if(m->have - m->used >= wanted) return mediaok;
@@ -44,7 +44,7 @@ static mstatus mp3jump(void *state, uint64_t sample) {
 static mstatus mp3more(void *state, float *out, int64_t *at, size_t *frames) {
  mp3 *m= state;
  for(;;) {
-  const mstatus status= fill(m, 4096);
+  const mstatus status= fill(m, 2888);
   if(status != mediaok) return status;
   const size_t left= m->have - m->used;
   if(!left) return mediaeof;

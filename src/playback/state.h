@@ -27,7 +27,7 @@ struct Deck {
  bool eof, done, started, steady;
  int64_t pos, tailms, startms, meterms, reportms, lostms, waited, minuteat;
  uint64_t minsent, minlost;
- metersnap meter;
+ metersnap *meter;
 };
 static inline bool deckquit(const Deck *d) { return atomic_load_explicit(&d->stopping, memory_order_acquire); }
 void deckapply(Deck *d, plr *next);

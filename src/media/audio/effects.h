@@ -12,7 +12,6 @@ typedef struct vibrato {
  uint32_t at;
  double phase;
  float hz, depth;
- bool on;
 } vibrato;
 typedef struct lowpass {
  f2 last;

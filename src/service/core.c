@@ -2,7 +2,6 @@
 #include "../ascii.h"
 #include "clock.h"
 #include "json.h"
-#include "log.h"
 #include "metrics.h"
 #include "service.h"
 #include "../media/fetch/catalog.h"
@@ -18,7 +17,6 @@ bool querytext(strview query, const char *key, char *out, size_t cap, strview *v
 }
 void replybad(wsreply *reply, unsigned status, const char *message, strview path) {
  json b= {};
- if(status < 500 && status != 404) logline(logdebug, "http", "rejected · %u · %.*s · %s", status, (int)path.size, path.data, message);
  add(&b, "{\"timestamp\":%" PRId64 ",\"status\":%u,\"error\":\"%s\",\"message\":\"%s\",\"path\":", wallms(), status, reasonof(status), message);
  quote(&b, path);
  add(&b, "}");

@@ -2,8 +2,8 @@
 #include "../codec/demux.h"
 #include "opus.h"
 #include "effects.h"
-#include "grow.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 typedef struct meter {
  struct tally {
@@ -11,7 +11,7 @@ typedef struct meter {
   double squares[2], envelope[2][envbins], first[2][bandcount], second[2][bandcount];
  } now;
  metersnap done;
- bool ready, on;
+ bool ready;
 } meter;
 static constexpr size_t length= 9600;
 typedef double d4 [[gnu::vector_size(32)]];
@@ -35,7 +35,7 @@ static void finish(meter *m) {
  m->now= (struct tally){};
 }
 static void meterpush(meter *m, const float *pcm) {
- if(!m->on || m->ready) return;
+ if(!m || m->ready) return;
  struct tally *t= &m->now;
  for(size_t ch= 0; ch < 2; ++ch) {
   d4 k[2], a[2], b[2];
@@ -66,7 +66,7 @@ typedef struct effects {
  lowpass low;
  lfo rotation, tremolo;
  fxdistort distortion;
- vibrato vibrato;
+ vibrato *vibrato;
  reverb reverb;
  stereomix mix;
  int volume;
@@ -80,15 +80,18 @@ struct mediapipe {
  const mediainfo *info;
  opusrx *decoder;
  opustx *encoder;
- struct spare { effects from, to; } *spare;
+ struct spare {
+  effects from, to;
+  vibrato vibratos[2];
+  tape tapes[2];
+ } *spare;
  struct past {
   uint8_t *data;
   uint32_t size, cap;
  } past[warm];
  effects fx;
- tape *tapes;
  stretcher *stretch;
- meter meter;
+ meter *meter;
  ramp ramp;
  float *pending, last[2];
  size_t cap, at, have;
@@ -104,8 +107,8 @@ static thread_local uint8_t opus[opusmost];
 static uint64_t atms(int64_t ms) { return (uint64_t)ms * (pcmrate / 1000); }
 static bool dry(const mediapipe *p) {
  const effects *fx= &p->fx;
- return fx->volume == 100 && !p->stretch && fx->reverb.mix == 0 && fx->low.smoothing <= 1 && fx->rotation.hz == 0 && !fx->distorted && !fx->vibrato.on && fx->tremolo.depth == 0 &&
-        !fx->eq.on && !fx->mixed && !p->meter.on && !p->fading && !p->ramp.left;
+ return fx->volume == 100 && !p->stretch && fx->reverb.mix == 0 && fx->low.smoothing <= 1 && fx->rotation.hz == 0 && !fx->distorted && !fx->vibrato && fx->tremolo.depth == 0 &&
+        !fx->eq.on && !fx->mixed && !p->meter && !p->fading && !p->ramp.left;
 }
 static bool canpass(const mediapipe *p) { return p->info->codec == codecopus && p->info->channels == 2 && !p->info->gain; }
 static mstatus tooearly(const mediapipe *p, const char **why) {
@@ -114,23 +117,14 @@ static mstatus tooearly(const mediapipe *p, const char **why) {
 static mstatus readerror(const char **why, mstatus status) {
  return blame(why, status, status == noaccess ? "source refused the audio" : status == nonetwork || status == timedout ? "media read failed" : "bad media data");
 }
-static void droptapes(mediapipe *p) {
- free(p->tapes);
- p->tapes= p->fx.reverb.tape= nullptr;
-}
-static void meterzero(mediapipe *p) {
- p->meter.ready= false;
- p->meter.now= (struct tally){};
-}
 static void fxzero(mediapipe *p) {
  effects *fx= &p->fx;
  eqreset(&fx->eq);
  fx->low.warm= false;
  fx->rotation.phase= fx->tremolo.phase= 0;
- memset(&fx->vibrato, 0, offsetof(vibrato, hz));
- if(fx->reverb.mix == 0) droptapes(p);
- else *fx->reverb.tape= (tape){};
- meterzero(p);
+ if(fx->vibrato) memset(fx->vibrato, 0, offsetof(vibrato, hz));
+ if(fx->reverb.tape) *fx->reverb.tape= (tape){};
+ if(p->meter) *p->meter= (meter){};
  p->fading= p->glide= 0;
  p->queued= p->draining= false;
  if(p->stretch && p->step == 1 && p->tempo == 1) {
@@ -164,10 +158,10 @@ static void pcmzero(mediapipe *p) {
  p->encoder= opusenc(p->bitrate);
 }
 static void copyfx(const mediapipe *p, effects *to, const effects *from) {
+ struct spare *s= p->spare;
  *to= *from;
- if(from->reverb.mix == 0) return;
- to->reverb.tape= p->tapes + (to == &p->spare->to ? 2 : 1);
- *to->reverb.tape= *from->reverb.tape;
+ if(from->vibrato) *(to->vibrato= s->vibratos + (to == &s->to))= *from->vibrato;
+ if(from->reverb.tape) *(to->reverb.tape= s->tapes + (to == &s->to))= *from->reverb.tape;
 }
 static void startfade(mediapipe *p) {
  if(!p->primed || !p->fade || p->queued || p->fading == p->fade) return;
@@ -190,7 +184,7 @@ static void push(mediapipe *p, const float *samples, size_t frames) {
  if((p->at + p->have + frames) * 2 > p->cap) {
   if(p->at) memmove(p->pending, p->pending + p->at * 2, p->have * 2 * sizeof(float));
   p->at= 0;
-  if((p->have + frames) * 2 > p->cap) p->pending= growarray(p->pending, &p->cap, (p->have + frames) * 2, 2048, sizeof(float));
+  if((p->have + frames) * 2 > p->cap) p->pending= realloc(p->pending, (p->cap= (p->have + frames) * 2) * sizeof(float));
  }
  memcpy(p->pending + (p->at + p->have) * 2, samples, frames * 2 * sizeof(float));
  p->have+= frames;
@@ -279,7 +273,9 @@ void pipefree(mediapipe *p) {
  inputfree(p->input);
  for(int i= 0; i < warm; ++i) free(p->past[i].data);
  free(p->stretch);
- free(p->tapes);
+ free(p->fx.vibrato);
+ free(p->fx.reverb.tape);
+ free(p->meter);
  free(p);
 }
 mstatus pipeopen(const pipeopts *o, mediain *input, mediapipe **out, const char **why) {
@@ -397,7 +393,7 @@ static void run(effects *fx, float *pcm) {
  if(fx->mixed) mix(pcm, &fx->mix);
  if(fx->rotation.hz != 0) rotate(pcm, &fx->rotation);
  if(fx->distorted) distort(pcm, &fx->distortion);
- if(fx->vibrato.on) vibrate(pcm, &fx->vibrato);
+ if(fx->vibrato) vibrate(pcm, fx->vibrato);
  if(fx->tremolo.depth != 0) tremolo(pcm, &fx->tremolo);
  if(fx->eq.on) equalize(pcm, &fx->eq);
  if(fx->reverb.mix != 0) reverbrun(pcm, &fx->reverb);
@@ -419,7 +415,6 @@ static void crossfade(mediapipe *p, float *pcm) {
  }
  free(p->spare);
  p->spare= nullptr;
- if(p->fx.reverb.mix == 0) droptapes(p);
 }
 void piperamp(mediapipe *p, unsigned ms, bool in) {
  ramp *r= &p->ramp;
@@ -471,7 +466,7 @@ mstatus pipenext(mediapipe *p, frameview *out, const char **why) {
  p->primed= true;
  runramp(&p->ramp, pcm);
  const int size= encopus(p->encoder, pcm, opus);
- meterpush(&p->meter, pcm);
+ meterpush(p->meter, pcm);
  *out= (frameview){.data= opus, .size= (size_t)size, .samplepos= pos};
  if(stretched) return mediaok;
  eat(p, framelen);
@@ -489,7 +484,6 @@ void piperate(mediapipe *p, int bitrate) {
 void pipeease(mediapipe *p, unsigned frames) {
  if(p->fading) p->fading= (p->fading * frames + p->fade - 1) / p->fade;
  if(!p->fading) p->queued= false;
- if(!p->fading && p->fx.reverb.mix == 0) droptapes(p);
  p->fade= frames;
  if(p->glide > frames) p->glide= frames ? frames : 1;
 }
@@ -515,17 +509,15 @@ void pipeflt(mediapipe *p, const fltset *v) {
  static const stereomix plain= {1, 0, 0, 1};
  const unsigned on= v->present;
  effects *fx= &p->fx;
- if(on & 1U << verbflt && !p->tapes) {
-  p->tapes= calloc(3, sizeof(*p->tapes));
-  fx->reverb.tape= p->tapes;
- }
  startfade(p);
  fx->low.smoothing= on & 1U << lowflt ? v->smoothing : 1;
  fx->low.warm&= fx->low.smoothing > 1;
- if(on & 1U << verbflt) reverbset(&fx->reverb, &v->reverb);
- else {
-  fx->reverb.mix= 0;
-  if(!p->fading) droptapes(p);
+ if(on & 1U << verbflt) {
+  if(!fx->reverb.tape) fx->reverb.tape= calloc(1, sizeof(tape));
+  reverbset(&fx->reverb, &v->reverb);
+ } else {
+  free(fx->reverb.tape);
+  fx->reverb= (reverb){};
  }
  fx->mix= v->channelmix;
  fx->mixed= on & 1U << mixflt && memcmp(&fx->mix, &plain, sizeof(plain));
@@ -534,19 +526,24 @@ void pipeflt(mediapipe *p, const fltset *v) {
  fx->rotation.hz= on & 1U << rotflt ? v->rotation : 0;
  fx->tremolo.hz= v->tremolo.frequency;
  fx->tremolo.depth= on & 1U << tremflt ? v->tremolo.depth : 0;
- if(!fx->vibrato.on) memset(&fx->vibrato, 0, offsetof(vibrato, hz));
- fx->vibrato.on= on & 1U << vibflt && v->vibrato.depth > 0;
- fx->vibrato.hz= v->vibrato.frequency;
- fx->vibrato.depth= v->vibrato.depth;
+ if(on & 1U << vibflt && v->vibrato.depth > 0) {
+  if(!fx->vibrato) fx->vibrato= calloc(1, sizeof(vibrato));
+  fx->vibrato->hz= v->vibrato.frequency;
+  fx->vibrato->depth= v->vibrato.depth;
+ } else {
+  free(fx->vibrato);
+  fx->vibrato= nullptr;
+ }
  eqset(&fx->eq, v->gains);
  setspeed(p, on & 1U << timeflt ? v->timescale : (fxtime){1, 1, 1});
 }
 void levelson(mediapipe *p, bool on) {
- if(p->meter.on != on) meterzero(p);
- p->meter.on= on;
+ if(on == !!p->meter) return;
+ free(p->meter);
+ p->meter= on ? calloc(1, sizeof(meter)) : nullptr;
 }
 const metersnap *lvltake(mediapipe *p) {
- const bool ready= p->meter.ready;
- p->meter.ready= false;
- return ready ? &p->meter.done : nullptr;
+ if(!p->meter || !p->meter->ready) return nullptr;
+ p->meter->ready= false;
+ return &p->meter->done;
 }

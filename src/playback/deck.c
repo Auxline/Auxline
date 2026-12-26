@@ -5,7 +5,7 @@ static mtx_t pool;
 static cnd_t work;
 static deckline hot, cold;
 static unsigned workers, running, queued, lazy;
-static int64_t pressure;
+static int64_t pressure, calm;
 static int worker(void *);
 static void hire(void) {
  thrd_t thread;
@@ -13,11 +13,13 @@ static void hire(void) {
  thrd_detach(thread);
  ++workers;
 }
-static void staff(void) {
- const unsigned demand= queued - lazy + running;
- if(demand < workers || demand < 2) return;
- pressure= monoms();
- if(demand > workers) hire();
+static void staff(const Deck *d) {
+ const int64_t now= monoms();
+ const bool enough= queued - lazy + running <= workers;
+ if(enough) calm= now;
+ if(enough || (d->hot && !atomic_load_explicit(&d->pending, memory_order_relaxed) && now - calm < 10)) return;
+ calm= pressure= now;
+ hire();
 }
 static void enqueue(Deck *d) {
  deckline *line= d->hot ? &hot : &cold;
@@ -32,20 +34,19 @@ static void enqueue(Deck *d) {
 static void nudge(wake *w, bool now) {
  Deck *d= (Deck *)w;
  mtx_lock(&pool);
- const bool idle= !d->busy;
- now= now && (idle || d->lazy);
+ const bool idle= !d->busy, call= now && (idle || d->lazy);
  if(idle) {
   enqueue(d);
   d->lazy= true;
   ++lazy;
  }
- if(now) {
+ if(call) {
   d->lazy= false;
   --lazy;
-  staff();
  }
+ if(now) staff(d);
  mtx_unlock(&pool);
- if(now) cnd_signal(&work);
+ if(call) cnd_signal(&work);
 }
 static bool await(void) {
  while(!queued) {
@@ -82,7 +83,7 @@ static int worker(void *) {
   line->first= d->next;
   burst= line == &hot ? burst + 1 : 0;
   lazy-= d->lazy;
-  if(d->lazy && queued - 1 > lazy) staff(), cnd_signal(&work);
+  if(d->lazy && queued - 1 > lazy) staff(d), cnd_signal(&work);
   d->lazy= false;
   --queued;
   ++running;
@@ -109,7 +110,7 @@ static int worker(void *) {
   d->hot= d->started && d->pipe && !d->eof && d->status.ready && !d->now->paused;
   if(!progress && wakearm(&d->signal, seen)) continue;
   enqueue(d);
-  staff();
+  staff(d);
   if(queued > 1) cnd_signal(&work);
  }
  --workers;
@@ -157,6 +158,7 @@ void deckfree(Deck *d) {
  vfree(d->voice);
  plrfree(atomic_load_explicit(&d->pending, memory_order_relaxed));
  plrfree(d->now);
+ free(d->meter);
  free(d);
 }
 void deckemit(Deck *d, const deckevent *e) {

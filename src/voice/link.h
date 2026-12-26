@@ -66,7 +66,7 @@ struct vconn {
  stutlog gaps, stutter;
  uint64_t user, channel;
  vframe *stock;
- char *identify, url[288];
+ char *identify, url[96];
 };
 static inline void warm(const void *at, size_t n) {
  for(size_t i= 0; i < n; i+= 64) __builtin_prefetch((const char *)at + i, 1);
