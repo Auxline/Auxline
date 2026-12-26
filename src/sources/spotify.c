@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sources.h"
-#include <stdio.h>
+#include "sources/sources.h"
 static token access, hash;
 static bool findaccess(src *s, char *out) { return scrape(s, "https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT", "\"accessToken\":\"", "\"", out, tokenmax); }
 static bool findhash(src *s, char *out) {
@@ -8,68 +7,67 @@ static bool findhash(src *s, char *out) {
  long code;
  if(!scrape(s, "https://open.spotify.com/", "src=\"https://open.spotifycdn.com/cdn/build/web-player/web-player.", "\"", name, sizeof(name))) return false;
  snprintf(url, sizeof(url), "https://open.spotifycdn.com/cdn/build/web-player/web-player.%s", name);
- httpreply *page = pull(s, (fetchreq){.url = textfrom(url)}, &code);
+ httpreply *page= pull(s, (fetchreq){.url= textfrom(url)}, &code);
  if(!page) return false;
- strview js = replytext(page);
- const char *end = htmlfind(js, ":\"xpui-routes-search\""), *id = end;
- while(id && id > js.data && asciidigit((unsigned char)id[-1])) --id;
+ strview js= replytext(page);
+ const char *end= htmlfind(js, ":\"xpui-routes-search\""), *id= end;
+ while(id && id > js.data && asciinum((unsigned char)id[-1])) --id;
  snprintf(key, sizeof(key), "%.*s:\"", (int)(end - id), id ? id : "");
- bool found = false;
- while(id && !found && (js = after(js, key)).size) {
-  strview rest = js;
-  const strview chunk = textsplit(&rest, '"');
+ bool found= false;
+ while(id && !found && (js= after(js, key)).size) {
+  strview rest= js;
+  const strview chunk= textsplit(&rest, '"');
   if(chunk.size != 8) continue;
   snprintf(url, sizeof(url), "https://open.spotifycdn.com/cdn/build/web-player/xpui-routes-search.%.*s.js", (int)chunk.size, chunk.data);
-  found = scrape(s, url, "\"searchTracks\",\"query\",\"", "\"", out, tokenmax);
+  found= scrape(s, url, "\"searchTracks\",\"query\",\"", "\"", out, tokenmax);
  }
  replyfree(page);
  return found || refused(s, "spotify search hash was not found");
 }
 static void embedsong(src *s, jval *t, strview id, strview artwork) {
  char names[1024], uri[96];
- size_t used = 0, i, n;
+ uz used= 0, i, n;
  jval *artist;
  if(!jistrue(jget(t, "isPlayable"))) return;
- jarr_foreach(jget(t, "artists"), i, n, artist) addname(names, &used, jsonfield(artist, "name"));
+ jarreach(jget(t, "artists"), i, n, artist) addname(names, &used, jsonfield(artist, "name"));
  snprintf(uri, sizeof(uri), "https://open.spotify.com/track/%.*s", (int)id.size, id.data);
- addsong(s, (trackref){.identifier = id,
-                       .uri = textfrom(uri),
-                       .title = jsonfield(t, "title"),
-                       .author = used ? (strview){names, used} : jsonfield(t, "subtitle"),
-                       .length_ms = jsonint(t, "duration"),
-                       .artworkurl = artwork});
+ addsong(s, (trackref){.ident= id,
+                       .uri= textfrom(uri),
+                       .title= jsonfield(t, "title"),
+                       .author= used ? (strview){names, used} : jsonfield(t, "subtitle"),
+                       .lenms= jsonint(t, "duration"),
+                       .arturl= artwork});
 }
-bool spotifyload(src *s, strview id) {
- static const htmlpart state = {"<script id=\"__NEXT_DATA__\" type=\"application/json\">", "</script>"};
- char sep = ':', url[256];
+bool spotload(src *s, strview id) {
+ static const htmlpart state= {"<script id=\"__NEXT_DATA__\" type=\"application/json\">", "</script>"};
+ char sep= ':', url[256];
  if(!texttake(&id, "spotify:")) {
   urlhost(&id);
-  id = urlpath(&id);
-  sep = '/';
-  if(textstarts(id, "intl-")) textsplit(&id, sep);
+  id= urlpath(&id);
+  sep= '/';
+  if(begins(id, "intl-")) textsplit(&id, sep);
  }
- const strview kind = textsplit(&id, sep);
- const bool track = textis(kind, "track"), album = textis(kind, "album"), artist = textis(kind, "artist");
+ const strview kind= textsplit(&id, sep);
+ const bool track= textis(kind, "track"), album= textis(kind, "album"), artist= textis(kind, "artist");
  if(!id.size || (!track && !album && !artist && !textis(kind, "playlist"))) return unsupported(s, "unsupported spotify link");
- const char *type = album ? "album" : artist ? "artist" : "playlist";
+ const char *type= album ? "album" : artist ? "artist" : "playlist";
  snprintf(url, sizeof(url), "https://open.spotify.com/embed/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
  long code;
- httpreply *page = pull(s, (fetchreq){.url = textfrom(url), .htmlparts = &state, .htmlcount = 1}, &code);
+ httpreply *page= pull(s, (fetchreq){.url= textfrom(url), .htmlparts= &state, .htmlcount= 1}, &code);
  if(!page) return false;
- jdoc *doc = jsonparse(after(replytext(page), state.open));
- jval *entity = dig(jroot(doc), "props", "pageProps", "state", "data", "entity"), *items = jget(entity, "trackList"), *item;
- const strview artwork = biggest(dig(entity, "visualIdentity", "image"), "maxWidth");
+ jdoc *doc= jparse(after(replytext(page), state.open));
+ jval *entity= dig(jroot(doc), "props", "pageProps", "state", "data", "entity"), *items= jget(entity, "trackList"), *item;
+ const strview artwork= biggest(dig(entity, "visualIdentity", "image"), "maxWidth");
  begin(s, track ? loadtrack : loadlist);
  if(track) embedsong(s, entity, id, artwork);
- size_t i, n;
- jarr_foreach(items, i, n, item) {
-  strview uri = jsonfield(item, "uri");
+ uz i, n;
+ jarreach(items, i, n, item) {
+  strview uri= jsonfield(item, "uri");
   if(track || !texttake(&uri, "spotify:track:") || s->list->count == listmax) continue;
   embedsong(s, item, uri, artwork);
  }
  snprintf(url, sizeof(url), "https://open.spotify.com/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
- addlist(s, jsonfield(entity, "title"),
-         (listinfo){.kind = type, .identifier = id, .uri = textfrom(url), .artworkurl = artwork, .author = jsonfield(entity, artist ? "title" : "subtitle")},
+ addlist(s, jsonfield(entity, "title"), (listinfo){.kind= type, .ident= id, .uri= textfrom(url), .arturl= artwork, .author= jsonfield(entity, artist ? "title" : "subtitle")},
          !album || s->list->count < jarrsize(items));
  jfree(doc);
  replyfree(page);
@@ -77,24 +75,24 @@ bool spotifyload(src *s, strview id) {
 }
 static void song(src *s, jval *t) {
  char names[1024], uri[96];
- size_t used = 0, i, n;
+ uz used= 0, i, n;
  jval *artist;
- const strview id = jsonfield(t, "id");
+ const strview id= jsonfield(t, "id");
  if(!textis(jsonfield(t, "__typename"), "Track")) return;
- jarr_foreach(dig(t, "artists", "items"), i, n, artist) addname(names, &used, jsonfield(jget(artist, "profile"), "name"));
+ jarreach(dig(t, "artists", "items"), i, n, artist) addname(names, &used, jsonfield(jget(artist, "profile"), "name"));
  snprintf(uri, sizeof(uri), "https://open.spotify.com/track/%.*s", (int)id.size, id.data);
- addsong(s, (trackref){.identifier = id,
-                       .uri = textfrom(uri),
-                       .title = jsonfield(t, "name"),
-                       .author = {names, used},
-                       .length_ms = jsonint(jget(t, "duration"), "totalMilliseconds"),
-                       .artworkurl = jsonfield(jfirst(dig(t, "albumOfTrack", "coverArt", "sources")), "url")});
+ addsong(s, (trackref){.ident= id,
+                       .uri= textfrom(uri),
+                       .title= jsonfield(t, "name"),
+                       .author= {names, used},
+                       .lenms= jsonint(jget(t, "duration"), "totalMilliseconds"),
+                       .arturl= jsonfield(jfirst(dig(t, "albumOfTrack", "coverArt", "sources")), "url")});
 }
-bool spotifysearch(src *s, strview query) {
+bool spotfind(src *s, strview query) {
  char bearer[tokenmax + 1], sha[tokenmax + 1], header[tokenmax + 32];
- for(bool renew = false, rehash = false;;) {
+ for(bool renew= false, rehash= false;;) {
   if(!tokenget(s, &access, renew, bearer, findaccess) || !tokenget(s, &hash, rehash, sha, findhash)) return false;
-  json b = {};
+  json b= {};
   add(
   &b,
   "{\"operationName\":\"searchTracks\",\"variables\":{\"offset\":0,\"limit\":%zu,\"numberOfTopResults\":3,\"includeAudiobooks\":true,\"includePreReleases\":false,\"searchTerm\":",
@@ -102,38 +100,38 @@ bool spotifysearch(src *s, strview query) {
   quote(&b, query);
   add(&b, "},\"extensions\":{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"%s\"}}}", sha);
   snprintf(header, sizeof(header), "Authorization: Bearer %s", bearer);
-  const strview headers[] = {textfrom(header), textfrom("Accept: application/json"), textfrom("Content-Type: application/json")};
-  long code = 0;
-  jdoc *doc = pulljson(s, (fetchreq){.url = textfrom("https://api-partner.spotify.com/pathfinder/v2/query"), .headers = headers, .headercount = 3, .body = jsonview(&b)}, &code);
+  const strview headers[]= {textfrom(header), textfrom("Accept: application/json"), textfrom("Content-Type: application/json")};
+  long code= 0;
+  jdoc *doc= pulljson(s, (fetchreq){.url= textfrom("https://api-partner.spotify.com/pathfinder/v2/query"), .headers= headers, .nheads= 3, .body= jsonview(&b)}, &code);
   free(b.data);
-  if(!doc && (code == 401 || code == 403) && !renew) renew = true;
-  else if(!doc && code == 412 && !rehash) rehash = true;
+  if(!doc && (code == 401 || code == 403) && !renew) renew= true;
+  else if(!doc && code == 412 && !rehash) rehash= true;
   else {
-   size_t i, n;
+   uz i, n;
    jval *item;
-   jarr_foreach(dig(jroot(doc), "data", "searchV2", "tracksV2", "items"), i, n, item) song(s, dig(item, "item", "data"));
+   jarreach(dig(jroot(doc), "data", "searchV2", "tracksV2", "items"), i, n, item) song(s, dig(item, "item", "data"));
    jfree(doc);
    return doc;
   }
  }
 }
-strview spotifyisrc(strview id, stopflag *cancel, char isrc[13]) {
- static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+strview spotisrc(strview id, stopflag *cancel, char isrc[13]) {
+ static const char digits[]= "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
  const char *why;
- src s = {.entry = &allsources[1], .cancel = cancel, .until = mono_ms() + 5000, .why = &why};
+ src s= {.entry= &allsrc[1], .cancel= cancel, .until= monoms() + 5000, .why= &why};
  char bearer[tokenmax + 1], url[128], header[tokenmax + 32];
- unsigned _BitInt(128) gid = 0;
- for(size_t i = 0; i < id.size; ++i) gid = gid * 62 + (unsigned)(strchr(digits, id.data[i]) - digits);
- snprintf(url, sizeof(url), "https://spclient.wg.spotify.com/metadata/4/track/%016" PRIx64 "%016" PRIx64, (uint64_t)(gid >> 64), (uint64_t)gid);
- jdoc *doc = nullptr;
+ unsigned _BitInt(128) gid= 0;
+ for(uz i= 0; i < id.size; ++i) gid= gid * 62 + (unsigned)(strchr(digits, id.data[i]) - digits);
+ snprintf(url, sizeof(url), "https://spclient.wg.spotify.com/metadata/4/track/%016lx%016lx", (u64)(gid >> 64), (u64)gid);
+ jdoc *doc= nullptr;
  long code;
- for(int tries = 0; !doc && tries < 2 && tokenget(&s, &access, tries, bearer, findaccess); ++tries) {
+ for(int tries= 0; !doc && tries < 2 && tokenget(&s, &access, tries, bearer, findaccess); ++tries) {
   snprintf(header, sizeof(header), "Authorization: Bearer %s", bearer);
-  const strview headers[] = {textfrom(header), textfrom("Accept: application/json")};
-  doc = pulljson(&s, (fetchreq){.url = textfrom(url), .headers = headers, .headercount = 2}, &code);
+  const strview headers[]= {textfrom(header), textfrom("Accept: application/json")};
+  doc= pulljson(&s, (fetchreq){.url= textfrom(url), .headers= headers, .nheads= 2}, &code);
  }
- const strview own = jsonfield(jfirst(jget(jroot(doc), "external_id")), "id");
- const strview found = own.size == 12 ? textcopyz(isrc, own) : (strview){};
+ const strview own= jsonfield(jfirst(jget(jroot(doc), "external_id")), "id");
+ const strview found= own.size == 12 ? textcopyz(isrc, own) : (strview){};
  jfree(doc);
  return found;
 }

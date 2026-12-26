@@ -1,187 +1,227 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "ascii.h"
-#include "link.h"
-#include <stdio.h>
-#include <sys/epoll.h>
-#include <sys/eventfd.h>
-static mtx_t lock;
-static voiceconn *joining;
-static int poller, bell;
-void voicewatch(int fd, uint32_t events, voiceconn *v) { epoll_ctl(poller, events ? EPOLL_CTL_ADD : EPOLL_CTL_DEL, fd, &(struct epoll_event){.events = events, .data.ptr = v}); }
-static void fail(voiceconn *v, int64_t now) {
- v->why = v->fault;
- v->fault = nullptr;
+#include "json.h"
+#include "voice/voice.h"
+static mutex lock;
+static vline lines[1024];
+void vwatch(int fd, u32 events, vconn *v) { epctl(v->line->poller, events ? epadd : epdel, fd, &(struct epev){.events= events, .data.ptr= v}); }
+static void fail(vconn *v, i64 now) {
+ v->why= v->fault;
+ v->fault= nullptr;
  gwclose(v);
- uint32_t jitter;
- randbytes((uint8_t *)&jitter, sizeof(jitter));
- const uint32_t most = ((const uint8_t[]){3, 6, 12, 24, 30})[v->attempts];
+ u32 jitter;
+ getrandom(&jitter, sizeof(jitter), 0);
+ const u32 most= ((const u8[]){0, 3, 6, 12, 30})[v->attempts];
  if(v->attempts < 4) ++v->attempts;
- if(!v->dead) v->nexttry = now + (most - jitter % (most / 4 + 1)) * INT64_C(1'000'000'000);
+ if(!v->dead) v->nexttry= now + (most - jitter % (most / 4 + 1)) * INT64_C(1'000'000'000);
 }
-static bool step(voiceconn *v, int64_t now) {
- mtx_lock(&v->lock);
- if(atomic_load_explicit(&v->stop, memory_order_relaxed)) {
-  gwclose(v);
-  v->live = false;
-  cnd_signal(&v->gone);
-  mtx_unlock(&v->lock);
-  return false;
- }
- const uint32_t rev = v->rev;
- if(v->renew) {
-  v->renew = v->dead = false;
-  v->attempts = 0;
-  v->why = nullptr;
-  gwclose(v);
-  if(v->identify) v->nexttry = now;
- }
- gwstep(v, now);
- int tell = v->fault ? 0 : voiceplay(v, now);
- if(v->ws) {
-  const webrc r = wsflush(v->ws);
-  if(!v->fault && r != wcok && r != wcwriting) v->fault = "gateway connection";
- }
- if(v->fault) fail(v, now);
- if(v->rev != rev) tell = 2;
- v->due = voicedue(v);
- const int64_t timers[] = {v->nexttry, v->giveup, v->nextbeat, v->nextprobe, v->nextping};
- for(size_t i = 0; i < _Countof(timers); ++i)
-  if(timers[i] < v->due) v->due = timers[i];
- mtx_unlock(&v->lock);
- if(tell) wakenotify(v->wake, tell == 2);
- return true;
-}
-static int loop(void *) {
- voiceconn *live = nullptr;
- for(;;) {
-  mtx_lock(&lock);
-  while(joining) {
-   voiceconn *v = joining;
-   joining = v->next;
-   v->next = live;
-   live = v;
-  }
-  mtx_unlock(&lock);
-  int64_t due = INT64_MAX;
-  const int64_t now = mono_ns();
-  for(voiceconn **at = &live; *at;) {
-   voiceconn *v = *at, *next = v->next;
-   if((atomic_load_explicit(&v->woken, memory_order_relaxed) && atomic_exchange_explicit(&v->woken, false, memory_order_acq_rel)) || now >= v->due) {
-    if(!step(v, now)) {
-     *at = next;
-     continue;
-    }
-   }
-   if(v->due < due) due = v->due;
-   at = &v->next;
-  }
-  const int64_t left = due == INT64_MAX ? -1 : due - mono_ns();
-  struct epoll_event events[64];
-  const int n = epoll_wait(poller, events, _Countof(events), due == INT64_MAX ? -1 : left > 0 ? (int)((left + 999'999) / 1'000'000) : 0);
-  for(int i = 0; i < n; ++i) {
-   voiceconn *v = events[i].data.ptr;
-   if(!v) eventfd_read(bell, &(eventfd_t){});
-   else {
-    v->io = true;
-    v->due = 0;
-   }
-  }
- }
-}
-void voicepoke(voiceconn *v) {
- if(!atomic_exchange_explicit(&v->woken, true, memory_order_acq_rel)) eventfd_write(bell, 1);
-}
-static void boot(void) {
- thrd_t thread;
- if(poller) return;
- poller = epoll_create1(EPOLL_CLOEXEC);
- bell = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
- voicewatch(bell, EPOLLIN, nullptr);
- thrd_create(&thread, loop, nullptr);
- thrd_detach(thread);
-}
-voiceconn *voiceopen(wake *w) {
- voiceconn *v = calloc(1, sizeof(*v));
- v->wake = w;
- v->udp = -1;
- v->end_ms = -1;
- v->last = &v->first;
- v->live = true;
+static void quit(vconn *v) {
+ mlock(&v->lock);
  gwclose(v);
- randbytes((uint8_t *)&v->sequence, sizeof(v->sequence));
- randbytes((uint8_t *)&v->timestamp, sizeof(v->timestamp));
- mtx_lock(&lock);
- boot();
- v->next = joining;
- joining = v;
- mtx_unlock(&lock);
+ v->live= false;
+ cndwake(&v->gone);
+ munlock(&v->lock);
+}
+static i64 step(vconn *v, i64 now) {
+ mlock(&v->lock);
+ const u32 rev= v->rev;
+ bool busy= v->io || v->renew || now >= v->timer;
+ if(v->renew) {
+  v->renew= v->dead= false;
+  v->attempts= 0;
+  v->why= nullptr;
+  gwclose(v);
+  if(v->identify) v->nexttry= now;
+ }
+ if(busy) gwstep(v, now);
+ int tell= v->fault ? 0 : vplay(v, now);
+ if(busy && v->ws) {
+  const webrc r= wsflush(v->ws);
+  if(!v->fault && r != wcok && r != wcwriting) v->fault= "gateway connection";
+ }
+ if(v->fault) {
+  fail(v, now);
+  busy= true;
+ }
+ if(v->rev != rev) tell= 2;
+ if(busy) {
+  const i64 timers[]= {v->giveup, v->nextbeat, v->nextprobe, v->nextping};
+  v->timer= v->nexttry;
+  for(uz i= 0; i < countof(timers); ++i)
+   if(timers[i] < v->timer) v->timer= timers[i];
+ }
+ i64 due= vdue(v);
+ if(v->timer < due) due= v->timer;
+ munlock(&v->lock);
+ if(tell) wakeup(v->wake, tell == 2);
+ return due;
+}
+static int loop(void *arg) {
+ vline *l= arg;
+ vconn **ready= nullptr;
+ uz livecap= 0, readycap= 0;
+ for(;;) {
+  mlock(&l->lock);
+  for(vconn *v; (v= l->poked);) {
+   l->poked= v->next;
+   v->woken= false;
+   if(!v->seat) {
+    v->seat= ++l->seats;
+    l->live= growarray(l->live, &livecap, l->seats + 1, 64, sizeof(*l->live));
+    ready= growarray(ready, &readycap, l->seats, 64, sizeof(vconn *));
+    l->live[l->seats].v= v;
+   }
+   l->live[v->seat].due= 0;
+   if(!v->stop) continue;
+   l->live[v->seat]= l->live[l->seats--];
+   l->live[v->seat].v->seat= v->seat;
+   quit(v);
+  }
+  munlock(&l->lock);
+  const i64 now= monons();
+  uz n= 0;
+  for(uz i= 1; i <= l->seats; ++i)
+   if(l->live[i].due <= now) ready[n++]= l->live[i].v;
+  for(uz i= 0; i < n; ++i) {
+   vconn *v= ready[i];
+   if(i + 2 < n) warm(ready[i + 2], offsetof(vconn, user));
+   if(i + 1 < n) warm(ready[i + 1]->first, 640);
+   l->live[v->seat].due= step(v, now);
+  }
+  vflush(l);
+  i64 due= i64max;
+  for(uz i= 1; i <= l->seats; ++i)
+   if(l->live[i].due < due) due= l->live[i].due;
+  tmset(l->alarm, abstime, &(struct itimerspec){.first= {due / 1'000'000'000, due % 1'000'000'000}}, nullptr);
+  struct epev events[64];
+  const int hits= epwait(l->poller, events, countof(events), -1);
+  for(int i= 0; i < hits; ++i) {
+   vconn *v= events[i].data.ptr;
+   if(!v) continue;
+   v->io= true;
+   l->live[v->seat].due= 0;
+  }
+ }
+}
+static void poke(vconn *v, bool stop) {
+ vline *l= v->line;
+ mlock(&l->lock);
+ const bool ring= !v->woken;
+ v->stop= stop;
+ if(ring) {
+  v->woken= true;
+  v->next= l->poked;
+  l->poked= v;
+ }
+ munlock(&l->lock);
+ if(ring) evwrite(l->bell, 1);
+}
+void vpoke(vconn *v) { poke(v, false); }
+static vline *pick(void) {
+ cpuset cores;
+ vline *l= lines;
+ cpusof(0, sizeof(cores), &cores);
+ const int most= cpucount(&cores);
+ mlock(&lock);
+ for(int i= 1; i < most; ++i)
+  if(l->count >= 512 && lines[i].count < l->count) l= lines + i;
+ ++l->count;
+ if(!l->poller) {
+  thrd thread;
+  l->poller= epnew(epexec);
+  l->bell= eventfd(0, efdexec);
+  l->alarm= tmnew(monot, tfdexec);
+  epctl(l->poller, epadd, l->bell, &(struct epev){.events= EPOLLIN | EPOLLET});
+  epctl(l->poller, epadd, l->alarm, &(struct epev){.events= EPOLLIN | EPOLLET});
+  l->batch= malloc(sizeof(*l->batch));
+  l->udp= socket(af4, dgram | sockexec, 0);
+  setsockopt(l->udp, solsock, rcvbuf, &(int){16384}, sizeof(int));
+  thnew(&thread, loop, l);
+  thfree(thread);
+ }
+ munlock(&lock);
+ return l;
+}
+vconn *vopen(wake *w) {
+ vconn *v= calloc(1, sizeof(*v));
+ v->wake= w;
+ v->line= pick();
+ v->endms= -1;
+ v->last= &v->first;
+ v->live= true;
+ gwclose(v);
+ getrandom(&v->sequence, sizeof(v->sequence), 0);
+ getrandom(&v->timestamp, sizeof(v->timestamp), 0);
+ vpoke(v);
  return v;
 }
-static void redial(voiceconn *v, char *identify) {
+static void redial(vconn *v, char *identify) {
  free(v->identify);
- v->identify = identify;
- v->rev += v->ready;
- v->ready = false;
- v->renew = true;
- mtx_unlock(&v->lock);
- voicepoke(v);
+ v->identify= identify;
+ v->rev+= v->ready;
+ v->ready= false;
+ v->renew= true;
+ munlock(&v->lock);
+ vpoke(v);
 }
-void voicedial(voiceconn *v, const voicecreds *c) {
- char *identify;
- asprintf(&identify, "{\"op\":0,\"d\":{\"max_dave_protocol_version\":1,\"server_id\":\"%.*s\",\"user_id\":\"%.*s\",\"session_id\":\"%.*s\",\"token\":\"%.*s\"}}",
-          (int)c->guild.size, c->guild.data, (int)c->user.size, c->user.data, (int)c->session.size, c->session.data, (int)c->token.size, c->token.data);
- mtx_lock(&v->lock);
- snprintf(v->url, sizeof(v->url), "https://%.*s/?v=8", (int)c->endpoint.size, c->endpoint.data);
- asciiuint(c->user.data, c->user.size, 10, UINT64_MAX, &v->user);
- asciiuint(c->channel.data, c->channel.size, 10, UINT64_MAX, &v->channel);
- redial(v, identify);
+void vdial(vconn *v, strview user, const char *guild, const vstate *to) {
+ json b= {};
+ add(&b, "{\"op\":0,\"d\":{\"max_dave_protocol_version\":1,\"server_id\":\"%s\",\"user_id\":\"%s\",\"session_id\":\"%s\",\"token\":\"%s\"}}", guild, user.data, to->session.data,
+     to->token.data);
+ mlock(&v->lock);
+ snprintf(v->url, sizeof(v->url), "https://%s/?v=8", to->endpoint.data);
+ asciiuint(user.data, user.size, 10, u64max, &v->user);
+ asciiuint(to->channel.data, to->channel.size, 10, u64max, &v->channel);
+ redial(v, b.data);
 }
-void voicehangup(voiceconn *v) {
- mtx_lock(&v->lock);
+void vhangup(vconn *v) {
+ mlock(&v->lock);
  redial(v, nullptr);
 }
-bool voiceclosed(voiceconn *v) {
- mtx_lock(&v->lock);
- const bool closed = !v->renew && !v->dial && !v->ws;
- mtx_unlock(&v->lock);
+bool vclosed(vconn *v) {
+ mlock(&v->lock);
+ const bool closed= !v->renew && !v->dial && !v->ws;
+ munlock(&v->lock);
  return closed;
 }
-void voicefree(voiceconn *v) {
- atomic_store_explicit(&v->stop, true, memory_order_relaxed);
- voicepoke(v);
- mtx_lock(&v->lock);
- while(v->live) cnd_wait(&v->gone, &v->lock);
- mtx_unlock(&v->lock);
+void vfree(vconn *v) {
+ poke(v, true);
+ mlock(&v->lock);
+ while(v->live) cndwait(&v->gone, &v->lock);
+ munlock(&v->lock);
+ mlock(&lock);
+ --v->line->count;
+ munlock(&lock);
  free(v->identify);
- voicecut(&v->first);
- voicecut(&v->spare);
+ vcut(&v->first);
+ vcut(&v->spare);
+ vcut(&v->stock);
  free(v);
 }
-voicestat voicestats(voiceconn *v) {
- mtx_lock(&v->lock);
- const voicestat s = {
- .fault = v->why,
- .sent = v->sent,
- .lost = v->lost,
- .end_ms = v->end_ms,
- .ping_ms = v->ping_ms,
- .queued = v->count,
- .rev = v->rev,
- .closecode = v->closecode,
- .ready = v->ready,
- .waitdave = v->awaiting,
- .full = v->count >= slots,
- .stutter = v->stutter,
+vstat vstats(vconn *v) {
+ mlock(&v->lock);
+ const vstat s= {
+ .status= {v->ready, v->awaiting, v->closecode, v->pingms, v->why},
+ .sent= v->sent,
+ .lost= v->lost,
+ .endms= v->endms,
+ .queued= v->count,
+ .room= v->count < slots ? slots - v->count : 0,
+ .rev= v->rev,
+ .stutter= v->stutter,
  };
- v->stutter.count = 0;
- mtx_unlock(&v->lock);
+ v->stutter.count= 0;
+ if(!v->stock) {
+  v->stock= v->spare;
+  v->spare= nullptr;
+ }
+ munlock(&v->lock);
  return s;
 }
-void voicepause(voiceconn *v, bool paused) {
- mtx_lock(&v->lock);
- const bool changed = v->paused != paused;
- v->paused = paused;
- if(changed) v->streak = 0;
- mtx_unlock(&v->lock);
- if(changed) voicepoke(v);
+void vpause(vconn *v, bool paused) {
+ mlock(&v->lock);
+ const bool changed= v->paused != paused;
+ v->paused= paused;
+ if(changed) v->streak= 0;
+ munlock(&v->lock);
+ if(changed) vpoke(v);
 }

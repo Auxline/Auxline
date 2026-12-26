@@ -8,11 +8,7 @@ jobs:
   runs-on: ubuntu-latest
   steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-  - shell: bash
-    run: |
-     python3 -m venv "$RUNNER_TEMP/format"
-     "$RUNNER_TEMP/format/bin/python" -m pip install clang-format
-     git ls-files -z -- '*.c' '*.h' | xargs -0 -r "$RUNNER_TEMP/format/bin/clang-format" --dry-run --Werror
+  - run: git ls-files -z '*.c' '*.h' | xargs -0 pipx run clang-format --dry-run --Werror
  build:
   name: build (${{ matrix.arch }})
   runs-on: ${{ matrix.runner }}

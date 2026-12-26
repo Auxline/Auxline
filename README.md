@@ -24,18 +24,18 @@
 
 ### benchmark
 
-quick test with the same track on a ryzen 9 5900x, linux 7.3. 100% cpu is one full core
+all three on 2 cores and 4 gb of ram, a different track per player. 100% cpu is one full core
 
-| | auxline 1.3.1 | lavalink 4.3.0 | nodelink 3.10.0 |
+| | auxline 1.4.0 | lavalink 4.3.0 | nodelink 3.10.0 |
 |:--|:-:|:-:|:-:|
-| ram idle | 0.5 MiB | 303.8 MiB | 192.0 MiB |
-| ram with 1 player | 0.7 MiB | 546.6 MiB | 200.8 MiB |
-| cpu with 1 player | 0.04% | 2.54% | 1.12% |
-| ram with 100 players | 4.0 MiB | 749.8 MiB | 311.5 MiB |
-| cpu with 100 players | 1.05% | 18.64% | 11.61% |
-| ram with 25 players (eq + timescale) | 3.7 MiB | 649.2 MiB | 254.0 MiB |
-| cpu with 25 players (eq + timescale) | 4.18% | 45.19% | 59.31% |
-| docker image | 857 kB | 562.2 MB | 316.4 MB |
+| ram idle | 0.2 MiB | 247.8 MiB | 215.9 MiB |
+| ram with 1000 players | 20.3 MiB | 1287.3 MiB | 1699.0 MiB |
+| cpu with 1000 players | 26.26% | 189.26% | 195.07% |
+| max players before audio drops | 3250 | 900 | 600 |
+| ram with 500 players (decode + encode) | 27.6 MiB | 698.2 MiB | 1181.9 MiB |
+| cpu with 500 players (decode + encode) | 108.32% | 196.18% | 199.30% |
+| audio sent with 500 players (decode + encode) | 100% | 35% | 32% |
+| docker image | 760 kB | 562 MB | 316 MB |
 
 ### sources
 
@@ -75,7 +75,7 @@ const shoukaku = new Shoukaku(new Connectors.DiscordJS(client), [
 ]);
 ```
 
-the extra player fields are in [`docs/api.md`](docs/api.md)
+extra player fields, lyrics, migration and monitoring are in [`docs/api.md`](docs/api.md)
 
 ### clients
 
@@ -98,4 +98,4 @@ runs fine without one, but you can copy [`auxline.example.conf`](auxline.example
 - `clients`: youtube clients to try in order
 - `oauth=true` with an empty `token`: asks you to sign in and saves the token for you
 - `playback`: where mirrored tracks play from, in order. deezer gets skipped without `arl` + `dzkey`
-- `ipv6`: an ipv6 block to switch address when youtube search or apple music blocks you
+- `ipv6`: an ipv6 block bigger than `/64` to switch address when youtube search or apple music blocks you

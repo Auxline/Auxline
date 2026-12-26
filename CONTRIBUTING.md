@@ -1,6 +1,6 @@
 # contributing to auxline
 
-open prs against `dev`. keep your branch up to date by rebasing, not merging. skip comments in code, names should be enough
+open prs against `dev`. keep your branch up to date by rebasing, not merging. no comments in code, ci rejects them. names should be enough. the only exception is the `SPDX-License-Identifier` line at the top of each file
 
 ## commits and pr titles
 
@@ -25,7 +25,7 @@ clang-format -i $(find src -type f)
 docker build .
 ```
 
-building without docker needs clang 23 with lld and a musl system like alpine
+building without docker needs clang 23
 
 ```sh
 CC=clang-23 ./build.sh

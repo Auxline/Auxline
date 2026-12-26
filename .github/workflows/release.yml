@@ -61,28 +61,21 @@ jobs:
      python3 - > notes.md <<'PY'
      import os, re, subprocess
      def git(*args):
-         return subprocess.run(["git", *args], capture_output=True, text=True).stdout
-     previous = git("describe", "--tags", "--abbrev=0", "HEAD^").strip()
-     span = f"{previous}..HEAD" if previous else "HEAD"
-     sections = {"breaking changes": [], "features": [], "fixes": []}
+         return subprocess.check_output(["git", *args], text=True).strip()
+     previous = git("describe", "--tags", "--abbrev=0", "HEAD^")
      repo = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}'
-     for row in reversed(git("log", "--no-merges", "--format=%H%x09%h%x09%s", span).splitlines()):
+     sections = {"breaking changes": [], "features": [], "fixes": []}
+     for row in git("log", "--reverse", "--no-merges", "--format=%H%x09%h%x09%s", f"{previous}..HEAD").splitlines():
          sha, short, subject = row.split("\t", 2)
-         match = re.match(r"^(feat|fix|docs|refactor|chore)(!)?: (.+)$", subject)
-         if match:
-             kind, breaking, text = match.groups()
-             title = "breaking changes" if breaking else {"feat": "features", "fix": "fixes"}.get(kind)
-             if title:
-                 text = re.sub(r" \(#[0-9]+\)$", "", text)
-                 sections[title].append(f"{text} ([{short}]({repo}/commit/{sha}))")
-     lines = []
+         match = re.match(r"(feat|fix|docs|refactor|chore)(!)?: (.+?)(?: \(#[0-9]+\))?$", subject)
+         title = match and ("breaking changes" if match[2] else {"feat": "features", "fix": "fixes"}.get(match[1]))
+         if title:
+             sections[title].append(f"- {match[3]} ([{short}]({repo}/commit/{sha}))")
      for title, items in sections.items():
          if items:
-             lines += [f"## {title}", ""] + [f"- {item}" for item in items] + [""]
-     if previous:
-         change = f'{previous}...{os.environ["TAG"]}'
-         lines.append(f"full changelog: [{change}]({repo}/compare/{change})")
-     print("\n".join(lines).strip())
+             print(f"## {title}", "", *items, "", sep="\n")
+     change = f'{previous}...{os.environ["TAG"]}'
+     print(f"full changelog: [{change}]({repo}/compare/{change})")
      PY
   - name: create
     env: {GH_TOKEN: '${{ github.token }}', TAG: 'v${{ steps.version.outputs.version }}'}
