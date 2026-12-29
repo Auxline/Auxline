@@ -117,10 +117,8 @@ static void poke(vconn *v, bool stop) {
 }
 void vpoke(vconn *v) { poke(v, false); }
 static vline *pick(void) {
- cpuset cores;
  vline *l= lines;
- cpusof(0, sizeof(cores), &cores);
- const int most= cpucount(&cores);
+ const int most= cpus();
  mlock(&lock);
  for(int i= 1; i < most; ++i)
   if(l->count >= 512 && lines[i].count < l->count) l= lines + i;

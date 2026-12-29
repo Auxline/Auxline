@@ -129,7 +129,6 @@ typedef struct trackopt {
 typedef struct trackref {
  strview title, author, ident, srcname, uri, arturl, isrc;
  i64 lenms, posms;
- bool seekable;
  const trackopt *dubs;
  uz dubcount;
 } trackref;

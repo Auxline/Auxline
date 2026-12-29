@@ -173,7 +173,7 @@ typedef struct hlssource {
  webconn *conn;
  httpreply *manifest, *body, *next;
  strview init, *segments;
- u64 *ends;
+ u64 *ends, live;
  uz count, index;
  thrd thread;
  _Atomic unsigned char state;
@@ -187,13 +187,16 @@ static bool halted(const void *s) { return stopwhy(s) != mediaok; }
 static mstatus fetch(hlssource *s, weburl *url, httpreply **out) {
  const webcheck check= {halted, s};
  webrc rc= webget(&s->conn, url, webfields, &check);
+ const strview at= rc == wcheaders ? httpfind(&s->conn->head, "X-Sequence-Num") : (strview){};
+ asciiuint(at.data, at.size, 10, u64max, &s->live);
  if(rc == wcheaders && s->conn->head.status == 200) rc= webbody(s->conn, &check, out);
  return rc == wcdone ? mediaok : weberror(stopwhy(s), rc);
 }
 static mstatus getseg(hlssource *s, uz index, httpreply **out) {
  weburl url;
  urlcopy(&url, s->base);
- urlhop(&url, index == uzmax ? s->init : s->segments[index]);
+ if(s->segments) urlhop(&url, index == uzmax ? s->init : s->segments[index]);
+ else snprintf(url.target + strlen(url.target), 32, "&%s=%lu", s->live ? "sq" : "headm", s->live ? s->live + 1 : 2);
  return fetch(s, &url, out);
 }
 static mstatus readmpd(hlssource *s) {
@@ -222,7 +225,7 @@ static mstatus readmpd(hlssource *s) {
 }
 static mstatus hlssegs(void *self, const u64 **ends, uz *count) {
  hlssource *s= self;
- const mstatus status= s->manifest ? mediaok : readmpd(s);
+ const mstatus status= s->count ? mediaok : readmpd(s);
  *ends= s->ends;
  *count= s->count;
  return status;
@@ -236,7 +239,9 @@ static int worker(void *self) {
 static void join(hlssource *s, unsigned char state) {
  if(s->index == uzmax) return;
  astore(&s->state, state, rel);
+ waiting(true);
  thjoin(s->thread, nullptr);
+ waiting(false);
  astore(&s->state, landed, relaxed);
  s->index= uzmax;
 }
@@ -286,6 +291,7 @@ mediain *hlsstart(weburl *url) {
  static const inops ops= {.destroy= hlsfree, .segments= hlssegs, .segment= hlsseg, .prefetch= hlsahead};
  hlssource *s= calloc(1, sizeof(*s));
  s->index= uzmax;
+ if(strstr(url->target, "&live=1")) s->ends= calloc(s->count= 2, sizeof(*s->ends));
  s->input.ops= &ops;
  s->base= url;
  return &s->input;

@@ -155,17 +155,11 @@ struct sysinfo {
  unsigned unit;
  char reserved[8];
 };
-typedef struct cpuset { unsigned long bits[16]; } cpuset;
 typedef struct mtx { _Atomic int state; } mutex;
 typedef struct cnd { _Atomic unsigned seq; } cond;
 typedef struct thread *thrd;
 typedef struct once { _Atomic int state; } onceflag;
 enum { thok= 0 };
-static inline int cpucount(const cpuset *set) {
- int n= 0;
- for(int i= 0; i < 16; ++i) n+= __builtin_popcountl(set->bits[i]);
- return n;
-}
 void *malloc(uz);
 void *calloc(uz, uz);
 void *realloc(void *, uz);
@@ -205,8 +199,9 @@ static inline float rintf(float x) { return __builtin_rintf(x); }
 static inline long long llrint(double x) { return __builtin_llrint(x); }
 static inline int abs(int x) { return x < 0 ? -x : x; }
 static inline long long llabs(long long x) { return x < 0 ? -x : x; }
-float sinf(float), cosf(float), tanf(float), exp2f(float), log2f(float);
-void sincos(double, double *, double *);
+float exp2f(float), log2f(float);
+typedef double d4 simd(32);
+void sincos(d4, d4 *, d4 *);
 int open(const char *, int, ...);
 int dup(int);
 int close(int);
@@ -242,7 +237,7 @@ int getrlimit(int, struct rlimit *);
 int setrlimit(int, const struct rlimit *);
 unsigned long getauxval(unsigned long);
 int sysinfo(struct sysinfo *);
-int cpusof(int, uz, cpuset *);
+int cpus(void);
 struct addrinfo *lookup(const char *, unsigned, int, i64);
 void addrfree(struct addrinfo *);
 int pton(int, const char *, void *);

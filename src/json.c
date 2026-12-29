@@ -251,7 +251,7 @@ void trackenc(json *b, const trackref *t) {
  pair(&j, "author", t->author);
  add(&j, ",\"length\":%ld", t->lenms);
  pair(&j, "identifier", t->ident);
- add(&j, ",\"isStream\":false");
+ add(&j, ",\"isStream\":%s", yes(t->lenms == i64max));
  if(t->uri.size) pair(&j, "uri", t->uri);
  if(t->arturl.size) pair(&j, "artworkUrl", t->arturl);
  if(t->isrc.size) pair(&j, "isrc", t->isrc);
@@ -271,9 +271,9 @@ void puttrack(json *b, const trackref *t, strview encoded, bool options, strview
  else trackenc(b, t);
  add(b, ",\"info\":{\"identifier\":");
  quote(b, t->ident);
- add(b, ",\"isSeekable\":%s,\"author\":", yes(t->seekable));
+ add(b, ",\"isSeekable\":%s,\"author\":", yes(t->lenms < i64max));
  quote(b, t->author);
- add(b, ",\"length\":%ld,\"isStream\":false,\"position\":%ld,\"title\":", t->lenms, t->posms);
+ add(b, ",\"length\":%ld,\"isStream\":%s,\"position\":%ld,\"title\":", t->lenms, yes(t->lenms == i64max), t->posms);
  quote(b, t->title);
  field(b, "uri", t->uri);
  field(b, "artworkUrl", t->arturl);
@@ -309,7 +309,6 @@ trackref *trackdec(strview encoded) {
                 .isrc= jsonfield(root, "isrc"),
                 .lenms= jintv(jget(root, "length")),
                 .posms= jintv(jget(root, "position"))};
- t->seekable= t->lenms > 0;
  if(t->ident.size && t->srcname.size) return t;
  free(t);
  return nullptr;

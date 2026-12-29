@@ -83,7 +83,7 @@ typedef struct src {
  i64 until;
  const char **why;
  mstatus status;
- bool all;
+ uz most;
  results *list;
  refview *media;
 } src;

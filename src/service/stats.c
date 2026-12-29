@@ -87,12 +87,10 @@ statssnap statstick(void) {
  if(now - last >= 1000) {
   u64 t, i;
   struct timespec cpu;
-  cpuset allowed;
   ticks(&t, &i);
   clockget(cputime, &cpu);
-  cpusof(0, sizeof(allowed), &allowed);
   const double spent= (double)cpu.sec + (double)cpu.ns / 1e9;
-  s.cores= cpucount(&allowed);
+  s.cores= cpus();
   if(last) s.cpuload= (spent - used) / ((double)(now - last) / 1000 * s.cores);
   if(last && t > total) s.sysload= 1 - (double)(i - idle) / (double)(t - total);
   last= now;

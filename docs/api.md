@@ -25,7 +25,7 @@ extras in `PATCH /v4/sessions/{id}/players/{guild}`:
 
 - `204` and a `PlayerMigratedEvent` once it's playing there
 - the other session has to be connected, with no player in that guild
-- the track has to be playing, not paused and not a live. only one migration at a time. otherwise it answers `409`
+- the track has to be playing, not paused. only one migration at a time. otherwise it answers `409`
 - if the other node refuses, nothing changes. if it dies midway, the player stays here paused
 
 ### lyrics

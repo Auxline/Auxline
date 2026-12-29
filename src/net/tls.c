@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "crypto.h"
 #include "net/net.h"
-bool just4;
+bool use6;
 typedef struct tls {
  aead in;
  u8 ivin[12], secretin[32], secretout[32];
@@ -243,9 +243,11 @@ static webstream *join(const struct addrinfo *a, const weburl *url, i64 until) {
  return nullptr;
 }
 webstream *sockdial(const weburl *url, i64 until) {
- struct addrinfo *list= lookup(url->host, url->port, url->net ? af6 : just4 ? af4 : afany, until);
+ struct addrinfo *list= lookup(url->host, url->port, use6 ? afany : af4, until);
+ int kind= af4;
+ for(const struct addrinfo *a= list; a; a= a->next) kind= a->family == af6 ? af6 : kind;
  webstream *s= nullptr;
- for(const struct addrinfo *a= list; a && !s; a= a->next) s= join(a, url, until);
+ for(const struct addrinfo *a= list; a && !s; a= a->next) s= a->family == kind ? join(a, url, until) : nullptr;
  addrfree(list);
  return s;
 }

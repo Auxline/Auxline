@@ -454,9 +454,12 @@ iz getrandom(void *buf, uz n, unsigned flags) { return sys3(sysrandom, buf, n, f
 int getrlimit(int resource, struct rlimit *limit) { return (int)sys2(sysgetlimit, resource, limit); }
 int setrlimit(int resource, const struct rlimit *limit) { return (int)sys2(syssetlimit, resource, limit); }
 int sysinfo(struct sysinfo *info) { return (int)sys1(sysmem, info); }
-int cpusof(int pid, uz size, cpuset *set) {
- memset(set, 0, size);
- return (int)sys3(sysaffinity, pid, size, set);
+int cpus(void) {
+ unsigned long set[16]= {};
+ int n= 0;
+ sys3(sysaffinity, 0, sizeof(set), set);
+ for(int i= 0; i < 16; ++i) n+= __builtin_popcountl(set[i]);
+ return n;
 }
 unsigned long getauxval(unsigned long type) {
  for(unsigned long *p= auxv; p[0]; p+= 2)
@@ -609,57 +612,40 @@ static double dfrom(u64 u) {
  v.u= u;
  return v.d;
 }
-void sincos(double x, double *so, double *co) {
- double n= x * 0.6366197723675814;
+void sincos(d4 x, d4 *so, d4 *co) {
+ typedef i64 l4 simd(32);
+ d4 n= x * 0.6366197723675814;
  n= n + 6755399441055744.0 - 6755399441055744.0;
- double a= x - n * 1.5707963267341256;
- double c= -n * 6.077100506303966e-11;
- double s= a + c;
- double b= s - a;
- double lo= (a - (s - b)) + (c - b);
+ d4 a= x - n * 1.5707963267341256;
+ d4 c= -n * 6.077100506303966e-11;
+ d4 s= a + c;
+ d4 b= s - a;
+ d4 lo= (a - (s - b)) + (c - b);
  c= -n * 2.0222662487959506e-21;
  a= s + c;
  b= a - s;
  lo+= (s - (a - b)) + (c - b);
- const double z= a * a;
- const double sr= a + a * z *
-                      (-1.6666666666666632e-01 +
-                       z * (8.333333333322489e-03 + z * (-1.9841269829857949e-04 + z * (2.7557313707070068e-06 + z * (-2.5050760253406863e-08 + z * 1.5896909952115501e-10)))));
- const double cr=
+ const d4 z= a * a;
+ const d4 sr= a + a * z *
+                  (-1.6666666666666632e-01 +
+                   z * (8.333333333322489e-03 + z * (-1.9841269829857949e-04 + z * (2.7557313707070068e-06 + z * (-2.5050760253406863e-08 + z * 1.5896909952115501e-10)))));
+ const d4 cr=
  1.0 + z * (-0.5 + z * (4.1666666666666602e-02 +
                         z * (-1.388888888887411e-03 + z * (2.480158728947673e-05 + z * (-2.7557314351390663e-07 + z * (2.0875723212981748e-09 - z * 1.1359647557788195e-11))))));
- const int q= (int)(i64)n & 3;
- double sv= q & 1 ? cr : sr;
- double cv= q & 1 ? sr : cr;
- if(q & 2) sv= -sv;
- if((q + 1) & 2) cv= -cv;
+ const l4 q= vconv(n, l4), swap= -(q & 1);
+ const d4 sv= (d4)((((l4)cr & swap) | ((l4)sr & ~swap)) ^ (q & 2) << 62), cv= (d4)((((l4)sr & swap) | ((l4)cr & ~swap)) ^ ((q + 1) & 2) << 62);
  *so= sv + lo * cv;
  *co= cv - lo * sv;
 }
 double sin(double x) {
- double s, c;
- sincos(x, &s, &c);
- return s;
+ d4 s, c;
+ sincos(x - (d4){}, &s, &c);
+ return s[0];
 }
 double cos(double x) {
- double s, c;
- sincos(x, &s, &c);
- return c;
-}
-float sinf(float x) {
- double s, c;
- sincos((double)x, &s, &c);
- return (float)s;
-}
-float cosf(float x) {
- double s, c;
- sincos((double)x, &s, &c);
- return (float)c;
-}
-float tanf(float x) {
- double s, c;
- sincos((double)x, &s, &c);
- return (float)(s / c);
+ d4 s, c;
+ sincos(x - (d4){}, &s, &c);
+ return c[0];
 }
 float exp2f(float x) {
  if(x < -150.0f) return 0;
@@ -781,6 +767,7 @@ static void dnsask(const char *name, int family, unsigned port, struct addrinfo 
   char *rest= cutat(&line, "\n");
   if(!strcmp(word(&rest), "nameserver")) literal(word(&rest), afany, 53, &at);
  }
+ if(!server) return;
  const int fd= socket(server->family, dgram | socknb | sockexec, 0);
  bool want4= family != af6, want6= family != af4;
  while((want4 || want6) && monoms() < until) {

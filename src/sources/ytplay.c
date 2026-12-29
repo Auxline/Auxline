@@ -66,6 +66,9 @@ static bool ytauth(src *s, char header[tokenmax]) {
  "\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.02\",\"hl\":\"en\",\"deviceMake\":\"Apple\",\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26." \
  "5.23O471\"" \
  ",\"userAgent\":\"" safari "\""
+#define only \
+ "X-Goog-FieldMask: playabilityStatus(status,reason),videoDetails(title,author,lengthSeconds,thumbnail)," \
+ "streamingData/adaptiveFormats(itag,url,signatureCipher,contentLength,isDrc,audioTrack)"
 enum { visionos, tv, cast };
 static const char *const names[]= {[visionos]= "visionos", [tv]= "tv", [cast]= "cast"};
 static uz clients[3], nclients;
@@ -82,7 +85,7 @@ static bool visitor(src *s, bool renew, char out[tokenmax + 1]) {
  mlock(&saved.lock);
  defer munlock(&saved.lock);
  if(monoms() >= until || uses >= 500 || (renew && !strcmp(out, saved.text))) {
-  jdoc *doc= post(s, "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false", textfrom("{\"context\":{\"client\":{" vision "}}}"), nullptr);
+  jdoc *doc= post(s, "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", textfrom("{\"context\":{\"client\":{" vision "}}}"), nullptr);
   if(!doc) return false;
   textcopyz(saved.text, jsonfield(dig(jroot(doc), "responseContext"), "visitorData"));
   jfree(doc);
@@ -94,15 +97,15 @@ static bool visitor(src *s, bool renew, char out[tokenmax + 1]) {
  return true;
 }
 static jdoc *ask(src *s, strview id, bool renew, char who[tokenmax + 1]) {
- char header[tokenmax + 32];
+ char header[tokenmax + 320];
  json b= {};
  if(!visitor(s, renew, who)) return nullptr;
- snprintf(header, sizeof(header), "X-Goog-Visitor-Id: %s", who);
+ snprintf(header, sizeof(header), only "\r\nX-Goog-Visitor-Id: %s", who);
  add(&b, "{\"videoId\":");
  quote(&b, id);
  add(&b, ",\"context\":{\"client\":{" vision ",\"visitorData\":\"%s\"}}}", who);
  const strview extra= textfrom(header);
- jdoc *doc= post(s, "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false", jsonview(&b), &extra);
+ jdoc *doc= post(s, "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", jsonview(&b), &extra);
  free(b.data);
  if(!doc || textis(jsonfield(dig(jroot(doc), "playabilityStatus"), "status"), "OK")) return doc;
  lose(s, noaccess, htmlfind(jsonfield(dig(jroot(doc), "playabilityStatus"), "reason"), "your age") ? aged : "player denied");
@@ -117,7 +120,7 @@ static u64 rankof(jval *f) {
  const u64 itag= juintv(jget(f, "itag"));
  return (itag == 251 || itag == 140) && !jistrue(jget(f, "isDrc")) ? itag : 0;
 }
-static u64 direct(jval *f) { return jsonfield(f, "url").size && jsonfield(f, "contentLength").size ? rankof(f) : 0; }
+static u64 direct(jval *f) { return jsonfield(f, "contentLength").size || htmlfind(jsonfield(f, "url"), "&live=1") ? rankof(f) : 0; }
 uz ytoptions(jval *root, trackopt options[32]) {
  uz count= 0, i, n;
  jval *f;
@@ -131,22 +134,23 @@ uz ytoptions(jval *root, trackopt options[32]) {
  }
  return count > 1 ? count : 0;
 }
-static strview maintrack(jval *formats) {
- strview wanted= {};
+static jval *pick(jval *formats, strview wanted) {
+ const bool any= !wanted.size;
  uz i, n;
- jval *f;
+ jval *f, *best= nullptr;
  jarreach(formats, i, n, f) {
   jval *audio= jget(f, "audioTrack");
-  if(!wanted.size || jistrue(jget(audio, "audioIsDefault"))) wanted= jsonfield(audio, "id");
+  if(any && rankof(f) && (!wanted.size || jistrue(jget(audio, "audioIsDefault")))) wanted= jsonfield(audio, "id");
  }
- return wanted;
+ jarreach(formats, i, n, f) if(direct(f) > direct(best) && (!wanted.size || textequal(jsonfield(jget(f, "audioTrack"), "id"), wanted))) best= f;
+ return best;
 }
 static bool fromvision(src *s, strview id, strview wanted) {
  char who[tokenmax + 1]= "";
  jdoc *doc= ask(s, id, false, who);
  defer jfree(doc);
  for(bool renew= false;; renew= true) {
-  jval *formats= dig(jroot(doc), "streamingData", "adaptiveFormats"), *f;
+  jval *formats= dig(jroot(doc), "streamingData", "adaptiveFormats");
   strview url= jsonfield(jfirst(formats), "url");
   if(!doc) return false;
   if(htmlfind(url, "52227522")) {
@@ -155,17 +159,8 @@ static bool fromvision(src *s, strview id, strview wanted) {
    doc= ask(s, id, true, who);
    continue;
   }
-  if(!wanted.size) wanted= maintrack(formats);
-  u64 top= 0;
-  uz i, n;
-  url= (strview){};
-  jarreach(formats, i, n, f) {
-   const u64 rank= direct(f);
-   if(rank <= top || (wanted.size && !textequal(jsonfield(jget(f, "audioTrack"), "id"), wanted))) continue;
-   top= rank;
-   url= jsonfield(f, "url");
-  }
-  return publish(s, url, false);
+  url= jsonfield(pick(formats, wanted), "url");
+  return publish(s, url, htmlfind(url, "&live=1"));
  }
 }
 static bool cipher(src *s, const char *action, json *body, char *out, uz cap, const char *key) {
@@ -208,24 +203,21 @@ static bool fromtv(src *s, strview id, uz client, strview wanted) {
      "\"user\":{\"lockedSafetyMode\":false},\"request\":{\"useSsl\":true}}}",
      (int)id.size, id.data, sts, kinds[client].name, kinds[client].version, kinds[client].agent);
  snprintf(version, sizeof(version), "X-YouTube-Client-Version: %s", kinds[client].version);
- const strview headers[]= {textfrom("Content-Type: application/json"), textfrom("X-YouTube-Client-Name: 7"), textfrom(version), textfrom(bearer)};
+ const strview headers[]= {textfrom("Content-Type: application/json"), textfrom("X-YouTube-Client-Name: 7"), textfrom(version), textfrom(only), textfrom(bearer)};
  jdoc *doc= pulljson(s,
                      (fetchreq){.url= textfrom("https://www.youtube.com/youtubei/v1/player?prettyPrint=false"),
                                 .agent= textfrom(kinds[client].agent),
                                 .body= jsonview(&b),
                                 .headers= headers,
-                                .nheads= *bearer ? 4 : 3},
+                                .nheads= *bearer ? 5 : 4},
                      nullptr);
  free(b.data);
  defer jfree(doc);
- jval *root= jroot(doc), *formats= dig(root, "streamingData", "adaptiveFormats"), *f, *best= nullptr;
+ jval *root= jroot(doc), *formats= dig(root, "streamingData", "adaptiveFormats");
  if(!doc) return false;
  if(!textis(jsonfield(jget(root, "playabilityStatus"), "status"), "OK")) return lose(s, noaccess, "player denied");
- if(!wanted.size) wanted= maintrack(formats);
- uz i, n;
- jarreach(formats, i, n, f) if(rankof(f) == 251 && (!wanted.size || textequal(jsonfield(jget(f, "audioTrack"), "id"), wanted))) best= f;
+ jval *best= pick(formats, wanted);
  strview link= jsonfield(best, "url"), form= jsonfield(best, "signatureCipher");
- if(!form.size) form= jsonfield(best, "cipher");
  if(!form.size && !htmlfind(link, "?n=") && !htmlfind(link, "&n=")) return publish(s, link, false);
  if(form.size) link= field(form, "url", url, sizeof(url));
  b= (json){};
@@ -237,7 +229,7 @@ static bool fromtv(src *s, strview id, uz client, strview wanted) {
   pair(&b, "signature_key", nameof.size ? nameof : textfrom("sig"));
  }
  add(&b, "}");
- return cipher(s, "resolve_url", &b, url, sizeof(url), "resolved_url") && publish(s, textfrom(url), false);
+ return cipher(s, "resolve_url", &b, url, sizeof(url), "resolved_url") && publish(s, textfrom(url), strstr(url, "&live=1"));
 }
 bool ytmedia(src *s, strview id, u32 attempt, strview wanted) {
  bool ok= unsupported(s, "no youtube client for this attempt"), old= false;

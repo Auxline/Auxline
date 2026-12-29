@@ -49,7 +49,7 @@ all three on 2 cores and 4 gb of ram, a different track per player. 100% cpu is 
 | amazon music | `amsearch:` | music.amazon.com | mirror |
 | bandcamp | `bcsearch:` | bandcamp.com | direct |
 
-youtube also takes `ytmradio:`, `ytrec:` and `ytmrec:`
+youtube also takes `ytmradio:`, `ytrec:` and `ytmrec:`, spotify `sprec:`, soundcloud `screc:`, deezer `dzrec:` and bandcamp `bcrec:`
 
 ### setup
 
@@ -98,4 +98,4 @@ runs fine without one, but you can copy [`auxline.example.conf`](auxline.example
 - `clients`: youtube clients to try in order
 - `oauth=true` with an empty `token`: asks you to sign in and saves the token for you
 - `playback`: where mirrored tracks play from, in order. deezer gets skipped without `arl` + `dzkey`
-- `ipv6`: an ipv6 block bigger than `/64` to switch address when youtube search or apple music blocks you
+- `ipv6`: your ipv6 block. sources that have ipv6 use only it, in docker that needs `network_mode: host`. bigger than `/64` also switches address when youtube search or apple music blocks you

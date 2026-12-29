@@ -587,7 +587,7 @@ static void pulsinit(void) {
     cachemap[offset + q]= (u8)++used;
     for(int i= 0; i < 3; i++) {
      float g= (float)n / (float)(n + (15 - 5 * i) * k), t= .7853981633974483096f * g * g;
-     rot[i][used]= (struct rot){cosf(t), sinf(t)};
+     rot[i][used]= (struct rot){(float)cos((double)t), (float)sin((double)t)};
     }
    }
   }
@@ -1490,7 +1490,7 @@ static int packduo(struct nostate *s, const float *in, u8 *p, int target) {
   power[j]= total[0] + total[1];
  }
  const float energy= power[0] + power[1];
- const int bands= high[0] + high[1] <= .001f * energy ? 17 : high[1] <= .001f * energy ? 19 : m, use= 2 * bands - 12;
+ const int bands= high[0] + high[1] <= .0001f * energy ? 17 : high[1] <= .0001f * energy ? 19 : m, use= 2 * bands - 12;
  if(use != s->profile) {
   s->phase= 0;
   s->profile= use;

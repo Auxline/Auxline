@@ -2,46 +2,46 @@
 #include "sources/sources.h"
 static jdoc *ask(src *s, const char *url) {
  jdoc *doc= pulljson(s, (fetchreq){.url= textfrom(url)}, nullptr);
- if(jsonint(jget(jroot(doc), "error"), "code") != 4) return doc;
+ jval *last= jlast(jget(jroot(doc), "batch_result"));
+ if(jsonint(jget(last ? last : jroot(doc), "error"), "code") != 4) return doc;
  jfree(doc);
  refused(s, "deezer quota exceeded");
  return nullptr;
 }
 static void song(src *s, jval *t, strview cover) {
  char id[24], uri[64];
- const strview artwork= jsonfield(jget(t, "album"), "cover_xl"), author= jsonfield(jget(t, "artist"), "name");
+ const strview artwork= jsonfield(jget(t, "album"), "cover_xl");
  if(jisfalse(jget(t, "readable"))) return;
  snprintf(id, sizeof(id), "%lu", juintv(jget(t, "id")));
  snprintf(uri, sizeof(uri), "https://www.deezer.com/track/%s", id);
  addsong(s, (trackref){.ident= textfrom(id),
                        .uri= textfrom(uri),
                        .title= jsonfield(t, "title"),
-                       .author= author.size ? author : textfrom("unknown artist"),
+                       .author= jsonfield(jget(t, "artist"), "name"),
                        .lenms= jsonint(t, "duration") * 1000,
                        .arturl= artwork.size ? artwork : cover,
                        .isrc= jsonfield(t, "isrc")});
 }
-static void songs(src *s, jval *items, strview cover, uz max) {
+static void songs(src *s, jval *items, strview cover) {
  uz i, n;
  jval *item;
- jarreach(items, i, n, item) if(s->list->count < max) song(s, item, cover);
+ jarreach(items, i, n, item) song(s, item, cover);
 }
 static bool list(src *s, jval *root, strview kind, strview id) {
  const bool album= textis(kind, "album"), artist= textis(kind, "artist");
- jval *items= album ? nullptr : dig(root, "tracks", "data"), *author= artist ? root : jget(root, album ? "artist" : "creator");
+ jval *items= album || artist ? jget(jnext(root), "data") : dig(root, "tracks", "data"), *author= artist ? root : jget(root, album ? "artist" : "creator");
  const strview cover= jsonfield(root, album ? "cover_xl" : "picture_xl");
- const u64 total= artist ? 50 : juintv(jget(root, "nb_tracks"));
+ const u64 total= artist ? jarrsize(items) : juintv(jget(root, "nb_tracks"));
  const char *type= album ? "album" : artist ? "artist" : "playlist";
  char uri[128], url[256];
- snprintf(uri, sizeof(uri), "https://www.deezer.com/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
- songs(s, items, cover, listmax);
- for(uz at= jarrsize(items), got= 1; got && at < total && at < listmax; at+= got) {
-  snprintf(url, sizeof(url), "https://api.deezer.com/%.*s/%.*s/%s?index=%zu&limit=%zu", (int)kind.size, kind.data, (int)id.size, id.data, artist ? "top" : "tracks", at,
-           artist ? 50 : listmax - at);
+ snprintf(uri, sizeof(uri), "https://www.deezer.com/%s/%.*s", type, (int)id.size, id.data);
+ songs(s, items, cover);
+ for(uz at= jarrsize(items), got= 1; got && at < total && s->list->count < listmax; at+= got) {
+  snprintf(url, sizeof(url), "https://api.deezer.com/%s/%.*s/tracks?index=%zu&limit=%zu", type, (int)id.size, id.data, at, listmax - s->list->count);
   jdoc *doc= ask(s, url);
   jval *page= jget(jroot(doc), "data");
   got= jarrsize(page);
-  songs(s, page, cover, listmax);
+  songs(s, page, cover);
   jfree(doc);
   if(!doc) return false;
  }
@@ -53,7 +53,8 @@ static bool list(src *s, jval *root, strview kind, strview id) {
  return true;
 }
 bool dzload(src *s, strview id) {
- char location[2048], url[256];
+ char location[2048], path[64], url[512];
+ const bool like= texttake(&id, "dzrec:");
  if(!texttake(&id, "deezer:")) {
   if(sameci(urlhost(&id), "link.deezer.com")) {
    long code;
@@ -72,26 +73,39 @@ bool dzload(src *s, strview id) {
   textsplit(&rest, '/');
   if(memchr(rest.data, '/', rest.size)) id= rest;
  }
- const strview kind= textsplit(&id, memchr(id.data, '/', id.size) ? '/' : ':');
- const bool track= textis(kind, "track");
- if(!id.size || (!track && !textis(kind, "album") && !textis(kind, "artist") && !textis(kind, "playlist"))) return unsupported(s, "unsupported deezer link");
- snprintf(url, sizeof(url), "https://api.deezer.com/%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
+ strview kind= textsplit(&id, memchr(id.data, '/', id.size) ? '/' : ':');
+ if(like && !id.size) id= kind, kind= textfrom("track");
+ const bool track= textis(kind, "track"), album= textis(kind, "album"), artist= textis(kind, "artist");
+ if(!id.size || (!track && !album && !artist && !textis(kind, "playlist"))) return unsupported(s, "unsupported deezer link");
+ snprintf(path, sizeof(path), "%.*s/%.*s", (int)kind.size, kind.data, (int)id.size, id.data);
+ const bool both= !like && (album || artist);
+ if(both)
+  snprintf(url, sizeof(url), "https://api.deezer.com/batch?methods=[{\"relative_url\":\"%s\"},{\"relative_url\":\"%s/%s\",\"params\":{\"limit\":%zu}}]", path, path,
+           album ? "tracks" : "top", listmax);
+ else snprintf(url, sizeof(url), "https://api.deezer.com/%s", path);
  jdoc *doc= ask(s, url);
- jval *root= jroot(doc);
- bool ok= doc;
+ jval *root= both ? jfirst(jget(jroot(doc), "batch_result")) : jroot(doc);
+ defer jfree(doc);
+ if(!doc) return false;
+ if(like) {
+  snprintf(url, sizeof(url), "https://api.deezer.com/artist/%lu/radio?limit=100", juintv(jget(artist ? root : jget(root, "artist"), "id")));
+  jdoc *radio= ask(s, url);
+  begin(s, loadfind);
+  songs(s, jget(jroot(radio), "data"), (strview){});
+  jfree(radio);
+  return radio;
+ }
  begin(s, track ? loadtrack : loadlist);
- if(ok && track && jisfalse(jget(root, "readable"))) ok= lose(s, noaccess, "deezer track is unavailable");
- else if(track) song(s, root, (strview){});
- else if(ok && !jget(root, "error")) ok= list(s, root, kind, id);
- jfree(doc);
- return ok;
+ if(!track) return jget(root, "error") || list(s, root, kind, id);
+ song(s, root, (strview){});
+ return !jisfalse(jget(root, "readable")) || lose(s, noaccess, "deezer track is unavailable");
 }
 bool dzfind(src *s, strview query) {
  char url[1024];
  uz n= (uz)snprintf(url, sizeof(url), "https://api.deezer.com/search?limit=%zu&q=", searchmax);
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc= ask(s, url);
- songs(s, jget(jroot(doc), "data"), (strview){}, searchmax);
+ songs(s, jget(jroot(doc), "data"), (strview){});
  jfree(doc);
  return doc;
 }

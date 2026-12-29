@@ -1,23 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sources/sources.h"
-static bool jeq(const jval *a, const jval *b) { return jlen(a) == jlen(b) && !memcmp(a->s, b->s, jlen(a)); }
 static token client;
-static bool find(src *s, char *out) {
- long code;
- httpreply *page= pull(s, (fetchreq){.url= textfrom("https://soundcloud.com/")}, &code);
- if(!page) return false;
- char urls[16][256];
- uz n= 0;
- static const char open[]= "src=\"https://a-v2.sndcdn.com/assets/";
- for(strview rest= after(replytext(page), open); n < countof(urls) && rest.size; rest= after(rest, open)) {
-  const strview name= textsplit(&(strview){rest.data, rest.size}, '"');
-  snprintf(urls[n++], sizeof(*urls), "%s%.*s", open + 5, (int)name.size, name.data);
- }
- replyfree(page);
- while(n)
-  if(scrape(s, urls[--n], ",client_id:\"", "\"", out, 33)) return true;
- return refused(s, "soundcloud client id was not found");
-}
+static bool find(src *s, char *out) { return scrape(s, "https://soundcloud.com/", "\"apiClient\",\"data\":{\"id\":\"", "\"", out, 33); }
 static jdoc *ask(src *s, const char *url) {
  char id[tokenmax + 1], full[4096];
  for(bool renew= false;; renew= true) {
@@ -27,10 +11,6 @@ static jdoc *ask(src *s, const char *url) {
   jdoc *doc= pulljson(s, (fetchreq){.url= textfrom(full)}, &code);
   if(doc || renew || (code != 401 && code != 403)) return doc;
  }
-}
-static bool playable(const jval *t) {
- const strview policy= jsonfield(t, "policy");
- return textis(policy, "ALLOW") || textis(policy, "MONETIZE");
 }
 static void song(src *s, jval *t) {
  const strview artist= jsonfield(t, "metadata_artist");
@@ -59,7 +39,7 @@ static void look(src *s, uz i, void *data) {
 static void playlist(src *s, jval *p) {
  batch batches[10]= {};
  jval *items= jget(p, "tracks"), *item;
- const u64 have= jarrsize(items), told= juintv(jget(p, "track_count")), total= told > have ? told : have;
+ const u64 total= juintv(jget(p, "track_count"));
  uz missing= 0, i, n;
  jarreach(items, i, n, item) {
   if(i >= listmax || jget(item, "title")) continue;
@@ -76,7 +56,7 @@ static void playlist(src *s, jval *p) {
   }
   uz k, count;
   jval *found= jroot(batches[missing++ / 50].doc), *full;
-  jarreach(found, k, count, full) if(jeq(jget(full, "id"), jget(item, "id"))) song(s, full);
+  jarreach(found, k, count, full) if(juintv(jget(full, "id")) == juintv(jget(item, "id"))) song(s, full);
  }
  for(i= 0; i < countof(batches); ++i) jfree(batches[i].doc);
  char id[48];
@@ -91,11 +71,36 @@ static void playlist(src *s, jval *p) {
                     .author= jsonfield(jget(p, "user"), "username")},
          s->list->count < total);
 }
+static void found(src *s, jdoc *doc) {
+ uz i, n;
+ jval *item;
+ jarreach(jget(jroot(doc), "collection"), i, n, item) {
+  const strview policy= jsonfield(item, "policy");
+  if(textis(policy, "ALLOW") || textis(policy, "MONETIZE")) song(s, item);
+ }
+}
+static bool pages(src *s, const char *kind, strview id, const char *what) {
+ char url[2048];
+ jdoc *doc;
+ for(strview rest= id; rest.size;) id= textsplit(&rest, ':');
+ snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/%s/%.*s/%s?limit=200", kind, (int)id.size, id.data, what);
+ do {
+  doc= ask(s, url);
+  found(s, doc);
+  const strview next= jsonfield(jroot(doc), "next_href");
+  snprintf(url, sizeof(url), "%.*s", (int)next.size, next.data);
+  jfree(doc);
+ } while(*url && s->list->count < listmax);
+ return doc;
+}
 bool scload(src *s, strview id) {
  char location[2048], url[1024];
  long code;
+ const bool like= texttake(&id, "screc:");
  strview rest= id;
- if(sameci(urlhost(&rest), "on.soundcloud.com")) {
+ const strview host= urlhost(&rest);
+ if(!host.size) return begin(s, loadfind), pages(s, "tracks", id, "related");
+ if(sameci(host, "on.soundcloud.com")) {
   httpreply *page= pull(s, (fetchreq){.url= id, .want= "Location", .got= location, .gotmax= sizeof(location)}, &code);
   if(!page) return false;
   replyfree(page);
@@ -103,34 +108,32 @@ bool scload(src *s, strview id) {
   urlhost(&rest);
  }
  const strview path= urlpath(&rest);
- snprintf(url, sizeof(url), "https://soundcloud.com/%.*s", (int)path.size, path.data);
- httpreply *page= pull(s, (fetchreq){.url= textfrom(url), .htmlparts= &(htmlpart){"window.__sc_hydration = ", "</script>"}, .htmlcount= 1}, &code);
- if(!page) return false;
- jdoc *doc= jparse(after(replytext(page), "window.__sc_hydration = "));
- replyfree(page);
- if(!doc) return lose(s, code == 404 ? nomatch : nonetwork, "soundcloud page unavailable");
- uz i, n;
- jval *entry;
- jarreach(jroot(doc), i, n, entry) {
-  const strview kind= jsonfield(entry, "hydratable");
-  jval *data= jget(entry, "data");
-  const bool sound= textis(kind, "sound");
-  if(!sound && !textis(kind, "playlist")) continue;
-  begin(s, sound ? loadtrack : loadlist);
-  if(sound) song(s, data);
-  else playlist(s, data);
-  break;
- }
+ snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/resolve?url=https://soundcloud.com/%.*s", (int)path.size, path.data);
+ jdoc *doc= ask(s, url);
+ if(!doc) return false;
+ jval *root= jroot(doc);
+ const strview kind= jsonfield(root, "kind"), urn= jsonfield(root, "urn"), name= jsonfield(root, "username");
+ const bool sound= textis(kind, "track");
+ begin(s, !sound ? loadlist : like ? loadfind : loadtrack);
+ if(like && sound) pages(s, "tracks", urn, "related");
+ else if(textis(kind, "user")) {
+  pages(s, "users", urn, "tracks");
+  const u64 total= juintv(jget(root, "track_count"));
+  addlist(
+  s, name,
+  (listinfo){.kind= "artist", .hastotal= true, .alltracks= total, .ident= urn, .uri= jsonfield(root, "permalink_url"), .arturl= jsonfield(root, "avatar_url"), .author= name},
+  s->list->count < total);
+ } else if(sound) song(s, root);
+ else playlist(s, root);
  jfree(doc);
- return s->list || lose(s, nomatch, "soundcloud track or playlist not found");
+ return s->list->count || lose(s, nomatch, "soundcloud track or playlist not found");
 }
 bool scsearch(src *s, strview query) {
  char url[2048];
- uz n= (uz)snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/search/tracks?limit=%zu&q=", searchmax), i;
+ uz n= (uz)snprintf(url, sizeof(url), "https://api-v2.soundcloud.com/search/tracks?limit=%zu&q=", searchmax + 45);
  if(!urlencode(url, sizeof(url), &n, query)) return unsupported(s, "search is too long");
  jdoc *doc= ask(s, url);
- jval *item;
- jarreach(jget(jroot(doc), "collection"), i, n, item) if(playable(item)) song(s, item);
+ found(s, doc);
  jfree(doc);
  return doc;
 }

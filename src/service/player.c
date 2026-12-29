@@ -204,8 +204,8 @@ static const char *apply(const Service *s, plr *p, jval *root, bool keep, i64 no
  if(position && (p->track || !swap)) {
   const trackref *t= p->track ? &p->track->view : nullptr;
   const i64 at= jintv(position);
-  if(!jisint(position) || at < 0 || (t ? (!t->seekable && (at || !swap)) || (t->lenms > 0 && at > t->lenms) : at > 0)) return "position is outside the track";
-  if(t) {
+  if(!jisint(position) || at < 0 || at > (t ? t->lenms : 0)) return "position is outside the track";
+  if(t && t->lenms < i64max) {
    ++p->seekgen;
    p->seekto= p->posms= at;
    p->seekms= now;

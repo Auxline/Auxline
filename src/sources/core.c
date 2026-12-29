@@ -139,7 +139,6 @@ mstatus grab(const fetchreq *q, httpreply **body, long *httpcode, const char **w
 uz searchmax, listmax;
 static u64 nets;
 static au64 net;
-static abool down[srcslen];
 bool lose(src *s, mstatus status, const char *why) {
  s->status= blame(s->why, status, why);
  return false;
@@ -172,10 +171,7 @@ static bool blocked(long code) { return !code || code == 403 || code == 429; }
 jdoc *pulljson(src *s, fetchreq q, long *code) {
  long status;
  if(!code) code= &status;
- q.v6= q.v6 && nets;
- abool *off= q.v6 ? &down[s->entry - allsrc] : nullptr;
- if(q.v6) q.waitms= 5000;
- if(q.v6 && !aload(off, relaxed)) q.net= aload(&net, relaxed);
+ if(q.v6 && nets) q.waitms= 5000, q.net= aload(&net, relaxed);
  httpreply *reply= pull(s, q, code);
  if(q.net && blocked(*code)) {
   const u64 next= (q.net & ~nets) | ((q.net + 257) & nets);
@@ -183,13 +179,6 @@ jdoc *pulljson(src *s, fetchreq q, long *code) {
    q.net= next;
    logline(logdebug, s->entry->name.data, "blocked · next ipv6");
   }
-  replyfree(reply);
-  reply= pull(s, q, code);
- }
- if(q.v6 && blocked(*code) && !gaveup(s->cancel)) {
-  const bool leaving= q.net;
-  if(aswap(off, leaving, relaxed) != leaving) logline(logdebug, s->entry->name.data, leaving ? "ipv6 failed · using ipv4" : "ipv4 failed · back to ipv6");
-  q.net= leaving ? 0 : aload(&net, relaxed);
   replyfree(reply);
   reply= pull(s, q, code);
  }
@@ -202,17 +191,22 @@ jdoc *pulljson(src *s, fetchreq q, long *code) {
 }
 void begin(src *s, loadkind kind) { s->list= resnew(kind); }
 void addsong(src *s, trackref t) {
- if(!t.ident.size || !t.title.size || !t.author.size || t.lenms <= 0) return;
+ if(!t.ident.size || !t.title.size || t.lenms <= 0) return;
+ if(s->list->count == s->most) {
+  s->list->partial= true;
+  return;
+ }
+ if(!t.author.size) t.author= textfrom("unknown artist");
  if(t.author.size > 8 && !memcmp(t.author.data + t.author.size - 8, " - Topic", 8)) t.author.size-= 8;
  t.srcname= s->entry->name;
- t.seekable= true;
  if(t.isrc.size != 12) t.isrc= (strview){};
  addtrack(s->list, &t);
 }
 void addlist(src *s, strview name, listinfo c, bool partial) {
  c.name= name;
  c.srcname= s->entry->name;
- s->list->partial= partial;
+ s->list->partial|= partial;
+ for(uz i= 0; i < s->list->count; ++i) c.knownms+= (u64)(s->list->tracks[i].lenms % i64max);
  setlist(s->list, &c);
 }
 i64 clockms(strview text) {
@@ -237,7 +231,7 @@ void addname(char names[1024], uz *used, strview name) {
 }
 strview biggest(jval *images, const char *width) {
  strview best= {};
- i64 most= 0;
+ i64 most= -1;
  uz i, n;
  jval *image;
  jarreach(images, i, n, image) {
@@ -254,7 +248,7 @@ bool publish(src *s, strview url, bool hls) {
 }
 bool scrape(src *s, const char *url, const char *open, const char *close, char *out, uz cap) {
  long code;
- httpreply *page= pull(s, (fetchreq){.url= textfrom(url)}, &code);
+ httpreply *page= pull(s, (fetchreq){.url= textfrom(url), .htmlparts= &(htmlpart){open, close}, .htmlcount= 1}, &code);
  const strview found= page ? between(replytext(page), open, close) : (strview){};
  const bool ok= found.size && found.size < cap;
  if(ok) textcopyz(out, found);
@@ -298,8 +292,8 @@ static mstatus finish(const src *s, bool ok) {
  return monoms() >= s->until && !gaveup(s->cancel) ? blame(s->why, timedout, "source took too long") : s->status;
 }
 static mstatus srcload(const srcentry *entry, strview id, bool search, stopflag *cancel, i64 until, results **out, const char **why) {
- src s= {.entry= entry, .cancel= cancel, .until= until, .why= why, .status= nomemory, .all= search};
- if(texttake(&id, entry->prefixes[0])) search= true;
+ src s= {.entry= entry, .cancel= cancel, .until= until, .why= why, .status= nomemory, .most= search ? uzmax : listmax};
+ if(texttake(&id, entry->prefixes[0])) search= true, s.most= searchmax;
  if(search) begin(&s, loadfind);
  const mstatus status= finish(&s, search ? entry->search(&s, id) : entry->load(&s, id));
  if(status == mediaok) *out= s.list;
@@ -320,7 +314,7 @@ static bool srcsinit(const config *cfg) {
  u64 start;
  getrandom(&start, sizeof(start), 0);
  nets= cfg->nets;
- just4= nets;
+ use6= cfg->net;
  ainit(&net, (cfg->net & ~nets) | (start & nets));
  dzinit(cfg->arl, cfg->dzkey);
  if(cfg->oauth) yttoken= cfg->token;
@@ -328,10 +322,10 @@ static bool srcsinit(const config *cfg) {
 }
 const srcentry allsrc[srcslen]= {
 {{"youtube", 7}, {"youtube.com", "youtu.be", "youtube-nocookie.com"}, {"ytmsearch:", "ytsearch:", "ytmradio:", "ytrec:", "ytmrec:"}, ytload, ytsongs, ytmedia},
-{{"spotify", 7}, {"open.spotify.com"}, {"spsearch:", "spotify:"}, spotload, spotfind, nullptr},
+{{"spotify", 7}, {"open.spotify.com"}, {"spsearch:", "sprec:", "spotify:"}, spotload, spotfind, nullptr},
 {{"applemusic", 10}, {"music.apple.com"}, {"apsearch:"}, appleload, applefind, nullptr},
-{{"soundcloud", 10}, {"soundcloud.com"}, {"scsearch:"}, scload, scsearch, scmedia},
-{{"deezer", 6}, {"deezer.com"}, {"dzsearch:", "deezer:"}, dzload, dzfind, dzmedia},
+{{"soundcloud", 10}, {"soundcloud.com"}, {"scsearch:", "screc:"}, scload, scsearch, scmedia},
+{{"deezer", 6}, {"deezer.com"}, {"dzsearch:", "dzrec:", "deezer:"}, dzload, dzfind, dzmedia},
 {{"amazonmusic", 11},
  {"music.amazon.com", "music.amazon.com.br", "music.amazon.co.uk", "music.amazon.de", "music.amazon.fr", "music.amazon.it", "music.amazon.es", "music.amazon.co.jp",
   "music.amazon.in", "music.amazon.com.mx", "music.amazon.ca", "music.amazon.com.au"},
@@ -339,7 +333,7 @@ const srcentry allsrc[srcslen]= {
  amzload,
  amzfind,
  nullptr},
-{{"bandcamp", 8}, {"bandcamp.com"}, {"bcsearch:", "bandcamp:"}, bcload, bcsearch, bcmedia},
+{{"bandcamp", 8}, {"bandcamp.com"}, {"bcsearch:", "bcrec:", "bandcamp:"}, bcload, bcsearch, bcmedia},
 };
 uz srcindex(strview name) {
  uz i= 0;
@@ -423,7 +417,7 @@ static const trackref *bestmatch(const trackref *target, const results *found, b
   const int same= *title && !strcmp(title, theirs) ? 2 : contains(theirs, title);
   const bool close= same || (*song && !version && !strcmp(song, other));
   const int by= !strcmp(author, channel) ? 3 : contains(channel, author) || credited(target->author, t->author) ? 2 : contains(theirs, author);
-  if(!exact && (off > slack || (*author && !by) || !close || (same < 2 && versions(theirs) & ~allowed))) continue;
+  if(off > slack || (!exact && ((*author && !by) || !close || (same < 2 && versions(theirs) & ~allowed)))) continue;
   const int score= ((by > 2 ? 2 : by) * 3 + same) * 4 + by;
   if(score < most || (score == most && off >= nearest)) continue;
   best= t;
@@ -507,6 +501,7 @@ mstatus pickplay(const trackref *track, mstatus failed, stopflag *cancel, playid
    if(match) *out= pick(source, match->ident, tried);
    if(match && !backup) logline(logdebug, track->srcname.data, "match · %s · %s · %s", source->name.data, match->ident.data, logms(monoms() - begun).text);
    resfree(found);
+   if((status == nonetwork || status == timedout) && !(tried & 1U << (4 - at))) break;
   }
   if(match) return status;
   if(status == mediaok) status= blame(why, nomatch, "no playback match");

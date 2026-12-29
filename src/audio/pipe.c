@@ -11,7 +11,6 @@ typedef struct meter {
  bool ready;
 } meter;
 static constexpr uz length= 9600;
-typedef double d4 simd(32);
 static const double coeffs[bandcount]= {1.999732275819124, 1.998929174952731, 1.995717846477207, 1.982889722747621, 1.931851652578137, 1.732050807568877, 1, 0};
 static void finish(meter *m) {
  const struct tally *t= &m->now;
@@ -34,27 +33,25 @@ static void finish(meter *m) {
 static void meterpush(meter *m, const float *pcm) {
  if(!m || m->ready) return;
  struct tally *t= &m->now;
- for(uz ch= 0; ch < 2; ++ch) {
-  d4 k[2], a[2], b[2];
-  memcpy(k, coeffs, sizeof(k));
-  memcpy(a, t->first[ch], sizeof(a));
-  memcpy(b, t->second[ch], sizeof(b));
-  double squares= t->squares[ch];
-  for(uz i= 0; i < framelen; ++i) {
+ d4 k[2], a[4], b[4];
+ memcpy(k, coeffs, sizeof(k));
+ memcpy(a, t->first, sizeof(a));
+ memcpy(b, t->second, sizeof(b));
+ for(uz i= 0; i < framelen; ++i)
+  for(uz ch= 0; ch < 2; ++ch) {
    const double x= (double)pcm[2 * i + ch];
    double *top= &t->envelope[ch][(t->count + i) / (length / envbins)];
-   squares+= x * x;
+   t->squares[ch]+= x * x;
    if(fabs(x) > *top) *top= fabs(x);
    for(uz half= 0; half < 2; ++half) {
-    const d4 next= x + k[half] * a[half] - b[half];
-    b[half]= a[half];
-    a[half]= next;
+    const uz at= 2 * ch + half;
+    const d4 next= x + k[half] * a[at] - b[at];
+    b[at]= a[at];
+    a[at]= next;
    }
   }
-  t->squares[ch]= squares;
-  memcpy(t->first[ch], a, sizeof(a));
-  memcpy(t->second[ch], b, sizeof(b));
- }
+ memcpy(t->first, a, sizeof(a));
+ memcpy(t->second, b, sizeof(b));
  t->count+= framelen;
  if(t->count == length) finish(m);
 }
@@ -289,6 +286,7 @@ mstatus pipeopen(const pipeopts *o, mediain *input, mediapipe **out, const char 
  } else {
   p->info= demuxinfo(p->demuxer);
   p->lenms= p->info->durms ? p->info->durms : o->track->lenms;
+  if(o->startms && o->track->lenms == i64max && p->info->durms) p->end= 1;
   status= move(p, atms(o->startms), why);
  }
  if(status == mediaok) *out= p;
@@ -487,7 +485,7 @@ void pipeease(mediapipe *p, unsigned frames) {
 static void setspeed(mediapipe *p, fxtime t) {
  const double step= (double)t.pitch * (double)t.rate, tempo= (double)t.speed / (double)t.pitch;
  const bool plain= step == 1 && tempo == 1;
- if(!p->stretch && plain) return;
+ if(!p->stretch && (plain || p->lenms == i64max)) return;
  if(!p->stretch) {
   p->stretch= calloc(1, sizeof(*p->stretch));
   p->stretch->step= p->stretch->tempo= 1;

@@ -176,7 +176,7 @@ static void store(lit *l) {
  l->rel->add+= t->sec.size - s->size;
 }
 static bool same(const sec *a, const sec *b) {
- if(a->size != b->size || a->count != b->count) return false;
+ if(a->size != b->size || a->count != b->count || a->flags != b->flags) return false;
  for(u32 i= 0; i < a->count; ++i) {
   const rel *r= &a->rels[i], *q= &b->rels[i];
   if(r->off != q->off || r->kind != q->kind || r->to != q->to || r->add != q->add) return false;

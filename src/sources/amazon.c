@@ -55,10 +55,10 @@ static void song(src *s, strview host, jval *t) {
 }
 bool amzload(src *s, strview id) {
  const strview host= urlhost(&id);
- strview path= urlpath(&id), asin= after(id, "trackAsin=");
+ strview path= urlpath(&id), asin= param(id, "trackAsin");
  const strview word= textsplit(&path, '/');
  const bool one= asin.size || textis(word, "tracks"), album= textis(word, "albums"), artist= textis(word, "artists");
- id= asin.size ? textsplit(&asin, '&') : textsplit(&path, '/');
+ id= asin.size ? asin : textsplit(&path, '/');
  if(!id.size || (!one && !album && !artist && !textis(word, "playlists"))) return unsupported(s, "unsupported amazon music link");
  const char *kind= one ? "track" : album ? "album" : artist ? "artist" : "playlist";
  char last[64]= "", names[1024], url[256];
@@ -70,7 +70,7 @@ bool amzload(src *s, strview id) {
   add(&b, "{\"query\":\"query($id:String!%s){%s(id:$id){%s}}\",\"variables\":{\"last\":", one || album || artist ? "" : ",$last:String", kind,
       one        ? songkeys
       : album    ? "title trackCount images{url height} contributingArtists{edges{role node{name}}} tracks{" songkeys "}"
-        : artist ? "name title:name images{url height} tracks(limit:50){edges{node{" songkeys "}}}"
+        : artist ? "name title:name images{url height} tracks(limit:100){edges{node{" songkeys "}}}"
                  : "title trackCount images{url height} curator{name} tracks(first:200,after:$last){pageInfo{hasNextPage} edges{cursor node{" songkeys "}}}");
   quote(&b, textfrom(last));
   pair(&b, "id", id);
@@ -82,7 +82,7 @@ bool amzload(src *s, strview id) {
   uz i, n;
   if(!root) ok= doc && lose(s, nomatch, "amazon music resource unavailable");
   else if(one) song(s, host, root);
-  jarreach(items, i, n, item) if((i || !*last) && s->list->count < listmax) song(s, host, album ? item : jget(item, "node"));
+  jarreach(items, i, n, item) if(i || !*last) song(s, host, album ? item : jget(item, "node"));
   if(ok && !one) {
    const u64 total= juintv(jget(root, "trackCount"));
    addlist(s, jsonfield(root, "title"),
@@ -116,9 +116,7 @@ bool amzfind(src *s, strview query) {
  uz i, n, j, m;
  jval *result, *edge;
  jarreach(dig(jroot(doc), "data", "specificationSearch", "result"), i, n, result) {
-  jarreach(jget(result, "edges"), j, m, edge) {
-   if(s->list->count < searchmax) song(s, textfrom("music.amazon.com"), jget(edge, "node"));
-  }
+  jarreach(jget(result, "edges"), j, m, edge) song(s, textfrom("music.amazon.com"), jget(edge, "node"));
  }
  jfree(doc);
  return doc;

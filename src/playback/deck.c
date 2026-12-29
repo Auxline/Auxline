@@ -66,8 +66,7 @@ typedef struct deckline { Deck *first, *last; } deckline;
 static mutex pool;
 static cond work;
 static deckline hot, cold;
-static unsigned workers, running, queued, lazy;
-static i64 pressure, calm;
+static unsigned workers, running, blocked, queued, lazy, cores;
 static int worker(void *);
 static void hire(void) {
  thrd thread;
@@ -75,13 +74,14 @@ static void hire(void) {
  thfree(thread);
  ++workers;
 }
-static void staff(const Deck *d) {
- const i64 now= monoms();
- const bool enough= queued - lazy + running <= workers;
- if(enough) calm= now;
- if(enough || (d->hot && !aload(&d->pending, relaxed) && now - calm < 10)) return;
- calm= pressure= now;
- hire();
+static void staff(void) {
+ if(queued - lazy + running > workers && workers - blocked < cores) hire();
+}
+static void block(bool on) {
+ mlock(&pool);
+ blocked+= on ? 1 : -1u;
+ if(on) staff();
+ munlock(&pool);
 }
 static void enqueue(Deck *d) {
  deckline *line= d->hot ? &hot : &cold;
@@ -106,21 +106,14 @@ static void nudge(wake *w, bool now) {
   d->lazy= false;
   --lazy;
  }
- if(now) staff(d);
+ if(now) staff();
  munlock(&pool);
  if(call) cndwake(&work);
 }
 static bool await(void) {
  while(!queued) {
-  if(workers - running < 2) {
-   cndwait(&work, &pool);
-   continue;
-  }
-  if(monoms() - pressure >= 5000) return false;
-  struct timespec until;
-  tsget(&until, utc);
-  until.sec+= 5;
-  cndtill(&work, &pool, &until);
+  if(workers - running > cores) return false;
+  cndwait(&work, &pool);
  }
  return true;
 }
@@ -143,16 +136,19 @@ static int worker(void *) {
   deckline *line= hot.first && (!cold.first || burst < 8) ? &hot : &cold;
   Deck *d= line->first;
   line->first= d->next;
-  burst= line == &hot ? burst + 1 : 0;
+  const bool fresh= line == &cold;
+  burst= fresh ? 0 : burst + 1;
+  onwait= fresh ? nullptr : block;
+  blocked+= fresh;
   lazy-= d->lazy;
-  if(d->lazy && queued - 1 > lazy) staff(d), cndwake(&work);
-  d->lazy= false;
   --queued;
   ++running;
+  if((fresh || d->lazy) && queued > lazy) staff(), cndwake(&work);
+  d->lazy= false;
   munlock(&pool);
   bool progress= true;
   u64 seen= 0;
-  for(int i= 0; i < 12 && progress && !deckquit(d); ++i) {
+  for(int i= 0; i < 12 && progress && (fresh || d->pipe) && !deckquit(d); ++i) {
    seen= wakegen(&d->signal);
    plr *next= take(d);
    if(next) deckapply(d, next);
@@ -162,6 +158,7 @@ static int worker(void *) {
   if(over) deckclose(d);
   mlock(&pool);
   --running;
+  blocked-= fresh;
   if(over) {
    Service *service= d->service;
    astore(&d->finished, true, rel);
@@ -172,7 +169,7 @@ static int worker(void *) {
   d->hot= d->started && d->pipe && !d->eof && d->status.ready && !d->now->paused;
   if(!progress && wakearm(&d->signal, seen)) continue;
   enqueue(d);
-  staff(d);
+  staff();
   if(queued > 1) cndwake(&work);
  }
  --workers;
@@ -181,7 +178,7 @@ static int worker(void *) {
 }
 Deck *decknew(Service *service, strview user, plr *first) {
  mlock(&pool);
- if(!workers) hire();
+ if(!workers) cores= (unsigned)cpus(), hire();
  munlock(&pool);
  Deck *d= calloc(1, sizeof(*d));
  d->signal.ready= nudge;

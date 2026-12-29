@@ -16,7 +16,7 @@ typedef struct webstream {
  int fd;
  struct tls *tls;
 } webstream;
-extern bool just4;
+extern bool use6;
 [[nodiscard]] webstream *socknew(int fd);
 [[nodiscard]] webstream *sockdial(const weburl *url, i64 until);
 void sockfree(webstream *s);
@@ -65,6 +65,8 @@ typedef struct webcheck {
  bool (*stop)(const void *ctx);
  const void *ctx;
 } webcheck;
+extern thread_local void (*onwait)(bool);
+void waiting(bool on);
 webrc webask(webconn **conn, const webreq *q, const webcheck *check, i64 dialby, i64 until);
 webrc webstep(webconn *c, const webcheck *check, i64 until, strview *body);
 typedef struct httpreply {

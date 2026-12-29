@@ -124,7 +124,7 @@ void migtick(Service *s, i64 now) {
   if(live->playing && now < m->until) return;
   free(m->body.data);
   m->body= (json){};
-  m->position= live->posms;
+  m->position= live->track->view.lenms < i64max ? live->posms : 0;
   m->phase= detaching;
   m->until= now + 3000;
   addstart(&m->body, live);
@@ -156,8 +156,8 @@ void miggo(Service *s, sess *c, strview guild, const wsreq *req, wsreply *reply)
   replybad(reply, 409, "migration in progress", req->path);
   return;
  }
- if(!live || !live->track || !live->voice || live->paused || !live->playing || !live->track->view.seekable) {
-  replybad(reply, live ? 409 : 404, live ? "player must be playing a seekable track" : "player not found", req->path);
+ if(!live || !live->track || !live->voice || live->paused || !live->playing) {
+  replybad(reply, live ? 409 : 404, live ? "player must be playing" : "player not found", req->path);
   return;
  }
  jdoc *doc= jsonbody(req->body);

@@ -36,18 +36,22 @@ static void song(src *s, u64 band, u64 track, strview uri, strview title, strvie
  snprintf(id, sizeof(id), "bandcamp:track:%lu:%lu", band, track);
  addsong(s, (trackref){.ident= textfrom(id), .uri= uri, .title= title, .author= author, .lenms= (i64)(seconds * 1000), .arturl= art});
 }
-static jdoc *details(src *s, u64 track) {
+static jdoc *details(src *s, const char *kind, u64 id) {
  char body[64];
- snprintf(body, sizeof(body), "{\"item_type\":\"track\",\"item_id\":%lu}", track);
+ snprintf(body, sizeof(body), "{\"item_type\":\"%s\",\"item_id\":%lu}", kind, id);
  return pulljson(s, (fetchreq){.url= textfrom("https://bandcamp.com/api/player/2/player_data_web"), .body= textfrom(body)}, nullptr);
 }
-static jval *found(const jdoc *doc) { return jfirst(dig(jroot(doc), "tracklist", "tracks")); }
-static void addmore(src *s, const jdoc *doc) {
- jval *t= found(doc);
+static jval *tracks(const jdoc *doc) { return dig(jroot(doc), "tracklist", "tracks"); }
+static void addone(src *s, jval *t) {
  char art[64];
  if(jsonfield(t, "streamUrl").size)
   song(s, juintv(jget(t, "bandId")), juintv(jget(t, "id")), jsonfield(t, "url"), jsonfield(t, "title"), jsonfield(t, "artistName"), jnum(jget(t, "duration")),
        artwork(juintv(jget(t, "artId")), art));
+}
+static void addmore(src *s, const jdoc *doc) {
+ uz i, n;
+ jval *t;
+ jarreach(tracks(doc), i, n, t) addone(s, t);
 }
 static bool parseid(strview id, u64 *track) { return texttake(&id, "bandcamp:track:") && textsplit(&id, ':').size && asciiuint(id.data, id.size, 10, u64max, track); }
 static jdoc *attribute(strview html, const char *open) {
@@ -65,7 +69,7 @@ static void release(src *s, strview url, bool album, jval *root, u64 band) {
  jarreach(items, i, n, t) {
   const u64 id= juintv(jget(t, "track_id"));
   const strview link= jsonfield(t, "title_link");
-  if((!album && n > 1 && id != juintv(jget(current, "id"))) || !jsonfield(jget(t, "file"), "mp3-128").size || s->list->count == listmax) continue;
+  if((!album && n > 1 && id != juintv(jget(current, "id"))) || !jsonfield(jget(t, "file"), "mp3-128").size) continue;
   snprintf(uri, sizeof(uri), "https://%.*s%.*s", (int)host.size, host.data, (int)link.size, link.data);
   song(s, band, id, textfrom(uri), jsonfield(t, "title"), artist, jnum(jget(t, "duration")), image);
  }
@@ -73,21 +77,82 @@ static void release(src *s, strview url, bool album, jval *root, u64 band) {
  addlist(s, jsonfield(current, "title"), (listinfo){.kind= "album", .hastotal= true, .alltracks= total, .ident= url, .uri= url, .arturl= image, .author= artist},
          s->list->count < total);
 }
+typedef struct hit {
+ const char *kind;
+ u64 id;
+ jdoc *doc;
+} hit;
+static void look(src *s, uz i, void *data) {
+ hit *h= (hit *)data + i;
+ h->doc= details(s, h->kind, h->id);
+}
+static bool artist(src *s, strview url) {
+ static const htmlpart part= {"data-band=\"", "\""};
+ long code;
+ httpreply *page= pull(s, (fetchreq){.url= url, .htmlparts= &part, .htmlcount= 1}, &code);
+ if(!page) return false;
+ jdoc *info= attribute(replytext(page), part.open);
+ replyfree(page);
+ char api[96], art[64];
+ snprintf(api, sizeof(api), "https://bandcamp.com/api/mobile/25/band_details?band_id=%lu", juintv(jget(jroot(info), "id")));
+ jfree(info);
+ jdoc *doc= pulljson(s, (fetchreq){.url= textfrom(api)}, nullptr);
+ jval *root= jroot(doc), *item= jfirst(jget(root, "discography"));
+ const strview name= jsonfield(root, "name"), image= artwork(juintv(jget(item, "art_id")), art);
+ begin(s, loadlist);
+ while(item && s->list->count < listmax) {
+  hit hits[8];
+  uz used= 0;
+  for(; item && used < 8; item= jnext(item)) hits[used++]= (hit){.kind= jstrv(jget(item, "item_type")), .id= juintv(jget(item, "item_id"))};
+  pullall(s, used, look, hits);
+  for(uz i= 0; i < used; ++i) addmore(s, hits[i].doc), jfree(hits[i].doc);
+ }
+ addlist(s, name, (listinfo){.kind= "artist", .ident= url, .uri= url, .arturl= image, .author= name}, item);
+ jfree(doc);
+ return s->list->count || lose(s, nomatch, "bandcamp artist unavailable");
+}
+static bool similar(src *s, strview url) {
+ static const htmlpart part= {"\"recommended-album", "</ul>"};
+ static const char mark[]= "data-albumid=\"";
+ long code;
+ httpreply *page= pull(s, (fetchreq){.url= url, .htmlparts= &part, .htmlcount= 1}, &code);
+ if(!page) return false;
+ hit hits[8];
+ jval *next[8];
+ uz used= 0;
+ for(strview id, rest= between(replytext(page), part.open, part.close); used < 8 && (id= between(rest, mark, "\"")).size; rest= after(rest, mark))
+  asciiuint(id.data, id.size, 10, u64max, &hits[used].id), hits[used++].kind= "album";
+ replyfree(page);
+ pullall(s, used, look, hits);
+ begin(s, loadfind);
+ for(uz i= 0; i < used; ++i) next[i]= jfirst(tracks(hits[i].doc));
+ for(bool more= true; more;) {
+  more= false;
+  for(uz i= 0; i < used; ++i)
+   if(next[i]) addone(s, next[i]), next[i]= jnext(next[i]), more= true;
+ }
+ for(uz i= 0; i < used; ++i) jfree(hits[i].doc);
+ return true;
+}
 bool bcload(src *s, strview id) {
  static const htmlpart parts[]= {{"data-band=\"", "\""}, {"data-tralbum=\"", "\""}};
  u64 track;
- if(parseid(id, &track)) {
-  jdoc *doc= details(s, track);
+ const bool like= texttake(&id, "bcrec:");
+ if(parseid(id, &track) || (like && asciiuint(id.data, id.size, 10, u64max, &track))) {
+  jdoc *doc= details(s, "track", track);
+  defer jfree(doc);
+  if(like) return doc && similar(s, jsonfield(jfirst(tracks(doc)), "url"));
   begin(s, loadtrack);
   addmore(s, doc);
-  jfree(doc);
   return doc;
  }
  strview rest= id;
  urlhost(&rest);
  const strview path= urlpath(&rest), url= {id.data, (uz)(path.data + path.size - id.data)};
  const bool album= begins(path, "album/");
+ if(!like && (!path.size || textis(path, "music"))) return artist(s, id);
  if(!album && !begins(path, "track/")) return unsupported(s, "unsupported bandcamp link");
+ if(like) return similar(s, url);
  long code;
  httpreply *page= pull(s, (fetchreq){.url= url, .htmlparts= parts, .htmlcount= 2}, &code);
  if(!page) return false;
@@ -99,14 +164,6 @@ bool bcload(src *s, strview id) {
  jfree(doc);
  return doc || lose(s, code == 404 ? nomatch : nonetwork, "bandcamp release unavailable");
 }
-typedef struct hit {
- u64 track;
- jdoc *doc;
-} hit;
-static void look(src *s, uz i, void *data) {
- hit *h= (hit *)data + i;
- h->doc= details(s, h->track);
-}
 bool bcsearch(src *s, strview query) {
  const strview headers[]= {textfrom("Content-Type: application/json")};
  json b= {};
@@ -117,10 +174,11 @@ bool bcsearch(src *s, strview query) {
  pulljson(s, (fetchreq){.url= textfrom("https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic"), .body= jsonview(&b), .headers= headers, .nheads= 1}, nullptr);
  free(b.data);
  if(!doc) return false;
- hit hits[50]= {};
+ hit hits[100]= {};
  uz used= 0, i, n;
  jval *item;
- jarreach(dig(jroot(doc), "auto", "results"), i, n, item) if(used < searchmax && textis(jsonfield(item, "type"), "t")) hits[used++].track= juintv(jget(item, "id"));
+ jarreach(dig(jroot(doc), "auto", "results"), i, n, item) if(used < searchmax && textis(jsonfield(item, "type"), "t")) hits[used++]=
+ (hit){.kind= "track", .id= juintv(jget(item, "id"))};
  jfree(doc);
  pullall(s, used, look, hits);
  bool any= !used;
@@ -133,8 +191,8 @@ bool bcsearch(src *s, strview query) {
 }
 bool bcmedia(src *s, strview id, u32, strview) {
  u64 track;
- jdoc *doc= parseid(id, &track) ? details(s, track) : nullptr;
- const bool ok= doc && publish(s, jsonfield(found(doc), "streamUrl"), false);
+ jdoc *doc= parseid(id, &track) ? details(s, "track", track) : nullptr;
+ const bool ok= doc && publish(s, jsonfield(jfirst(tracks(doc)), "streamUrl"), false);
  jfree(doc);
  return ok;
 }

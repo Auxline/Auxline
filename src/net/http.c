@@ -201,12 +201,22 @@ static void ask(webconn *c, const webreq *q) {
  if(*q->method != 'G') print(c, "Content-Length: %zu\r\n", q->body.size);
  print(c, "\r\n%.*s", (int)q->body.size, q->body.data);
 }
+thread_local void (*onwait)(bool);
+void waiting(bool on) {
+ if(onwait) onwait(on);
+}
+static bool ready(int fd, short events) {
+ waiting(true);
+ const int n= poll(&(struct pollfd){.fd= fd, .events= events}, 1, 50);
+ waiting(false);
+ return n > 0;
+}
 static bool over(const webcheck *check, i64 until) { return (check && check->stop(check->ctx)) || monoms() >= until; }
 webrc webstep(webconn *c, const webcheck *check, i64 until, strview *body) {
  while(!over(check, until)) {
   const webrc r= httpread(c, body);
   if(r != wcreading && r != wcwriting) return r;
-  poll(&(struct pollfd){.fd= c->stream->fd, .events= r == wcreading ? POLLIN : POLLOUT}, 1, 50);
+  ready(c->stream->fd, r == wcreading ? POLLIN : POLLOUT);
  }
  return wctimeout;
 }
@@ -340,7 +350,7 @@ webrc webask(webconn **conn, const webreq *q, const webcheck *check, i64 dialby,
   const bool reused= *conn;
   if(!reused) {
    webdial *d= dialstart(q->url, dialby, false);
-   while(!over(check, dialby) && poll(&(struct pollfd){.fd= d->bell, .events= POLLIN}, 1, 50) <= 0) {}
+   while(!over(check, dialby) && !ready(d->bell, POLLIN)) {}
    webconn *c= *conn= dialtake(d);
    if(!c) return wcbroken;
    c->net= q->url->net;

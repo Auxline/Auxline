@@ -686,7 +686,7 @@ typedef struct aac {
  mediain *io;
  mstatus fail;
  u32 rateindex, channels;
- u64 lead, frame, base, *ends, *offsets;
+ u64 lead, frame, *ends, *offsets;
  uz count, loaded, unitcount, unitcap, size, cap;
  unit *units;
  const u8 *data;
@@ -807,20 +807,24 @@ static bool load(aac *a, uz segment) {
  } else {
   at= a->offsets[segment];
  }
- const u8 *body= find(a, &at, a->size, "moof", &size) ? glance(a, at, size) : nullptr;
- if(!body) return false;
- const strview trun= box(box((strview){(const char *)body, size}, "traf"), "trun");
- const u32 flags= word(trun, 0), count= word(trun, 4), stride= 4U * (u32)__builtin_popcount(flags & 0xf00);
- strview rows= cut(trun, 8U + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0));
- u64 offset= 0;
- for(u32 i= 0; i < count && rows.size >= stride; ++i, rows= cut(rows, stride)) {
-  const u32 bytes= word(rows, flags & 0x100 ? 4 : 0);
-  push(a, offset, bytes);
-  offset+= bytes;
- }
- at+= size;
- if(!find(a, &at, a->size, "mdat", &size)) return false;
- a->base= at;
+ do {
+  const u8 *body= find(a, &at, a->size, "moof", &size) ? glance(a, at, size) : nullptr;
+  if(!body) return false;
+  const strview trun= box(box((strview){(const char *)body, size}, "traf"), "trun");
+  const u32 flags= word(trun, 0), count= word(trun, 4), stride= 4U * (u32)__builtin_popcount(flags & 0xf00);
+  strview rows= cut(trun, 8U + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0));
+  uz first= a->unitcount;
+  u64 offset= 0;
+  for(u32 i= 0; i < count && rows.size >= stride; ++i, rows= cut(rows, stride)) {
+   const u32 bytes= word(rows, flags & 0x100 ? 4 : 0);
+   push(a, offset, bytes);
+   offset+= bytes;
+  }
+  at+= size;
+  if(!find(a, &at, a->size, "mdat", &size)) return false;
+  for(; first < a->unitcount; ++first) a->units[first].offset+= at;
+  at+= size;
+ } while(a->data && box((strview){(const char *)a->data + at, a->size - at}, "moof").size);
  a->loaded= segment;
  return true;
 }
@@ -829,15 +833,17 @@ static mstatus aacmore(void *state, float *out, i64 *at, uz *frames) {
  const u64 sample= a->frame * aacframe;
  uz k= a->loaded < a->count && a->loaded && sample >= a->ends[a->loaded - 1] ? a->loaded : 0;
  while(k < a->count && sample >= a->ends[k]) ++k;
- if(k == a->count) return mediaeof;
+ const bool live= a->pcm.length == i64max;
+ if(k == a->count && (!live || !load(a, k= 1))) return live ? a->fail : mediaeof;
+ if(live && sample >= a->ends[1]) a->ends[1]= (a->ends[0]= sample) + a->unitcount * aacframe;
  if(k != a->loaded && !load(a, k)) return a->fail;
  const uz i= (sample - (k ? a->ends[k - 1] : 0)) / aacframe;
  if(i >= a->unitcount) return badmedia;
- const u8 *payload= glance(a, a->base + a->units[i].offset, a->units[i].size);
+ const u8 *payload= glance(a, a->units[i].offset, a->units[i].size);
  if(!payload) return a->fail;
  if(!a->decoder) a->decoder= aacnew(a->rateindex, a->channels);
  aacdecode(a->decoder, payload, a->units[i].size, out);
- if(a->io->ops->segments && k + 1 < a->count && a->ends[k] - sample <= 3UL * a->pcm.rate) a->io->ops->prefetch(a->io, k + 1);
+ if(a->io->ops->segments && k + !live < a->count && a->ends[k] - sample <= 3UL * a->pcm.rate) a->io->ops->prefetch(a->io, k + !live);
  *at= (i64)(a->frame++ * aacframe) - (i64)a->lead;
  *frames= aacframe;
  return mediaok;
@@ -859,7 +865,7 @@ static mstatus aacopen(void *state, const demuxin *source, mediainfo *info) {
  else opendash(a, source->size);
  if(a->fail != mediaok) return a->fail;
  a->pcm= (pcmfeed){.rate= aacrates[a->rateindex], .channels= a->channels, .most= (uz)aacframe * a->channels, .jump= aacjump, .more= aacmore};
- return pcmopen(&a->pcm, a->ends[a->count - 1] - a->lead, info);
+ return a->ends[a->count - 1] ? pcmopen(&a->pcm, a->ends[a->count - 1] - a->lead, info) : pcmlive(&a->pcm, info);
 }
 static void aacclose(void *state) {
  aac *a= state;

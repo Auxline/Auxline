@@ -59,30 +59,30 @@ static bool number(strview value, unsigned max, unsigned *out, const char **erro
  *out= (unsigned)n;
  return true;
 }
-static bool setblock(config *c, strview value, const char **error) {
- if(!value.size) return true;
+static void setblock(config *c, strview value) {
  char ip[ip6len];
- struct ip6 a;
- u64 bits;
+ struct ip6 a= {};
+ u64 bits= 64;
  const strview first= textsplit(&value, '/');
  snprintf(ip, sizeof(ip), "%.*s", (int)first.size, first.data);
- if(pton(af6, ip, &a) != 1 || !asciiuint(value.data, value.size, 10, 63, &bits)) return fail(error, "ipv6 must be a block bigger than /64");
+ pton(af6, ip, &a);
+ asciiuint(value.data, value.size, 10, 64, &bits);
  memcpy(&c->net, &a, 8);
  c->net= bswap(c->net);
- c->nets= u64max >> bits;
- return true;
+ c->nets= u64max >> 1 >> (bits - 1);
+ if(first.size && !c->net) logline(logwarn, "config", "ipv6 broken · using ipv4");
 }
 static bool set(config *c, strview key, strview value, const char **error) {
  static const char *const levels[]= {"debug", "info", "warn", "error"}, *const keys[]= {"host", "password", "playback", "sources", "clients", "token", "arl", "dzkey"};
  for(uz i= 0; i < countof(keys); ++i)
   if(textis(key, keys[i])) return ((const char **)c)[i]= value.data, true;
  static const char *const nums[]= {"port", "search", "playlist", "bitrate", "fade"}, *const flags[]= {"oauth", "lyrics"};
- static const unsigned caps[]= {65535, 50, -1U, opusbps, -1U};
+ static const unsigned caps[]= {65535, 100, -1U, opusbps, -1U};
  for(uz i= 0; i < countof(nums); ++i)
   if(textis(key, nums[i])) return number(value, caps[i], &c->port + i, error);
  for(uz i= 0; i < countof(flags); ++i)
   if(textis(key, flags[i])) return (&c->oauth)[i]= textis(value, "true"), true;
- if(textis(key, "ipv6")) return setblock(c, value, error);
+ if(textis(key, "ipv6")) return setblock(c, value), true;
  if(textis(key, "filters")) return setflt(c, value, error);
  if(!textis(key, "log")) return fail(error, "unknown setting in auxline.conf");
  for(uz i= 0; i < countof(levels); ++i)
@@ -101,7 +101,7 @@ static bool readconf(config *c, const char **error) {
               .port= 2777,
               .bitrate= 128000,
               .searchlimit= 20,
-              .listlimit= 100,
+              .listlimit= 500,
               .fade= 250,
               .filters= (1U << nflt) - 1,
               .level= loginfo};
@@ -141,6 +141,7 @@ int main(void) {
   return 2;
  }
  logleast= config.level;
+ if(!*text) logline(logwarn, "config", "auxline.conf missing · using defaults");
  signal(SIGPIPE, (void (*)(int))1);
  struct rlimit files;
  getrlimit(maxfiles, &files);

@@ -1,39 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "audio/audio.h"
 static const double turn= 2 * mpi;
-typedef struct wave { double sin, cos, dsin, dcos; } wave;
-static wave spin(double phase, double step) { return (wave){sin(phase), cos(phase), sin(step), cos(step)}; }
-static double next(wave *w) {
- const double now= w->sin;
+typedef struct wave { d4 sin, cos, dsin, dcos; } wave;
+static wave spin(double phase, double step) {
+ wave w;
+ sincos(phase + step * (d4){0, 1, 2, 3}, &w.sin, &w.cos);
+ sincos(4 * step - (d4){}, &w.dsin, &w.dcos);
+ return w;
+}
+static d4 next(wave *w) {
+ const d4 now= w->sin;
  w->sin= now * w->dcos + w->cos * w->dsin;
  w->cos= w->cos * w->dcos - now * w->dsin;
  return now;
 }
+static void gain(float *pcm, d4 left, d4 right) {
+ const f4 l= vconv(left, f4), r= vconv(right, f4);
+ store8(pcm, load8(pcm) * shuf(l, r, 0, 4, 1, 5, 2, 6, 3, 7));
+}
 void rotate(float *pcm, lfo *l) {
  const double step= remainder(turn * (double)l->hz / pcmrate, turn);
  wave w= spin(l->phase, step);
- for(uz i= 0; i < mixlen; i+= 2) {
-  const double x= next(&w);
-  pcm[i]*= (float)((x + 1) * 0.5);
-  pcm[i + 1]*= (float)((1 - x) * 0.5);
+ for(uz i= 0; i < mixlen; i+= 8) {
+  const d4 x= next(&w);
+  gain(pcm + i, (x + 1) * 0.5, (1 - x) * 0.5);
  }
  l->phase= remainder(l->phase + step * framelen, turn);
 }
 void tremolo(float *pcm, lfo *l) {
  const double step= remainder(turn * (double)l->hz / pcmrate, turn), half= (double)l->depth * 0.5;
  wave w= spin(l->phase, step);
- for(uz i= 0; i < mixlen; i+= 2) {
-  const float gain= (float)(1 - half + half * next(&w));
-  pcm[i]*= gain;
-  pcm[i + 1]*= gain;
+ for(uz i= 0; i < mixlen; i+= 8) {
+  const d4 x= 1 - half + half * next(&w);
+  gain(pcm + i, x, x);
  }
  l->phase= remainder(l->phase + step * framelen, turn);
 }
 void distort(float *pcm, const fxdistort *d) {
- for(uz i= 0; i < mixlen; ++i) {
-  const float x= pcm[i], s= d->sinoffset + sinf(x * d->sinscale), c= d->cosoffset + cosf(x * d->cosscale);
-  const float t= d->tanoffset + tanf(x * d->tanscale);
-  pcm[i]= clamp1(d->offset + d->scale * s * c * t);
+ for(uz i= 0; i < mixlen; i+= 4) {
+  f4 x;
+  d4 s, c, t, u, v;
+  memcpy(&x, pcm + i, sizeof(x));
+  sincos(vconv(x * d->sinscale, d4), &s, &v);
+  sincos(vconv(x * d->cosscale, d4), &v, &c);
+  sincos(vconv(x * d->tanscale, d4), &t, &u);
+  x= d->offset + d->scale * (d->sinoffset + vconv(s, f4)) * (d->cosoffset + vconv(c, f4)) * (d->tanoffset + vconv(t / u, f4));
+  for(uz j= 0; j < 4; ++j) pcm[i + j]= clamp1(x[j]);
  }
 }
 void vibrate(float *pcm, vibrato *v) {
@@ -41,8 +53,10 @@ void vibrate(float *pcm, vibrato *v) {
  const float depth= v->depth;
  wave w= spin(v->phase, step);
  u32 at= v->at;
+ d4 x= {};
  for(uz i= 0; i < mixlen; i+= 2) {
-  const float delay= (float)((next(&w) + 1) * 0.5) * depth * (vibsize / 2) + 3;
+  if(i % 8 == 0) x= next(&w);
+  const float delay= (float)((x[i / 2 % 4] + 1) * 0.5) * depth * (vibsize / 2) + 3;
   float back= (float)at - 1 - delay;
   if(back < 0) back+= vibsize;
   if(back >= vibsize) back-= vibsize;
@@ -241,7 +255,6 @@ uz stfeed(stretcher *s, const float *in, uz have, bool last) {
  return used;
 }
 uz stpull(stretcher *s, float *to, uz count) {
- typedef double d4 simd(32);
  typedef int i4 simd(16);
  const float *in= s->out + (s->at - 1) * 2;
  d4 spots= s->phase + s->step * (d4){0, 1, 2, 3};
